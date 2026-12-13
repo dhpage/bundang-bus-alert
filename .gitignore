@@ -1,0 +1,11 @@
+# API 키가 들어있는 환경변수 파일 (절대 업로드 금지)
+.env
+.env.local
+
+# Python / Node 임시 및 패키지 폴더
+__pycache__/
+.venv/
+venv/
+node_modules/
+dist/
+build/

@@ -67,6 +67,15 @@ export function filterSeongnamCarrierRoutes(routes = []) {
   if (!Array.isArray(routes)) return [];
   return routes.filter((route) => {
     if (!route || typeof route !== 'object') return false;
+    const routeType = String(route.routeType || '').trim().toUpperCase();
+    const routeTypeLabel = String(route.routeTypeLabel || '').trim();
+    if (
+      routeType === 'VILLAGE' ||
+      routeType === 'AIRPORT' ||
+      /마을|공항|리무진/.test(routeTypeLabel)
+    ) {
+      return true;
+    }
     if (route.companyName && String(route.companyName).trim()) {
       return isSeongnamCarrier(route.companyName);
     }

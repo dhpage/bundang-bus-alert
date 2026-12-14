@@ -80,7 +80,7 @@ export function CanaryBadge({ className = '', size = 'sm' }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-amber-400/95 via-amber-300/95 to-emerald-300/95 text-slate-950 border border-amber-400/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 Canary 실험 기능 (카카오버스형 3단계 탐색 · 속력 추정 · 3→2→1 알림)"
+      title="분당 버스 알리미 Canary 실험 기능 (카카오버스형 3단계 탐색 · 속력 추정 · 승차 알림)"
     >
       <Sparkles className="w-3 h-3 text-amber-900 shrink-0" aria-hidden="true" />
       <span>Canary</span>

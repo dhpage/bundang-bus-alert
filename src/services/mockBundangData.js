@@ -4,7 +4,7 @@
  *  - 27 real Bundang/Seongnam stations for IDLE/STATION map discovery
  *  - 4 bus type samples (VILLAGE yellow, REGULAR green, WIDE red, AIRPORT brown)
  *  - Closest bus position enrichment on NormalizedArrival.firstBus
- *  - 18+ Bundang intersection signals with deterministic cycle-based phases
+ *  - 50 Bundang/Pangyo/Seongnam intersection signals with deterministic cycle-based phases
  */
 
 export const DEFAULT_ROUTE_ID = '204000079';
@@ -473,6 +473,7 @@ export const DEFAULT_QUICK_ROUTES = [
 ];
 
 export const MOCK_INTERSECTION_SIGNALS = [
+  // 서현·수내·정자·미금·구미·오리 (분당선 축)
   { signalId: 'SN-SIG-01', intersectionId: '41135-001', intersectionName: '서현역사거리', position: { lat: 37.3852, lng: 127.1235 }, movementDirection: 'N_TO_S', cycleSec: 140, offsetSec: 0 },
   { signalId: 'SN-SIG-02', intersectionId: '41135-002', intersectionName: '분당구청사거리', position: { lat: 37.3826, lng: 127.1195 }, movementDirection: 'E_TO_W', cycleSec: 130, offsetSec: 25 },
   { signalId: 'SN-SIG-03', intersectionId: '41135-003', intersectionName: '수내역사거리', position: { lat: 37.3785, lng: 127.1145 }, movementDirection: 'N_TO_S', cycleSec: 140, offsetSec: 45 },
@@ -491,6 +492,41 @@ export const MOCK_INTERSECTION_SIGNALS = [
   { signalId: 'SN-SIG-16', intersectionId: '41135-016', intersectionName: '성남시청사거리', position: { lat: 37.4198, lng: 127.1266 }, movementDirection: 'E_TO_W', cycleSec: 135, offsetSec: 95 },
   { signalId: 'SN-SIG-17', intersectionId: '41135-017', intersectionName: '모란역사거리', position: { lat: 37.4322, lng: 127.129 }, movementDirection: 'N_TO_S', cycleSec: 150, offsetSec: 60 },
   { signalId: 'SN-SIG-18', intersectionId: '41135-018', intersectionName: '도촌사거리', position: { lat: 37.4134, lng: 127.1516 }, movementDirection: 'W_TO_E', cycleSec: 120, offsetSec: 30 },
+  // 분당 추가 교차로 (서현·수내·정자·금곡·구미·율동·분당동)
+  { signalId: 'SN-SIG-19', intersectionId: '41135-019', intersectionName: '이매촌한신사거리', position: { lat: 37.3911, lng: 127.1256 }, movementDirection: 'N_TO_S', cycleSec: 130, offsetSec: 18 },
+  { signalId: 'SN-SIG-20', intersectionId: '41135-020', intersectionName: '서현고교삼거리', position: { lat: 37.3822, lng: 127.1318 }, movementDirection: 'E_TO_W', cycleSec: 120, offsetSec: 42 },
+  { signalId: 'SN-SIG-21', intersectionId: '41135-021', intersectionName: '율동공원입구사거리', position: { lat: 37.3798, lng: 127.1436 }, movementDirection: 'W_TO_E', cycleSec: 115, offsetSec: 55 },
+  { signalId: 'SN-SIG-22', intersectionId: '41135-022', intersectionName: '분당동사거리', position: { lat: 37.3679, lng: 127.1339 }, movementDirection: 'N_TO_S', cycleSec: 125, offsetSec: 68 },
+  { signalId: 'SN-SIG-23', intersectionId: '41135-023', intersectionName: '양현사거리', position: { lat: 37.3982, lng: 127.1194 }, movementDirection: 'E_TO_W', cycleSec: 140, offsetSec: 12 },
+  { signalId: 'SN-SIG-24', intersectionId: '41135-024', intersectionName: '매송사거리', position: { lat: 37.4023, lng: 127.1277 }, movementDirection: 'N_TO_S', cycleSec: 135, offsetSec: 85 },
+  { signalId: 'SN-SIG-25', intersectionId: '41135-025', intersectionName: '차병원사거리', position: { lat: 37.4096, lng: 127.1258 }, movementDirection: 'E_TO_W', cycleSec: 130, offsetSec: 28 },
+  { signalId: 'SN-SIG-26', intersectionId: '41135-026', intersectionName: '야탑사거리', position: { lat: 37.4112, lng: 127.1344 }, movementDirection: 'W_TO_E', cycleSec: 135, offsetSec: 48 },
+  { signalId: 'SN-SIG-27', intersectionId: '41135-027', intersectionName: '푸른마을사거리', position: { lat: 37.3728, lng: 127.1211 }, movementDirection: 'E_TO_W', cycleSec: 125, offsetSec: 33 },
+  { signalId: 'SN-SIG-28', intersectionId: '41135-028', intersectionName: '수내교사거리', position: { lat: 37.3782, lng: 127.1103 }, movementDirection: 'N_TO_S', cycleSec: 135, offsetSec: 62 },
+  { signalId: 'SN-SIG-29', intersectionId: '41135-029', intersectionName: '정자일로사거리', position: { lat: 37.3612, lng: 127.1058 }, movementDirection: 'S_TO_N', cycleSec: 130, offsetSec: 77 },
+  { signalId: 'SN-SIG-30', intersectionId: '41135-030', intersectionName: '느티마을사거리', position: { lat: 37.3635, lng: 127.1128 }, movementDirection: 'E_TO_W', cycleSec: 125, offsetSec: 22 },
+  { signalId: 'SN-SIG-31', intersectionId: '41135-031', intersectionName: '불정교사거리', position: { lat: 37.3596, lng: 127.1165 }, movementDirection: 'N_TO_S', cycleSec: 130, offsetSec: 94 },
+  { signalId: 'SN-SIG-32', intersectionId: '41135-032', intersectionName: '청솔마을사거리', position: { lat: 37.3536, lng: 127.1135 }, movementDirection: 'W_TO_E', cycleSec: 125, offsetSec: 45 },
+  { signalId: 'SN-SIG-33', intersectionId: '41135-033', intersectionName: '분당서울대병원입구', position: { lat: 37.3503, lng: 127.1194 }, movementDirection: 'E_TO_W', cycleSec: 130, offsetSec: 15 },
+  { signalId: 'SN-SIG-34', intersectionId: '41135-034', intersectionName: '무지개마을사거리', position: { lat: 37.3358, lng: 127.1165 }, movementDirection: 'N_TO_S', cycleSec: 120, offsetSec: 52 },
+  { signalId: 'SN-SIG-35', intersectionId: '41135-035', intersectionName: '구미사거리', position: { lat: 37.3435, lng: 127.1087 }, movementDirection: 'S_TO_N', cycleSec: 135, offsetSec: 88 },
+  // 판교·삼평·운중·대장지구
+  { signalId: 'SN-SIG-36', intersectionId: '41135-036', intersectionName: '판교테크노밸리사거리', position: { lat: 37.4008, lng: 127.1086 }, movementDirection: 'E_TO_W', cycleSec: 140, offsetSec: 19 },
+  { signalId: 'SN-SIG-37', intersectionId: '41135-037', intersectionName: '삼평교사거리', position: { lat: 37.4046, lng: 127.1128 }, movementDirection: 'N_TO_S', cycleSec: 135, offsetSec: 63 },
+  { signalId: 'SN-SIG-38', intersectionId: '41135-038', intersectionName: '봇들마을사거리', position: { lat: 37.3994, lng: 127.1149 }, movementDirection: 'W_TO_E', cycleSec: 130, offsetSec: 38 },
+  { signalId: 'SN-SIG-39', intersectionId: '41135-039', intersectionName: '화랑공원사거리', position: { lat: 37.3949, lng: 127.1021 }, movementDirection: 'E_TO_W', cycleSec: 130, offsetSec: 71 },
+  { signalId: 'SN-SIG-40', intersectionId: '41135-040', intersectionName: '판교원마을사거리', position: { lat: 37.3924, lng: 127.0942 }, movementDirection: 'N_TO_S', cycleSec: 125, offsetSec: 44 },
+  { signalId: 'SN-SIG-41', intersectionId: '41135-041', intersectionName: '운중동행정복지센터사거리', position: { lat: 37.3911, lng: 127.0748 }, movementDirection: 'E_TO_W', cycleSec: 120, offsetSec: 82 },
+  { signalId: 'SN-SIG-42', intersectionId: '41135-042', intersectionName: '판교대장지구입구', position: { lat: 37.3729, lng: 127.0686 }, movementDirection: 'N_TO_S', cycleSec: 120, offsetSec: 27 },
+  // 성남 본시가지·여수·상대원·복정·위례
+  { signalId: 'SN-SIG-43', intersectionId: '41135-043', intersectionName: '여수사거리', position: { lat: 37.4192, lng: 127.1319 }, movementDirection: 'N_TO_S', cycleSec: 140, offsetSec: 50 },
+  { signalId: 'SN-SIG-44', intersectionId: '41135-044', intersectionName: '태평역사거리', position: { lat: 37.4402, lng: 127.1277 }, movementDirection: 'N_TO_S', cycleSec: 145, offsetSec: 14 },
+  { signalId: 'SN-SIG-45', intersectionId: '41135-045', intersectionName: '수진역사거리', position: { lat: 37.4375, lng: 127.1407 }, movementDirection: 'E_TO_W', cycleSec: 140, offsetSec: 66 },
+  { signalId: 'SN-SIG-46', intersectionId: '41135-046', intersectionName: '신흥역사거리', position: { lat: 37.4409, lng: 127.1476 }, movementDirection: 'W_TO_E', cycleSec: 145, offsetSec: 92 },
+  { signalId: 'SN-SIG-47', intersectionId: '41135-047', intersectionName: '단대오거리', position: { lat: 37.4452, lng: 127.1501 }, movementDirection: 'N_TO_S', cycleSec: 150, offsetSec: 37 },
+  { signalId: 'SN-SIG-48', intersectionId: '41135-048', intersectionName: '상대원사거리', position: { lat: 37.4347, lng: 127.1636 }, movementDirection: 'E_TO_W', cycleSec: 135, offsetSec: 74 },
+  { signalId: 'SN-SIG-49', intersectionId: '41135-049', intersectionName: '복정역사거리', position: { lat: 37.4701, lng: 127.1266 }, movementDirection: 'N_TO_S', cycleSec: 150, offsetSec: 21 },
+  { signalId: 'SN-SIG-50', intersectionId: '41135-050', intersectionName: '위례중앙광장사거리', position: { lat: 37.4728, lng: 127.1419 }, movementDirection: 'E_TO_W', cycleSec: 130, offsetSec: 59 },
 ];
 
 export function getMockTrafficSignals({ bounds = null, now = new Date() } = {}) {
@@ -673,6 +709,16 @@ export function getMockStationArrivals({
     const firstBus = sortedLegs[0] ? buildArrivalLeg(sortedLegs[0].bus, sortedLegs[0].stopsAway, secPerStop) : null;
     const secondBus = sortedLegs[1] ? buildArrivalLeg(sortedLegs[1].bus, sortedLegs[1].stopsAway, secPerStop) : null;
 
+    const turnStation = entry.stations.find((s) => s.turnYn === 'Y') || null;
+    const turnSeq = turnStation?.stationSeq ?? null;
+    const isInbound = turnSeq !== null && targetStation.stationSeq > turnSeq;
+    const isOriginStop =
+      targetStation.stationSeq === 1 ||
+      (turnSeq !== null && targetStation.stationSeq === turnSeq + 1);
+    const isOriginSection =
+      targetStation.stationSeq <= 3 ||
+      (turnSeq !== null && targetStation.stationSeq > turnSeq && targetStation.stationSeq <= turnSeq + 2);
+
     candidates.push({
       arrivalId: `GBIS-${targetStation.stationId}-${entry.route.routeId}`,
       provider: 'GBIS',
@@ -684,9 +730,30 @@ export function getMockStationArrivals({
       routeType: entry.route.routeType,
       companyName: entry.route.companyName,
       directionText: targetStation.directionText,
-      status: firstBus ? 'RUNNING' : 'NO_INFO',
+      status: firstBus ? 'RUNNING' : isOriginStop ? 'WAITING_AT_GARAGE' : 'NO_INFO',
       firstBus,
       secondBus,
+      schedule: {
+        upFirstTime: entry.route.upFirstTime || '',
+        upLastTime: entry.route.upLastTime || '',
+        downFirstTime: entry.route.downFirstTime || '',
+        downLastTime: entry.route.downLastTime || '',
+        firstTime: isInbound
+          ? entry.route.downFirstTime || entry.route.upFirstTime || ''
+          : entry.route.upFirstTime || entry.route.downFirstTime || '',
+        lastTime: isInbound
+          ? entry.route.downLastTime || entry.route.upLastTime || ''
+          : entry.route.upLastTime || entry.route.downLastTime || '',
+        peekAlloc: entry.route.peekAlloc ?? null,
+        nPeekAlloc: entry.route.nPeekAlloc ?? null,
+        staOrder: targetStation.stationSeq,
+        turnSeq,
+        isOriginStop,
+        isOriginSection,
+        originStationName: isInbound
+          ? entry.route.endStationName || turnStation?.stationName || entry.route.startStationName
+          : entry.route.startStationName || entry.stations[0]?.stationName || '',
+      },
       fetchedAt,
     });
   }
@@ -743,6 +810,21 @@ export function getMockStationArrivals({
           remainSeats: fallbackRoute.routeType === 'WIDE' || fallbackRoute.routeType === 'AIRPORT' ? 9 : null,
           isLowFloor: false,
           isLastBus: false,
+        },
+        schedule: {
+          upFirstTime: fallbackRoute.upFirstTime || '',
+          upLastTime: fallbackRoute.upLastTime || '',
+          downFirstTime: fallbackRoute.downFirstTime || '',
+          downLastTime: fallbackRoute.downLastTime || '',
+          firstTime: fallbackRoute.upFirstTime || '',
+          lastTime: fallbackRoute.upLastTime || '',
+          peekAlloc: fallbackRoute.peekAlloc ?? null,
+          nPeekAlloc: fallbackRoute.nPeekAlloc ?? null,
+          staOrder: 7,
+          turnSeq: null,
+          isOriginStop: false,
+          isOriginSection: false,
+          originStationName: fallbackRoute.startStationName || '',
         },
         fetchedAt,
       },

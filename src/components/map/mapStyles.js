@@ -8,8 +8,9 @@
 export const BUNDANG_CENTER = [127.1232, 37.3852]; // 서현역~수내역 분당 중심 축
 export const BUNDANG_ZOOM = 14.4; // 초기 로드 시 주변 정류장이 바로 보이는 줌 레벨
 export const STATION_MIN_ZOOM = 13.5; // 정류소 점 표시 최소 줌
-export const STATION_LABEL_MIN_ZOOM = 15.8; // 정류소 이름 라벨 표시 최소 줌 (겹침 방지)
+export const STATION_LABEL_MIN_ZOOM = 16.2; // 정류소 이름 라벨 표시 최소 줌 (겹침 방지)
 export const SIGNAL_MIN_ZOOM = 15; // 교차로 신호등 표시 최소 줌
+export const USER_LOCATION_ZOOM = 15.2; // 내 위치 복귀 시 최소 줌
 
 export const MAP_STYLES = [
   {
@@ -93,7 +94,7 @@ export const CROWDING_META = {
   },
   UNKNOWN: {
     key: 'UNKNOWN',
-    label: '미확인',
+    label: '정보 없음',
     bgHex: '#475569',
     borderHex: '#cbd5e1',
     textHex: '#ffffff',
@@ -283,10 +284,32 @@ export function extractRouteCoordinates(polyline, stations) {
   return stationCoords;
 }
 
-const NON_STOP_STATION_PATTERN = /\(\s*미정차\s*\)|미정차|\(\s*경유\s*\)/;
+export function normalizeUserLocation(location) {
+  if (!location) return null;
+  if (Array.isArray(location) && location.length >= 2) {
+    const lng = Number(location[0]);
+    const lat = Number(location[1]);
+    return isValidLngLat(lng, lat) ? { lng, lat, accuracy: null } : null;
+  }
+  if (typeof location === 'object') {
+    const rawLng = location.position?.lng ?? location.lng ?? location.longitude ?? location.x;
+    const rawLat = location.position?.lat ?? location.lat ?? location.latitude ?? location.y;
+    const lng = typeof rawLng === 'number' ? rawLng : Number(rawLng);
+    const lat = typeof rawLat === 'number' ? rawLat : Number(rawLat);
+    if (!isValidLngLat(lng, lat)) return null;
+    const rawAcc = location.accuracy;
+    const accuracy =
+      typeof rawAcc === 'number' && Number.isFinite(rawAcc) && rawAcc >= 0 ? rawAcc : null;
+    return { lng, lat, accuracy };
+  }
+  return null;
+}
+
+const NON_STOP_STATION_PATTERN =
+  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
 
 export function isNonStopStation(station) {
-  const name = String(station?.stationName ?? '');
+  const name = String(station?.stationName ?? station?.name ?? '');
   return NON_STOP_STATION_PATTERN.test(name);
 }
 

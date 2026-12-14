@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bus,
+  CalendarClock,
   Info,
   MapPin,
   Pause,
@@ -66,6 +67,7 @@ export function StationArrivalPanel({
   const [secondsLeft, setSecondsLeft] = useState(autoRefreshIntervalSec);
   const [isPaused, setIsPaused] = useState(false);
   const [routeTypeFilter, setRouteTypeFilter] = useState('ALL');
+  const [showTimetableByDefault, setShowTimetableByDefault] = useState(true);
 
   const secondsLeftRef = useRef(autoRefreshIntervalSec);
   const inFlightRef = useRef(false);
@@ -267,45 +269,75 @@ export function StationArrivalPanel({
           </div>
         </div>
 
-        {/* 정류소 정차 버스 유형 필터 (2종 이상일 때 표시) */}
-        {availableTypes.length > 1 && (
-          <div className="flex items-center gap-1.5 flex-wrap pt-1">
-            <button
-              type="button"
-              onClick={() => setRouteTypeFilter('ALL')}
-              aria-pressed={routeTypeFilter === 'ALL'}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
-                routeTypeFilter === 'ALL'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+        {/* 정류소 정차 버스 유형 필터 + 시간표 기준 옵션 토글 */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+          {availableTypes.length > 1 ? (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setRouteTypeFilter('ALL')}
+                aria-pressed={routeTypeFilter === 'ALL'}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  routeTypeFilter === 'ALL'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                전체 ({sortedArrivals.length})
+              </button>
+              {availableTypes.map((typeKey) => {
+                const theme = getBusTypeTheme(typeKey);
+                const active = routeTypeFilter === typeKey;
+                return (
+                  <button
+                    key={typeKey}
+                    type="button"
+                    onClick={() => setRouteTypeFilter(typeKey)}
+                    aria-pressed={active}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
+                      active
+                        ? theme.badgeClass
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {!active && (
+                      <span className={`w-2 h-2 rounded-full ${theme.dotClass}`} aria-hidden="true" />
+                    )}
+                    <span>{theme.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="text-[11px] font-medium text-slate-500">
+              {sortedArrivals.length > 0 ? `도착 안내 노선 ${sortedArrivals.length}개` : '도착 정보 옵션'}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowTimetableByDefault((prev) => !prev)}
+            aria-pressed={showTimetableByDefault}
+            title="도착 예정이 없는 노선을 시간표 기준으로 자동 표시합니다"
+            className={`ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${
+              showTimetableByDefault
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <CalendarClock className="w-3 h-3" aria-hidden="true" />
+            <span>시간표 기준</span>
+            <span
+              className={`text-[10px] px-1.5 rounded-full font-bold ${
+                showTimetableByDefault
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-200 text-slate-600'
               }`}
             >
-              전체 ({sortedArrivals.length})
-            </button>
-            {availableTypes.map((typeKey) => {
-              const theme = getBusTypeTheme(typeKey);
-              const active = routeTypeFilter === typeKey;
-              return (
-                <button
-                  key={typeKey}
-                  type="button"
-                  onClick={() => setRouteTypeFilter(typeKey)}
-                  aria-pressed={active}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
-                    active
-                      ? theme.badgeClass
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {!active && (
-                    <span className={`w-2 h-2 rounded-full ${theme.dotClass}`} aria-hidden="true" />
-                  )}
-                  <span>{theme.shortLabel}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+              {showTimetableByDefault ? 'ON' : 'OFF'}
+            </span>
+          </button>
+        </div>
 
         {/* 상태 안내 배너 (폴백 / 운행 차량 없음) */}
         {dataStatus === DATA_STATUS.FALLBACK && (
@@ -373,6 +405,7 @@ export function StationArrivalPanel({
                 onSelectRoute={onSelectRoute}
                 watchEntry={watchMap?.[watchKey] || null}
                 onToggleWatch={onToggleWatch}
+                showTimetableByDefault={showTimetableByDefault}
               />
             );
           })}

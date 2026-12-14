@@ -99,6 +99,13 @@ export function AgentPlaceholderPanel({
         ? 'bg-amber-100 text-amber-800 border-amber-200'
         : 'bg-rose-100 text-rose-800 border-rose-200';
 
+  const feasibilityLabel =
+    sampleTransferEval.feasibility === 'SAFE'
+      ? '환승 여유 (SAFE)'
+      : sampleTransferEval.feasibility === 'TIGHT'
+        ? '환승 빠듯 (TIGHT)'
+        : '환승 주의 (RISKY)';
+
   return (
     <section
       aria-labelledby="ai-agent-placeholder-title"
@@ -214,7 +221,7 @@ export function AgentPlaceholderPanel({
               <span
                 className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${feasibilityBadgeCls}`}
               >
-                {sampleTransferEval.feasibility} · {sampleTransferEval.transferScore}점
+                {feasibilityLabel}
               </span>
             </div>
             <p className="text-xs text-slate-700 leading-relaxed">{sampleTransferEval.summaryKo}</p>

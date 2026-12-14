@@ -132,7 +132,7 @@ export function IdleMenuPanel({
               <span>켜둔 승차 알림 ({activeWatches.length}건)</span>
             </h3>
             <span className="text-[11px] text-amber-700 font-medium">
-              3→2→1정거장 전 자동 알림
+              승차 접근 자동 알림
             </span>
           </div>
 
@@ -164,7 +164,7 @@ export function IdleMenuPanel({
                           ? '알림 완료'
                           : watch.lastNotifiedStops && Number.isFinite(watch.lastNotifiedStops)
                             ? `${watch.lastNotifiedStops}정거장 전 알림 발송됨`
-                            : '3~1정거장 전 대기 중'}
+                            : '승차 알림 대기 중'}
                       </p>
                     </div>
                   </button>

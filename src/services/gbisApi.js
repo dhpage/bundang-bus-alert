@@ -22,6 +22,17 @@ import { filterSeongnamCarrierRoutes, isSeongnamStation } from './seongnamCarrie
 
 export { DEFAULT_ROUTE_ID, DEFAULT_STATION_ID, DEFAULT_QUICK_ROUTES } from './mockBundangData.js';
 
+export const NON_STOP_STATION_PATTERN =
+  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
+
+export function isNonStopStation(stationOrName) {
+  const name =
+    typeof stationOrName === 'string'
+      ? stationOrName
+      : stationOrName?.stationName ?? '';
+  return NON_STOP_STATION_PATTERN.test(String(name).trim());
+}
+
 export const DATA_STATUS = {
   LIVE: 'LIVE',
   NO_BUSES: 'NO_BUSES',
@@ -129,9 +140,13 @@ export function extractClosestBusesFromArrivals(arrivals = []) {
         bearing: Number.isFinite(Number(first.position?.bearing))
           ? Number(first.position.bearing)
           : 0,
-        speedKmh: Number.isFinite(Number(first.position?.speedKmh))
-          ? Number(first.position.speedKmh)
-          : null,
+        speedKmh:
+          first.position?.speedKmh !== null &&
+          first.position?.speedKmh !== undefined &&
+          Number.isFinite(Number(first.position.speedKmh)) &&
+          Number(first.position.speedKmh) > 0
+            ? Number(first.position.speedKmh)
+            : null,
       },
       currentStationSeq: first.currentStationSeq ?? null,
       currentStationId: first.currentStationId ?? null,
@@ -286,7 +301,7 @@ export async function loadNearbyStations({ lat = 37.3852, lng = 127.1232, bounds
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,
       fetchedAt: getKstIsoString(),
-      stations: getMockNearbyStations({ lat, lng, bounds }),
+      stations: getMockNearbyStations({ lat, lng, bounds }).filter((st) => !isNonStopStation(st)),
       isFallback: true,
     };
   }
@@ -297,13 +312,14 @@ export async function loadNearbyStations({ lat = 37.3852, lng = 127.1232, bounds
       ? result.envelope.data
       : [];
 
-  const filtered = rawStations.filter(isSeongnamStation);
+  const visibleStations = rawStations.filter((st) => !isNonStopStation(st));
+  const filtered = visibleStations.filter(isSeongnamStation);
 
   return {
     status: DATA_STATUS.LIVE,
     reason: null,
     fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
-    stations: filtered.length > 0 ? filtered : rawStations,
+    stations: filtered.length > 0 ? filtered : visibleStations,
     isFallback: false,
   };
 }
@@ -334,7 +350,7 @@ export async function searchStations(keyword = '', options = {}) {
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,
       fetchedAt: getKstIsoString(),
-      stations: searchMockStations(trimmed),
+      stations: searchMockStations(trimmed).filter((st) => !isNonStopStation(st)),
       isFallback: true,
     };
   }
@@ -349,7 +365,7 @@ export async function searchStations(keyword = '', options = {}) {
     status: DATA_STATUS.LIVE,
     reason: null,
     fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
-    stations: rawStations.filter(isSeongnamStation),
+    stations: rawStations.filter((st) => !isNonStopStation(st) && isSeongnamStation(st)),
     isFallback: false,
   };
 }
@@ -419,26 +435,28 @@ export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}
 
   if (!result.ok || !result.envelope.data?.route) {
     const fallback = getMockRouteOverview(targetRouteId);
+    const fallbackStations = (fallback.stations || []).filter((s) => !isNonStopStation(s));
     return {
       status: DATA_STATUS.FALLBACK,
       reason: result.ok ? '노선 상세 정보가 비어 있어 분당 모의 데이터로 전환되었습니다.' : result.reason,
       fetchedAt: getKstIsoString(),
       route: fallback.route,
-      stations: fallback.stations,
+      stations: fallbackStations,
       polyline: fallback.polyline,
-      defaultStation: pickDefaultStation(fallback.stations, DEFAULT_STATION_ID),
+      defaultStation: pickDefaultStation(fallbackStations, DEFAULT_STATION_ID),
       isFallback: true,
     };
   }
 
   const { route, stations: rawStations, polyline: rawPolyline } = result.envelope.data;
-  const stations = Array.isArray(rawStations) ? rawStations : [];
+  const allStations = Array.isArray(rawStations) ? rawStations : [];
   const validPolyline =
     Array.isArray(rawPolyline) && rawPolyline.length > 0
       ? rawPolyline
-      : stations
+      : allStations
           .filter((s) => s?.position && typeof s.position.lng === 'number' && typeof s.position.lat === 'number')
           .map((s) => [s.position.lng, s.position.lat]);
+  const stations = allStations.filter((s) => !isNonStopStation(s));
 
   return {
     status: DATA_STATUS.LIVE,

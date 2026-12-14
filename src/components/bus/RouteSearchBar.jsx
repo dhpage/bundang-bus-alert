@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bus,
   ChevronDown,
+  Clock,
   Loader2,
   MapPin,
   Navigation,
@@ -11,7 +12,11 @@ import {
 } from 'lucide-react';
 import {
   DATA_STATUS,
-  DEFAULT_QUICK_ROUTES,
+  addSearchHistoryItem,
+  clearSearchHistory,
+  isNonStopStation,
+  loadSearchHistory,
+  removeSearchHistoryItem,
   searchBusRoutes,
   searchStations,
 } from '../../services/index.js';
@@ -35,17 +40,6 @@ function formatRouteEndpoints(item) {
   return '노선 상세 보기';
 }
 
-function pickBestRouteMatch(routes, targetName) {
-  if (!Array.isArray(routes) || routes.length === 0) return null;
-  const normalizedTarget = String(targetName || '').trim().toLowerCase();
-  const exactMatches = routes.filter(
-    (r) => String(r?.routeName || '').trim().toLowerCase() === normalizedTarget
-  );
-  const pool = exactMatches.length > 0 ? exactMatches : routes;
-  const seongnamMatch = pool.find((r) => /성남|분당/.test(String(r?.regionName || '')));
-  return seongnamMatch || pool[0];
-}
-
 export function RouteSearchBar({
   viewMode,
   route = null,
@@ -59,7 +53,6 @@ export function RouteSearchBar({
   canReturnToStation = false,
   onSearch,
   onSearchStations,
-  quickRoutes = DEFAULT_QUICK_ROUTES,
   dataStatus = DATA_STATUS.LOADING,
   isLoadingRoute = false,
   className = '',
@@ -74,12 +67,16 @@ export function RouteSearchBar({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [searchNotice, setSearchNotice] = useState(null);
-  const [resolvingQuickKey, setResolvingQuickKey] = useState(null);
+  const [searchHistory, setSearchHistory] = useState(() => loadSearchHistory());
 
   const containerRef = useRef(null);
   const activeStationChipRef = useRef(null);
-  const quickResolveSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
+
+  const visibleStations = useMemo(
+    () => (Array.isArray(stations) ? stations.filter((s) => !isNonStopStation(s)) : []),
+    [stations]
+  );
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -143,11 +140,12 @@ export function RouteSearchBar({
         : Array.isArray(routeRes)
           ? routeRes
           : [];
-      const sList = Array.isArray(stationRes?.stations)
+      const rawStations = Array.isArray(stationRes?.stations)
         ? stationRes.stations
         : Array.isArray(stationRes)
           ? stationRes
           : [];
+      const sList = rawStations.filter((st) => !isNonStopStation(st));
 
       setRouteResults(rList);
       setStationResults(sList);
@@ -169,6 +167,7 @@ export function RouteSearchBar({
 
   function handleSelectRouteItem(item) {
     if (!item?.routeId) return;
+    setSearchHistory(addSearchHistoryItem({ type: 'route', ...item }));
     setIsDropdownOpen(false);
     setKeyword(item.routeName || '');
     onSelectRoute?.(item.routeId, item);
@@ -176,6 +175,7 @@ export function RouteSearchBar({
 
   function handleSelectStationItem(station) {
     if (!station?.stationId) return;
+    setSearchHistory(addSearchHistoryItem({ type: 'station', ...station }));
     setIsDropdownOpen(false);
     setKeyword(station.stationName || '');
     onSelectStation?.(station, 'search');
@@ -190,51 +190,32 @@ export function RouteSearchBar({
     setSearchNotice(null);
   }
 
-  async function handleQuickRouteClick(item) {
-    if (!item) return;
-
-    if (item.verifiedLiveId && item.routeId) {
-      quickResolveSeqRef.current += 1;
-      setResolvingQuickKey(null);
-      onSelectRoute?.(item.routeId, item);
+  function handleSelectHistoryItem(entry) {
+    if (!entry) return;
+    setSearchHistory(addSearchHistoryItem(entry));
+    setIsDropdownOpen(false);
+    if (entry.type === 'route' && entry.routeId) {
+      setKeyword(entry.routeName || '');
+      onSelectRoute?.(entry.routeId, entry);
       return;
     }
-
-    const chipKey = item.routeId || item.routeName;
-    const seq = ++quickResolveSeqRef.current;
-    setResolvingQuickKey(chipKey);
-
-    try {
-      const result = onSearch
-        ? await onSearch(item.routeName)
-        : await searchBusRoutes(item.routeName);
-      if (seq !== quickResolveSeqRef.current) return;
-
-      const list = Array.isArray(result?.routes)
-        ? result.routes
-        : Array.isArray(result)
-          ? result
-          : [];
-      const matched = !result?.isFallback ? pickBestRouteMatch(list, item.routeName) : null;
-      if (matched?.routeId) {
-        onSelectRoute?.(matched.routeId, matched);
-      } else if (item.routeId) {
-        onSelectRoute?.(item.routeId, item);
-      }
-    } catch {
-      if (seq === quickResolveSeqRef.current && item.routeId) {
-        onSelectRoute?.(item.routeId, item);
-      }
-    } finally {
-      if (seq === quickResolveSeqRef.current) {
-        setResolvingQuickKey(null);
-      }
+    if (entry.type === 'station' && entry.stationId) {
+      setKeyword(entry.stationName || '');
+      onSelectStation?.(entry, 'search');
     }
+  }
+
+  function handleRemoveHistoryItem(key) {
+    setSearchHistory(removeSearchHistoryItem(key));
+  }
+
+  function handleClearHistory() {
+    setSearchHistory(clearSearchHistory());
   }
 
   function handleStationDropdownChange(event) {
     const nextId = event.target.value;
-    const found = stations.find((s) => s.stationId === nextId);
+    const found = visibleStations.find((s) => s.stationId === nextId);
     if (found) {
       onSelectStation?.(found, 'route-stop');
     }
@@ -484,44 +465,88 @@ export function RouteSearchBar({
         )}
       </div>
 
-      {/* 빠른 노선 선택 칩 (유형별 색상 점 포함) */}
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] font-semibold text-slate-500 mr-0.5">빠른 노선</span>
-        {quickRoutes.map((item) => {
-          const chipKey = item.routeId || item.routeName;
-          const isResolving = resolvingQuickKey === chipKey;
-          const chipTheme = getBusTypeTheme(item.routeType);
-          const isActive =
-            resolvedViewMode === 'ROUTE' &&
-            (item.routeId === route?.routeId ||
-              (Boolean(route?.routeName) && route.routeName === item.routeName));
-          return (
+      {/* 최근 검색 기록 칩 (노선·정류장 통합, 개별 × 및 전체 삭제) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1">
+            <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
+            <span>최근 검색</span>
+          </span>
+          {searchHistory.length > 0 && (
             <button
-              key={chipKey}
               type="button"
-              onClick={() => handleQuickRouteClick(item)}
-              disabled={isResolving}
-              aria-pressed={isActive}
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-70 ${
-                isActive
-                  ? chipTheme.badgeClass
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
+              onClick={handleClearHistory}
+              className="text-[11px] font-medium text-slate-400 hover:text-rose-600 transition cursor-pointer"
             >
-              {isResolving ? (
-                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-              ) : !isActive ? (
-                <span className={`w-2 h-2 rounded-full ${chipTheme.dotClass}`} aria-hidden="true" />
-              ) : null}
-              <span>{item.label || `${item.routeName}번`}</span>
-              {item.corridor && (
-                <span className={`hidden sm:inline text-[10px] ${isActive ? 'opacity-85' : 'text-slate-400'}`}>
-                  {item.corridor}
-                </span>
-              )}
+              전체 삭제
             </button>
-          );
-        })}
+          )}
+        </div>
+
+        {searchHistory.length === 0 ? (
+          <p className="text-[11px] text-slate-400">
+            검색한 노선이나 정류장을 선택하면 최근 검색에 저장됩니다.
+          </p>
+        ) : (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {searchHistory.map((entry) => {
+              const isRoute = entry.type === 'route';
+              const chipTheme = isRoute ? getBusTypeTheme(entry.routeType) : null;
+              const isActive = isRoute
+                ? resolvedViewMode === 'ROUTE' && entry.routeId === route?.routeId
+                : entry.stationId === selectedStationId;
+
+              return (
+                <div
+                  key={entry.key}
+                  className={`inline-flex items-center rounded-full border text-xs font-semibold transition ${
+                    isActive
+                      ? isRoute
+                        ? chipTheme.badgeClass
+                        : 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSelectHistoryItem(entry)}
+                    aria-pressed={isActive}
+                    className="pl-2.5 pr-1 py-1 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isRoute ? (
+                      !isActive && (
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${chipTheme.dotClass}`}
+                          aria-hidden="true"
+                        />
+                      )
+                    ) : (
+                      <MapPin
+                        className={`w-3 h-3 shrink-0 ${
+                          isActive ? 'text-white' : 'text-emerald-600'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="max-w-[140px] truncate">{entry.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveHistoryItem(entry.key)}
+                    aria-label={`${entry.label} 검색 기록 삭제`}
+                    className={`pr-2 pl-0.5 py-1 inline-flex items-center justify-center rounded-r-full transition cursor-pointer ${
+                      isActive
+                        ? 'opacity-80 hover:opacity-100'
+                        : 'text-slate-400 hover:text-rose-600'
+                    }`}
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* ROUTE 모드일 때만 선택 노선 요약 및 경유 정류소 펼침 (IDLE/STATION에서는 깔끔히 숨김) */}
@@ -573,7 +598,7 @@ export function RouteSearchBar({
             </div>
           </div>
 
-          {Array.isArray(stations) && stations.length > 0 && (
+          {visibleStations.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -581,7 +606,7 @@ export function RouteSearchBar({
                   className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"
                 >
                   <MapPin className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                  <span>경유 정류소 선택 ({stations.length}개)</span>
+                  <span>경유 정류소 선택 ({visibleStations.length}개)</span>
                 </label>
 
                 <div className="relative flex-1 max-w-xs">
@@ -592,7 +617,7 @@ export function RouteSearchBar({
                     aria-label="경유 정류소 드롭다운 선택"
                     className="w-full h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 appearance-none focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
                   >
-                    {stations.map((station) => (
+                    {visibleStations.map((station) => (
                       <option key={`${station.stationId}-${station.stationSeq}`} value={station.stationId}>
                         {station.stationSeq}. {station.stationName}
                         {station.mobileNo ? ` (${station.mobileNo})` : ''}
@@ -611,7 +636,7 @@ export function RouteSearchBar({
                 aria-label="경유 정류소 빠른 칩 목록"
                 className="flex items-center gap-1.5 overflow-x-auto pb-1"
               >
-                {stations.map((station) => {
+                {visibleStations.map((station) => {
                   const isSelected = station.stationId === selectedStationId;
                   return (
                     <button

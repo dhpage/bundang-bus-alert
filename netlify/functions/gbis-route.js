@@ -11,6 +11,8 @@ import {
 import {
   cleanStr,
   getRouteMetadataBundle,
+  isNonStopStationName,
+  mapRouteType,
   normalizeRoutePolyline,
   normalizeRouteSearchList,
 } from './_lib/normalizers.js';
@@ -76,9 +78,40 @@ export async function executeGbisRoute(event, deps = {}) {
         }).catch(() => ({ empty: true, items: [] })),
       ]);
 
-      const route = bundle?.routeInfo ?? null;
-      const stations = bundle?.stations ?? [];
-      const polyline = normalizeRoutePolyline(lineRes?.items ?? [], stations);
+      const allStations = bundle?.stations ?? [];
+      const stations =
+        bundle?.visibleStations ??
+        allStations.filter((s) => !isNonStopStationName(s.stationName));
+      const polyline = normalizeRoutePolyline(lineRes?.items ?? [], allStations);
+
+      const firstStation = stations[0] ?? allStations[0] ?? null;
+      const lastStation =
+        stations[stations.length - 1] ?? allStations[allStations.length - 1] ?? null;
+      const fallbackRouteName = cleanStr(query.routeName) || routeId;
+      const fallbackType = mapRouteType(
+        query.routeTypeCd,
+        query.routeTypeName,
+        fallbackRouteName
+      );
+
+      const route = bundle?.routeInfo ?? {
+        routeId,
+        routeName: fallbackRouteName,
+        routeType: fallbackType.routeType,
+        routeTypeLabel: fallbackType.routeTypeLabel,
+        regionName: cleanStr(firstStation?.regionName) || '성남',
+        startStationId: cleanStr(firstStation?.stationId),
+        startStationName: cleanStr(firstStation?.stationName),
+        endStationId: cleanStr(lastStation?.stationId),
+        endStationName: cleanStr(lastStation?.stationName),
+        upFirstTime: '',
+        upLastTime: '',
+        downFirstTime: '',
+        downLastTime: '',
+        peekAlloc: null,
+        nPeekAlloc: null,
+        companyName: '',
+      };
 
       return jsonResponse(
         200,

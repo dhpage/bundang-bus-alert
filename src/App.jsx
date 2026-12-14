@@ -22,6 +22,7 @@ import {
   dispatchApproachBrowserAlert,
   extractClosestBusesFromArrivals,
   getStatusMeta,
+  isNonStopStation,
   loadNearbyStations,
   loadRouteLocations,
   loadRouteOverview,
@@ -58,6 +59,7 @@ function isAbortError(error) {
     error?.message === 'STATION_CHANGED' ||
     error?.message === 'MANUAL_REFRESH' ||
     error?.message === 'VIEWPORT_CHANGED' ||
+    error?.message === 'USER_LOCATION_UPDATED' ||
     error?.message === 'UNMOUNTED'
   );
 }
@@ -66,10 +68,10 @@ function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_
   if (!Array.isArray(incomingList) || incomingList.length === 0) return prevList;
   const map = new Map();
   for (const st of prevList) {
-    if (st?.stationId) map.set(String(st.stationId), st);
+    if (st?.stationId && !isNonStopStation(st)) map.set(String(st.stationId), st);
   }
   for (const st of incomingList) {
-    if (st?.stationId) map.set(String(st.stationId), st);
+    if (st?.stationId && !isNonStopStation(st)) map.set(String(st.stationId), st);
   }
   const merged = Array.from(map.values());
   if (merged.length <= maxCount) return merged;
@@ -92,10 +94,11 @@ export default function App() {
   const [originStation, setOriginStation] = useState(null);
   const [arrivals, setArrivals] = useState([]);
 
-  // Intersection signals (active only when zoom >= 15) & Stage 3 incidents slot
+  // Intersection signals (active only when zoom >= 15), user location, & Stage 3 incidents slot
   const [signals, setSignals] = useState([]);
   const [incidents] = useState([]);
   const [isSignalsZoomActive, setIsSignalsZoomActive] = useState(false);
+  const [userLocation, setUserLocation] = useState(null);
 
   const [overviewStatus, setOverviewStatus] = useState(DATA_STATUS.LIVE);
   const [overviewReason, setOverviewReason] = useState(null);
@@ -136,6 +139,8 @@ export default function App() {
   const locationAbortRef = useRef(null);
   const arrivalAbortRef = useRef(null);
   const nearbyAbortRef = useRef(null);
+  const userNearbyAbortRef = useRef(null);
+  const hasSeededUserNearbyRef = useRef(false);
   const signalAbortRef = useRef(null);
   const refreshInFlightRef = useRef(false);
 
@@ -298,6 +303,8 @@ export default function App() {
       routeAbortRef.current?.abort(new Error('UNMOUNTED'));
       locationAbortRef.current?.abort(new Error('UNMOUNTED'));
       arrivalAbortRef.current?.abort(new Error('UNMOUNTED'));
+      nearbyAbortRef.current?.abort(new Error('UNMOUNTED'));
+      userNearbyAbortRef.current?.abort(new Error('UNMOUNTED'));
       signalAbortRef.current?.abort(new Error('UNMOUNTED'));
     };
   }, []);
@@ -356,6 +363,32 @@ export default function App() {
       }
       setSignals([]);
     }
+  }, []);
+
+  const handleUserLocationChange = useCallback((nextLoc) => {
+    const lat = Number(nextLoc?.lat);
+    const lng = Number(nextLoc?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) {
+      return;
+    }
+
+    setUserLocation(nextLoc);
+
+    if (hasSeededUserNearbyRef.current) return;
+    hasSeededUserNearbyRef.current = true;
+
+    userNearbyAbortRef.current?.abort(new Error('USER_LOCATION_UPDATED'));
+    const controller = new AbortController();
+    userNearbyAbortRef.current = controller;
+
+    loadNearbyStations({ lat, lng }, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setNearbyStations((prev) => mergeStationCache(prev, res.stations));
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+      });
   }, []);
 
   // Poll traffic signals every 6 seconds while zoom >= 15
@@ -503,14 +536,20 @@ export default function App() {
 
         const resolvedRoute = overviewRes.route;
         const resolvedRouteId = resolvedRoute?.routeId || normalizedId;
-        const resolvedStations = overviewRes.stations || [];
+        const resolvedStations = (overviewRes.stations || []).filter(
+          (s) => !isNonStopStation(s)
+        );
 
         const matchedOriginOnRoute = rememberedOrigin?.stationId
           ? resolvedStations.find((s) => s.stationId === rememberedOrigin.stationId)
           : null;
+        const safeDefaultStation =
+          overviewRes.defaultStation && !isNonStopStation(overviewRes.defaultStation)
+            ? overviewRes.defaultStation
+            : null;
         const targetStation =
           matchedOriginOnRoute ||
-          overviewRes.defaultStation ||
+          safeDefaultStation ||
           pickDefaultStation(resolvedStations);
 
         setRoute(resolvedRoute);
@@ -885,7 +924,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-xs text-emerald-100/90 truncate mt-0.5">
-                성남시 17개 운수사 실시간 탐색 · 속력 추정 · 3→2→1정거장 접근 알림
+                성남시 17개 운수사 실시간 탐색 · 내 위치 주변 정류소 · 시간표·승차 알림
               </p>
             </div>
           </div>
@@ -992,6 +1031,8 @@ export default function App() {
                 signals={signals}
                 incidents={incidents}
                 dataStatus={bundleStatus}
+                userLocation={userLocation}
+                onUserLocationChange={handleUserLocationChange}
                 className="w-full h-full min-h-[360px]"
               />
             </div>

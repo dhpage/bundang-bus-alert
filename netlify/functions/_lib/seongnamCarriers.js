@@ -122,30 +122,120 @@ export async function runWithConcurrency(items, limit = 5, worker) {
   return results;
 }
 
+const VILLAGE_OR_AIRPORT_TYPE_CDS = new Set(['30', '31', '32', '33', '51', '52', '53']);
+const VILLAGE_OR_AIRPORT_TEXT_PATTERN = /마을|공항|리무진|누리/;
+const SEONGNAM_KEYWORD_PATTERN =
+  /성남|분당|판교|야탑|서현|수내|정자|미금|오리|이매|모란|위례|태평|수진|신흥|단대|상대원|도촌|여수|복정|운중|백현|삼평|구미동/;
+const OTHER_REGION_PATTERN =
+  /수원|용인|화성|안산|안양|평택|의정부|고양|파주|부천|김포|광명|시흥|남양주|구리|하남|광주|이천|여주|오산|군포|의왕|과천|양주|포천|동두천|안성|양평|가평|연천|천안|청주|대전|대구|부산/;
+
 function resolveCandidateRouteType(candidate, routeInfo) {
   if (routeInfo?.routeType) return routeInfo.routeType;
   if (candidate?.routeType) return candidate.routeType;
   const src = candidate?.viaItem || candidate?.arrivalItem || candidate;
-  const rawCd = src?.routeTypeCd;
-  const rawLabel = src?.routeTypeName;
-  const rawName = src?.routeName;
-  if (cleanStr(rawCd) !== '' || cleanStr(rawLabel) !== '') {
+  const rawCd = cleanStr(src?.routeTypeCd ?? candidate?.routeTypeCd);
+  const rawLabel = cleanStr(src?.routeTypeName ?? candidate?.routeTypeLabel);
+  const rawName = cleanStr(src?.routeName ?? candidate?.routeName);
+  if (rawCd !== '' || rawLabel !== '' || rawName !== '') {
     return mapRouteType(rawCd, rawLabel, rawName).routeType;
   }
   return 'OTHER';
+}
+
+function isVillageOrAirportRoute(candidate, routeInfo, resolvedType) {
+  if (resolvedType === 'VILLAGE' || resolvedType === 'AIRPORT') {
+    return true;
+  }
+  const src = candidate?.viaItem || candidate?.arrivalItem || candidate;
+  const rawCd = cleanStr(src?.routeTypeCd ?? candidate?.routeTypeCd);
+  if (VILLAGE_OR_AIRPORT_TYPE_CDS.has(rawCd)) {
+    return true;
+  }
+  const combinedLabel = [
+    routeInfo?.routeTypeLabel,
+    candidate?.routeTypeLabel,
+    src?.routeTypeName,
+    routeInfo?.routeName,
+    candidate?.routeName,
+    src?.routeName,
+  ]
+    .map(cleanStr)
+    .join(' ');
+  return VILLAGE_OR_AIRPORT_TEXT_PATTERN.test(combinedLabel);
+}
+
+function isAirportRouteCandidate(candidate, routeInfo, resolvedType) {
+  if (resolvedType === 'AIRPORT') return true;
+  const src = candidate?.viaItem || candidate?.arrivalItem || candidate;
+  const rawCd = cleanStr(src?.routeTypeCd ?? candidate?.routeTypeCd);
+  if (rawCd === '51' || rawCd === '52' || rawCd === '53') return true;
+  const combinedLabel = [
+    routeInfo?.routeTypeLabel,
+    candidate?.routeTypeLabel,
+    src?.routeTypeName,
+    routeInfo?.routeName,
+    candidate?.routeName,
+    src?.routeName,
+  ]
+    .map(cleanStr)
+    .join(' ');
+  return /공항|리무진/.test(combinedLabel);
+}
+
+function evaluateEmptyStationSeongnamPass({
+  candidate,
+  routeInfo,
+  fallbackRegion,
+  resolvedType,
+  assumeSeongnamStop,
+}) {
+  if (assumeSeongnamStop) {
+    return true;
+  }
+
+  const regionText = cleanStr(routeInfo?.regionName || fallbackRegion);
+  const metaText = [
+    regionText,
+    routeInfo?.startStationName,
+    candidate?.startStationName,
+    routeInfo?.endStationName,
+    candidate?.endStationName,
+    routeInfo?.routeName,
+    candidate?.routeName,
+    routeInfo?.companyName,
+  ]
+    .map(cleanStr)
+    .join(' ');
+
+  if (SEONGNAM_KEYWORD_PATTERN.test(metaText)) {
+    return true;
+  }
+
+  if (isVillageOrAirportRoute(candidate, routeInfo, resolvedType)) {
+    const hasExplicitOtherRegion =
+      regionText !== '' && OTHER_REGION_PATTERN.test(regionText) && !SEONGNAM_KEYWORD_PATTERN.test(regionText);
+    if (isAirportRouteCandidate(candidate, routeInfo, resolvedType)) {
+      return !hasExplicitOtherRegion;
+    }
+    if (/누리/.test(metaText) && !hasExplicitOtherRegion) {
+      return true;
+    }
+  }
+
+  return regionText.includes('성남');
 }
 
 /**
  * Evaluates a single candidate route against the 17 Seongnam carriers + Seongnam stop rule.
  * Village (VILLAGE) & Airport (AIRPORT) routes passing Seongnam stops are always permitted
  * regardless of carrier license naming (e.g. 공항리무진 or empty companyName).
- * When allowEmptyRegionFallback is true (e.g. querying arrivals on a confirmed Seongnam stop),
- * missing regionName/companyName on lookup failure does not drop the route.
+ * When assumeSeongnamStop is true (station-centric arrival lookup on a confirmed Seongnam stop),
+ * empty station lists returned by GBIS (resultCode '4') are treated as passing Seongnam.
  */
 export async function evaluateSeongnamRouteEligibility(
   candidate,
   deps = {},
-  { allowEmptyRegionFallback = false } = {}
+  { allowEmptyRegionFallback = false, assumeSeongnamStop = false } = {}
 ) {
   const routeId = cleanStr(candidate?.routeId);
   const fallbackRegion = cleanStr(candidate?.regionName);
@@ -160,7 +250,8 @@ export async function evaluateSeongnamRouteEligibility(
     };
   }
 
-  const cached = eligibilityCache.get(routeId);
+  const cacheKey = `${routeId}:${assumeSeongnamStop ? 1 : 0}:${allowEmptyRegionFallback ? 1 : 0}`;
+  const cached = eligibilityCache.get(cacheKey);
   if (cached && Date.now() <= cached.expiresAt) {
     return cached.value;
   }
@@ -171,20 +262,43 @@ export async function evaluateSeongnamRouteEligibility(
     const stations = bundle?.stations ?? [];
     const companyName = cleanStr(routeInfo?.companyName);
     const resolvedType = resolveCandidateRouteType(candidate, routeInfo);
-    const passesSeongnam = doesRoutePassSeongnam(
-      stations,
-      routeInfo?.regionName || fallbackRegion
-    );
+    const isSpecialType = isVillageOrAirportRoute(candidate, routeInfo, resolvedType);
+    const region = cleanStr(routeInfo?.regionName || fallbackRegion);
+
+    let passesSeongnam = false;
+    if (stations.length > 0) {
+      passesSeongnam = doesRoutePassSeongnam(stations, region);
+      if (!passesSeongnam && isSpecialType) {
+        const metaText = [
+          region,
+          routeInfo?.startStationName,
+          candidate?.startStationName,
+          routeInfo?.endStationName,
+          candidate?.endStationName,
+        ]
+          .map(cleanStr)
+          .join(' ');
+        passesSeongnam = SEONGNAM_KEYWORD_PATTERN.test(metaText);
+      }
+    } else {
+      passesSeongnam = evaluateEmptyStationSeongnamPass({
+        candidate,
+        routeInfo,
+        fallbackRegion,
+        resolvedType,
+        assumeSeongnamStop,
+      });
+    }
 
     let isEligible = false;
-    if (resolvedType === 'VILLAGE' || resolvedType === 'AIRPORT') {
+    if (isSpecialType) {
       isEligible = passesSeongnam;
     } else if (companyName) {
       isEligible = isAllowedSeongnamCarrier(companyName) && passesSeongnam;
-    } else if (fallbackRegion || cleanStr(routeInfo?.regionName)) {
-      isEligible = cleanStr(routeInfo?.regionName || fallbackRegion).includes('성남');
+    } else if (region) {
+      isEligible = region.includes('성남') || (assumeSeongnamStop && passesSeongnam);
     } else {
-      isEligible = allowEmptyRegionFallback;
+      isEligible = allowEmptyRegionFallback || assumeSeongnamStop;
     }
 
     const evaluation = {
@@ -195,7 +309,7 @@ export async function evaluateSeongnamRouteEligibility(
     };
 
     if (routeInfo || stations.length > 0) {
-      eligibilityCache.set(routeId, {
+      eligibilityCache.set(cacheKey, {
         value: evaluation,
         expiresAt: Date.now() + ROUTE_META_CACHE_TTL_MS,
       });
@@ -203,12 +317,19 @@ export async function evaluateSeongnamRouteEligibility(
 
     return evaluation;
   } catch {
-    const fallbackEligible =
-      preType === 'VILLAGE' || preType === 'AIRPORT'
-        ? fallbackRegion === '' ? allowEmptyRegionFallback : fallbackRegion.includes('성남')
-        : fallbackRegion
-          ? fallbackRegion.includes('성남')
-          : allowEmptyRegionFallback;
+    const isSpecialPreType = isVillageOrAirportRoute(candidate, null, preType);
+    const fallbackPasses = evaluateEmptyStationSeongnamPass({
+      candidate,
+      routeInfo: null,
+      fallbackRegion,
+      resolvedType: preType,
+      assumeSeongnamStop,
+    });
+    const fallbackEligible = isSpecialPreType
+      ? fallbackPasses || (fallbackRegion === '' && allowEmptyRegionFallback)
+      : fallbackRegion
+        ? fallbackRegion.includes('성남')
+        : allowEmptyRegionFallback || assumeSeongnamStop;
 
     return {
       isEligible: fallbackEligible,
@@ -225,11 +346,12 @@ export async function evaluateSeongnamRouteEligibility(
 export async function filterEligibleSeongnamRoutes(
   candidates = [],
   deps = {},
-  { concurrency = 5, allowEmptyRegionFallback = false } = {}
+  { concurrency = 5, allowEmptyRegionFallback = false, assumeSeongnamStop = false } = {}
 ) {
   const evaluated = await runWithConcurrency(candidates, concurrency, async (candidate) => {
     const evaluation = await evaluateSeongnamRouteEligibility(candidate, deps, {
       allowEmptyRegionFallback,
+      assumeSeongnamStop,
     });
     return {
       candidate,

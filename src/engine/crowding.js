@@ -27,13 +27,13 @@ const BASE_CROWDING_MAP = {
   FULL: {
     comfortScore: 14,
     level: 'FULL',
-    labelKo: '만차',
+    labelKo: '매우 혼잡',
     recommendationKo: '매우 혼잡하여 탑승이 어려울 수 있습니다. 다음 버스를 권장합니다.',
   },
   UNKNOWN: {
     comfortScore: 50,
     level: 'UNKNOWN',
-    labelKo: '정보 없음',
+    labelKo: '혼잡도 미제공',
     recommendationKo: '실시간 혼잡도 정보가 아직 제공되지 않는 차량입니다.',
   },
 };
@@ -77,19 +77,20 @@ export function evaluateCrowdingScore({
   const normalizedLevel = normalizeLevel(crowding);
   const normalizedRouteType =
     typeof routeType === 'string' && routeType.trim() ? routeType.trim().toUpperCase() : 'REGULAR';
-  const seats = normalizeSeats(remainSeats);
-  const isSeatedCoach = normalizedRouteType === 'WIDE' || normalizedRouteType === 'EXPRESS';
+  const isSeatedRoute = ['WIDE', 'EXPRESS', 'AIRPORT'].includes(normalizedRouteType);
+  const seats = isSeatedRoute ? normalizeSeats(remainSeats) : null;
 
   if (seats !== null) {
     if (seats === 0 || normalizedLevel === 'FULL') {
-      const score = seats === 0 ? (isSeatedCoach ? 10 : 14) : 16;
+      const score = seats === 0 ? 10 : 16;
       return {
         comfortScore: clampScore(score),
         level: 'FULL',
-        labelKo: isSeatedCoach ? '만석' : '만차',
-        recommendationKo: isSeatedCoach
-          ? '잔여 좌석이 0석입니다. 입석이 제한될 수 있으니 다음 버스를 권장합니다.'
-          : '빈 좌석이 없고 혼잡합니다. 다음 버스를 이용하는 편이 좋습니다.',
+        labelKo: seats === 0 ? '만석' : '매우 혼잡',
+        recommendationKo:
+          seats === 0
+            ? '잔여 좌석이 0석입니다. 입석이 제한될 수 있으니 다음 버스를 권장합니다.'
+            : '빈 좌석이 적고 매우 혼잡합니다. 다음 버스를 이용하는 편이 좋습니다.',
       };
     }
 

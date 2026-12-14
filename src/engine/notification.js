@@ -152,7 +152,7 @@ export function evaluateApproachAlert({ arrival = null, watchEntry = null } = {}
     const locationPart = currentStationName ? ` (${currentStationName} 부근)` : '';
     const title = isFinalStop
       ? `${routeName ? `${routeName}번 ` : ''}곧 도착 · 1정거장 전!`
-      : `${stopPrefix} 접근 알림`;
+      : `${stopPrefix} 승차 알림`;
     const message = `${stationName} 기준 ${etaText} · 현재 ${stopsAway}정거장 전${locationPart}${
       isFinalStop ? ' — 탑승 준비해 주세요.' : ''
     }`;

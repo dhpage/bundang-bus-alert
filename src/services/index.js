@@ -3,8 +3,10 @@ export {
   DEFAULT_QUICK_ROUTES,
   DEFAULT_ROUTE_ID,
   DEFAULT_STATION_ID,
+  NON_STOP_STATION_PATTERN,
   extractClosestBusesFromArrivals,
   getStatusMeta,
+  isNonStopStation,
   loadNearbyStations,
   loadRouteLocations,
   loadRouteOverview,
@@ -15,6 +17,14 @@ export {
   searchBusRoutes,
   searchStations,
 } from './gbisApi.js';
+
+export {
+  MAX_SEARCH_HISTORY,
+  addSearchHistoryItem,
+  clearSearchHistory,
+  loadSearchHistory,
+  removeSearchHistoryItem,
+} from './searchHistory.js';
 
 export {
   MOCK_INTERSECTION_SIGNALS,

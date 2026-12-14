@@ -91,7 +91,7 @@ export function createAlertToastItem(evalResult = {}, meta = {}) {
 
   return {
     id,
-    title: evalResult.title || `${routeName ? `${routeName}번 ` : ''}접근 알림`,
+    title: evalResult.title || `${routeName ? `${routeName}번 ` : ''}승차 알림`,
     message: evalResult.message || '',
     stopsAway,
     etaMin: evalResult.etaMin ?? null,

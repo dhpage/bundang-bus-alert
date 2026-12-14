@@ -25,7 +25,7 @@ async function fetchStationViaRoutes(stationId, deps) {
       servicePath: 'busstationservice/v2',
       operation: 'getBusStationViaRouteListv2',
       params: { stationId },
-      listKey: 'busRouteList',
+      listKey: ['busRouteList', 'busStationViaRouteList'],
       cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
       ...deps,
     });
@@ -38,7 +38,7 @@ async function fetchStationViaRoutes(stationId, deps) {
         servicePath: 'busstationservice/v2',
         operation: 'getBusStationRouteListv2',
         params: { stationId },
-        listKey: 'busRouteList',
+        listKey: ['busRouteList', 'busStationViaRouteList'],
         cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
         ...deps,
       });
@@ -157,19 +157,15 @@ export async function executeGbisArrival(event, deps = {}) {
         getRouteMetadataBundle(routeId, deps).catch(() => null),
       ]);
 
-      if (arrivalRes.empty || arrivalRes.items.length === 0) {
-        return jsonResponse(200, okEnvelope([], fetchedAt));
-      }
+      const filteredItems =
+        arrivalRes.empty || arrivalRes.items.length === 0
+          ? []
+          : arrivalRes.items.filter((item) => cleanStr(item.routeId) === routeId);
 
-      const filteredItems = arrivalRes.items.filter(
-        (item) => cleanStr(item.routeId) === routeId
-      );
+      const itemsToNormalize =
+        filteredItems.length > 0 ? filteredItems : [{ stationId, routeId }];
 
-      if (filteredItems.length === 0) {
-        return jsonResponse(200, okEnvelope([], fetchedAt));
-      }
-
-      const arrivals = normalizeArrivals(filteredItems, {
+      const arrivals = normalizeArrivals(itemsToNormalize, {
         stationId,
         stationNameHint,
         mobileNoHint,
@@ -205,10 +201,19 @@ export async function executeGbisArrival(event, deps = {}) {
 
     const eligibleEntries = await filterEligibleSeongnamRoutes(mergedCandidates, deps, {
       concurrency: 5,
+      allowEmptyRegionFallback: true,
+      assumeSeongnamStop: true,
     });
 
     if (eligibleEntries.length === 0) {
       return jsonResponse(200, okEnvelope([], fetchedAt));
+    }
+
+    const routeBundlesById = new Map();
+    for (const entry of eligibleEntries) {
+      if (entry.routeBundle && entry.candidate?.routeId) {
+        routeBundlesById.set(entry.candidate.routeId, entry.routeBundle);
+      }
     }
 
     const arrivals = sortNormalizedArrivals(
@@ -218,6 +223,7 @@ export async function executeGbisArrival(event, deps = {}) {
           stationId,
           stationNameHint,
           mobileNoHint,
+          routeBundlesById,
           fetchedAt,
         }
       )

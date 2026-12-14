@@ -15,7 +15,7 @@ export function AlertToastBanner({
     <div
       role="region"
       aria-live="assertive"
-      aria-label="실시간 승차 접근 알림"
+      aria-label="실시간 승차 알림"
       className={`space-y-2 ${className}`}
     >
       {list.length > 1 && onDismissAll && (

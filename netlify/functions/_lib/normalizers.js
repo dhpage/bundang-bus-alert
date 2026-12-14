@@ -21,6 +21,9 @@ const ROUTE_TYPE_MAP = {
   '22': { routeType: 'EXPRESS', defaultLabel: '좌석형농어촌버스' },
   '23': { routeType: 'REGULAR', defaultLabel: '일반형농어촌버스' },
   '30': { routeType: 'VILLAGE', defaultLabel: '마을버스' },
+  '31': { routeType: 'VILLAGE', defaultLabel: '마을버스' },
+  '32': { routeType: 'VILLAGE', defaultLabel: '마을버스' },
+  '33': { routeType: 'VILLAGE', defaultLabel: '마을버스' },
   '41': { routeType: 'EXPRESS', defaultLabel: '고속형시외버스' },
   '42': { routeType: 'EXPRESS', defaultLabel: '좌석형시외버스' },
   '43': { routeType: 'REGULAR', defaultLabel: '일반형시외버스' },
@@ -38,7 +41,8 @@ const CROWDING_MAP = {
   '4': 'FULL',
 };
 
-export const NON_STOP_STATION_PATTERN = /\(\s*미정차\s*\)|미정차|\(\s*경유\s*\)/;
+export const NON_STOP_STATION_PATTERN =
+  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
 
 export function isNonStopStationName(name) {
   return NON_STOP_STATION_PATTERN.test(cleanStr(name));
@@ -97,7 +101,15 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
   const labelFromApi = cleanStr(routeTypeName);
   const nameStr = cleanStr(routeName).toUpperCase();
 
-  if (code === '51' || code === '52' || code === '53' || labelFromApi.includes('공항')) {
+  if (
+    code === '51' ||
+    code === '52' ||
+    code === '53' ||
+    labelFromApi.includes('공항') ||
+    labelFromApi.includes('리무진') ||
+    nameStr.includes('공항') ||
+    nameStr.includes('리무진')
+  ) {
     return {
       routeType: 'AIRPORT',
       routeTypeLabel: labelFromApi || ROUTE_TYPE_MAP[code]?.defaultLabel || '공항버스',
@@ -119,8 +131,13 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
     };
   }
 
-  if (labelFromApi.includes('마을')) {
-    return { routeType: 'VILLAGE', routeTypeLabel: labelFromApi };
+  if (
+    labelFromApi.includes('마을') ||
+    labelFromApi.includes('누리') ||
+    nameStr.includes('마을') ||
+    nameStr.includes('누리')
+  ) {
+    return { routeType: 'VILLAGE', routeTypeLabel: labelFromApi || '마을버스' };
   }
   if (labelFromApi.includes('광역') || labelFromApi.includes('순환')) {
     return { routeType: 'WIDE', routeTypeLabel: labelFromApi };
@@ -140,10 +157,28 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
 
 /**
  * Maps GBIS crowded code (1..4) to canonical crowding enum.
+ * For seated routes (WIDE/EXPRESS/AIRPORT) when crowded is UNKNOWN and remainSeats >= 0,
+ * derives crowding from remaining seat count (0->FULL, 1..5->HIGH, 6..15->MEDIUM, >=16->LOW).
  */
-export function mapCrowding(crowded) {
+export function mapCrowding(crowded, { routeType = 'REGULAR', remainSeats = null } = {}) {
   const key = cleanStr(crowded);
-  return CROWDING_MAP[key] ?? 'UNKNOWN';
+  if (CROWDING_MAP[key]) {
+    return CROWDING_MAP[key];
+  }
+
+  if (
+    SEATED_ROUTE_TYPES.has(routeType) &&
+    typeof remainSeats === 'number' &&
+    Number.isFinite(remainSeats) &&
+    remainSeats >= 0
+  ) {
+    if (remainSeats === 0) return 'FULL';
+    if (remainSeats <= 5) return 'HIGH';
+    if (remainSeats <= 15) return 'MEDIUM';
+    return 'LOW';
+  }
+
+  return 'UNKNOWN';
 }
 
 /**
@@ -227,6 +262,7 @@ export function normalizeRouteSearchList(rawItems, keyword = '') {
         routeName,
         routeType,
         routeTypeLabel,
+        routeTypeCd: cleanStr(item.routeTypeCd),
         regionName: cleanStr(item.regionName),
         districtCd: cleanStr(item.districtCd),
         startStationName: cleanStr(item.startStationName || item.stStaNm),
@@ -563,6 +599,7 @@ export function normalizeBusLocations(
     }
 
     const rawSpeed = toOptionalInt(item.speedKmh ?? item.speed);
+    const speedKmh = rawSpeed !== null && rawSpeed > 0 ? rawSpeed : null;
     const resolvedRouteName = cleanStr(item.routeName) || routeInfo?.routeName || '';
     const hasItemRouteType =
       cleanStr(item.routeTypeCd) !== '' || cleanStr(item.routeTypeName) !== '';
@@ -570,6 +607,8 @@ export function normalizeBusLocations(
       ? mapRouteType(item.routeTypeCd, item.routeTypeName, resolvedRouteName).routeType
       : routeInfo?.routeType ||
         mapRouteType('', routeInfo?.routeTypeLabel, resolvedRouteName).routeType;
+    const remainSeats = mapRemainSeats(item.remainSeatCnt, routeType);
+    const crowding = mapCrowding(item.crowded, { routeType, remainSeats });
 
     return {
       busId: `GBIS-${vehicleNo || `${resolvedRouteId}-${currentStationSeq ?? idx}`}`,
@@ -582,14 +621,14 @@ export function normalizeBusLocations(
         lat: basePos.lat ?? null,
         lng: basePos.lng ?? null,
         bearing,
-        speedKmh: rawSpeed,
+        speedKmh,
       },
       currentStationSeq,
       currentStationId,
       currentStationName:
         cleanStr(item.stationName || item.stationNm) || matchedStation?.stationName || '',
-      crowding: mapCrowding(item.crowded),
-      remainSeats: mapRemainSeats(item.remainSeatCnt, routeType),
+      crowding,
+      remainSeats,
       isLowFloor: mapIsLowFloor(item.lowPlate),
       isLastBus: mapIsLastBus(item.endBus),
       updatedAt,
@@ -599,7 +638,7 @@ export function normalizeBusLocations(
 
 /**
  * Estimates initial moving speed (km/h) along stationsBySeq from currentStationSeq to staOrder.
- * Returns integer in [10, 75] when valid, otherwise null.
+ * Returns integer in [5, 85] when valid, otherwise null.
  */
 function estimateApproachSpeedKmh({ currentStationSeq, staOrder, rawEtaSec, stationsBySeq }) {
   if (
@@ -630,7 +669,7 @@ function estimateApproachSpeedKmh({ currentStationSeq, staOrder, rawEtaSec, stat
   const roadMeters = totalStraightMeters * 1.18;
   const kmh = (roadMeters / rawEtaSec) * 3.6;
 
-  if (!Number.isFinite(kmh) || kmh < 10 || kmh > 75) {
+  if (!Number.isFinite(kmh) || kmh < 5 || kmh > 85) {
     return null;
   }
   return Math.round(kmh);
@@ -682,13 +721,16 @@ function normalizeArrivalBusSlot(
     matchedStation?.stationName ||
     '';
 
+  const remainSeats = mapRemainSeats(item[`remainSeatCnt${suffix}`], routeType);
+  const crowding = mapCrowding(item[`crowded${suffix}`], { routeType, remainSeats });
+
   const slot = {
     rawEtaSec,
     stopsAway: validStopsAway,
     currentStationName,
     vehicleNo,
-    crowding: mapCrowding(item[`crowded${suffix}`]),
-    remainSeats: mapRemainSeats(item[`remainSeatCnt${suffix}`], routeType),
+    crowding,
+    remainSeats,
     isLowFloor: mapIsLowFloor(item[`lowPlate${suffix}`]),
     isLastBus: mapIsLastBus(item[`endBus${suffix}`]),
   };
@@ -715,12 +757,13 @@ function normalizeArrivalBusSlot(
   return slot;
 }
 
-function mapArrivalStatus(flag, firstBus, secondBus) {
+function mapArrivalStatus(flag, firstBus, secondBus, isOriginStop = false) {
   const upperFlag = cleanStr(flag).toUpperCase();
   if (upperFlag === 'WAIT') return 'WAITING_AT_GARAGE';
   if (upperFlag === 'STOP') return 'ENDED';
   if (upperFlag === 'RUN' || upperFlag === 'PASS') return 'RUNNING';
   if (firstBus !== null || secondBus !== null) return 'RUNNING';
+  if (isOriginStop) return 'WAITING_AT_GARAGE';
   return 'NO_INFO';
 }
 
@@ -735,6 +778,7 @@ export function normalizeArrivals(
     stationNameHint = '',
     mobileNoHint = '',
     routeBundle = null,
+    routeBundlesById = null,
     fetchedAt = toKstIsoString(),
   }
 ) {
@@ -749,9 +793,11 @@ export function normalizeArrivals(
     const resolvedRouteId = cleanStr(item.routeId) || cleanStr(viaItem?.routeId);
 
     const routeMeta =
-      routeBundle && (!routeBundle.routeInfo || routeBundle.routeInfo.routeId === resolvedRouteId)
+      (routeBundle && (!routeBundle.routeInfo || routeBundle.routeInfo.routeId === resolvedRouteId)
         ? routeBundle
-        : getCachedRouteMeta(resolvedRouteId);
+        : null) ||
+      routeBundlesById?.get(resolvedRouteId) ||
+      getCachedRouteMeta(resolvedRouteId);
 
     const matchedById = routeMeta?.stationsById?.get(resolvedStationId)?.station ?? null;
     const staOrder =
@@ -785,9 +831,9 @@ export function normalizeArrivals(
       routeMeta?.routeInfo?.routeName ||
       '';
 
-    const rawTypeCd = item.routeTypeCd ?? viaItem?.routeTypeCd;
-    const rawTypeName = item.routeTypeName ?? viaItem?.routeTypeName;
-    const hasItemRouteType = cleanStr(rawTypeCd) !== '' || cleanStr(rawTypeName) !== '';
+    const rawTypeCd = cleanStr(item.routeTypeCd) || cleanStr(viaItem?.routeTypeCd);
+    const rawTypeName = cleanStr(item.routeTypeName) || cleanStr(viaItem?.routeTypeName);
+    const hasItemRouteType = rawTypeCd !== '' || rawTypeName !== '';
     const routeType = hasItemRouteType
       ? mapRouteType(rawTypeCd, rawTypeName, routeName).routeType
       : routeMeta?.routeInfo?.routeType ||
@@ -817,27 +863,43 @@ export function normalizeArrivals(
       toOptionalInt(item.turnSeq ?? viaItem?.turnSeq) ??
       routeMeta?.turnSeq ??
       null;
+    const isInbound = Boolean(turnSeq !== null && staOrder !== null && staOrder > turnSeq);
+    const isOriginStop = Boolean(
+      staOrder !== null && (staOrder === 1 || (turnSeq !== null && staOrder === turnSeq + 1))
+    );
     const isOriginSection = Boolean(
       staOrder !== null &&
         (staOrder <= 3 || (turnSeq !== null && staOrder > turnSeq && staOrder <= turnSeq + 2))
     );
-    const originStationName =
-      turnSeq !== null && staOrder !== null && staOrder > turnSeq
-        ? cleanStr(routeInfo?.endStationName) ||
-          cleanStr(routeMeta?.turnStationName) ||
-          cleanStr(routeInfo?.startStationName)
-        : cleanStr(routeInfo?.startStationName) ||
-          cleanStr(routeMeta?.stations?.[0]?.stationName);
+    const originStationName = isInbound
+      ? cleanStr(routeInfo?.endStationName) ||
+        cleanStr(routeMeta?.turnStationName) ||
+        cleanStr(routeInfo?.startStationName) ||
+        cleanStr(routeMeta?.visibleStations?.[0]?.stationName) ||
+        cleanStr(routeMeta?.stations?.[0]?.stationName)
+      : cleanStr(routeInfo?.startStationName) ||
+        cleanStr(routeMeta?.visibleStations?.[0]?.stationName) ||
+        cleanStr(routeMeta?.stations?.[0]?.stationName);
+
+    const upFirstTime = cleanStr(routeInfo?.upFirstTime);
+    const upLastTime = cleanStr(routeInfo?.upLastTime);
+    const downFirstTime = cleanStr(routeInfo?.downFirstTime);
+    const downLastTime = cleanStr(routeInfo?.downLastTime);
+    const firstTime = isInbound ? downFirstTime || upFirstTime : upFirstTime || downFirstTime;
+    const lastTime = isInbound ? downLastTime || upLastTime : upLastTime || downLastTime;
 
     const schedule = {
-      upFirstTime: cleanStr(routeInfo?.upFirstTime),
-      upLastTime: cleanStr(routeInfo?.upLastTime),
-      downFirstTime: cleanStr(routeInfo?.downFirstTime),
-      downLastTime: cleanStr(routeInfo?.downLastTime),
+      upFirstTime,
+      upLastTime,
+      downFirstTime,
+      downLastTime,
+      firstTime,
+      lastTime,
       peekAlloc: routeInfo?.peekAlloc ?? null,
       nPeekAlloc: routeInfo?.nPeekAlloc ?? null,
       staOrder,
       turnSeq,
+      isOriginStop,
       isOriginSection,
       originStationName,
     };
@@ -852,7 +914,7 @@ export function normalizeArrivals(
       routeName,
       routeType,
       directionText,
-      status: mapArrivalStatus(item.flag, firstBus, secondBus),
+      status: mapArrivalStatus(item.flag, firstBus, secondBus, isOriginStop),
       firstBus,
       secondBus,
       schedule,

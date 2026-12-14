@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   AlertTriangle,
@@ -37,6 +38,48 @@ import {
 const ROUTE_SOURCE_ID = 'bundang-route-source';
 const ROUTE_CASING_LAYER_ID = 'bundang-route-casing';
 const ROUTE_LINE_LAYER_ID = 'bundang-route-line';
+const STYLE_LOAD_TIMEOUT_MS = 12000;
+
+let workerConfigured = false;
+function ensureMapLibreWorkerUrl() {
+  if (workerConfigured || typeof window === 'undefined') return;
+  if (typeof maplibregl.setWorkerUrl === 'function' && typeof maplibreWorkerUrl === 'string' && maplibreWorkerUrl) {
+    maplibregl.setWorkerUrl(maplibreWorkerUrl);
+    workerConfigured = true;
+  }
+}
+
+function isIgnorableMapError(evt) {
+  const err = evt?.error;
+  const name = String(err?.name || '');
+  const message = String(err?.message || '');
+  return name === 'AbortError' || /\babort(ed)?\b/i.test(message);
+}
+
+function isStyleJsonFatalError(evt, activeStyleUrl) {
+  if (!evt || evt.sourceId || evt.tile) return false;
+  const err = evt.error;
+  const message = String(err?.message || '');
+  const errUrl = String(err?.url || '');
+  const status = Number(err?.status);
+
+  // 워커, 스프라이트, 폰트 글리프 등 부가 리소스 오류는 메인 스타일 실패로 간주하지 않음
+  if (/worker/i.test(message) || /sprite|\/fonts\/|\.pbf\b/i.test(errUrl || message)) {
+    return false;
+  }
+
+  if (activeStyleUrl && (errUrl === activeStyleUrl || message.includes(activeStyleUrl))) {
+    return true;
+  }
+
+  if (Number.isFinite(status) && (status === 0 || status >= 400)) {
+    return true;
+  }
+
+  return /failed to fetch|networkerror|load failed|unexpected token|json|validation|invalid style/i.test(
+    message
+  );
+}
 
 function getStationId(station) {
   if (station?.stationId != null && station.stationId !== '') {
@@ -418,7 +461,7 @@ export function BundangMap({
         if (!isStyleReadyRef.current && mapRef.current === map) {
           triggerFallbackFn?.(styleObj.id, '응답 시간 초과');
         }
-      }, 10000);
+      }, STYLE_LOAD_TIMEOUT_MS);
 
       try {
         map.setStyle(styleObj.url, { diff: false });
@@ -472,6 +515,13 @@ export function BundangMap({
     (styleId) => {
       const targetStyle = MAP_STYLES.find((style) => style.id === styleId);
       if (!targetStyle || !mapRef.current) return;
+      if (
+        styleId === activeStyleIdRef.current &&
+        !usingMinimalFallbackRef.current &&
+        isStyleReadyRef.current
+      ) {
+        return;
+      }
 
       failedStylesRef.current.delete(styleId);
       setStyleNotice(null);
@@ -511,6 +561,7 @@ export function BundangMap({
     setMapInitError(null);
 
     try {
+      ensureMapLibreWorkerUrl();
       map = new maplibregl.Map({
         container,
         style: initialStyle.url,
@@ -540,7 +591,7 @@ export function BundangMap({
         if (!isDisposed && !isStyleReadyRef.current) {
           fallbackToNextStyle(activeStyleIdRef.current, '응답 시간 초과');
         }
-      }, 10000);
+      }, STYLE_LOAD_TIMEOUT_MS);
 
       map.on('style.load', () => {
         if (isDisposed) return;
@@ -548,6 +599,13 @@ export function BundangMap({
         isStyleReadyRef.current = true;
         styleErrorCountRef.current = 0;
         syncRouteLayers();
+      });
+
+      map.on('sourcedata', (evt) => {
+        if (isDisposed) return;
+        if (evt?.isSourceLoaded && evt?.sourceId && evt.sourceId !== ROUTE_SOURCE_ID) {
+          styleErrorCountRef.current = 0;
+        }
       });
 
       map.on('click', () => {
@@ -565,17 +623,24 @@ export function BundangMap({
         }
 
         if (usingMinimalFallbackRef.current) return;
+        if (evt?.style && map.style && evt.style !== map.style) return;
+        if (isIgnorableMapError(evt)) return;
 
-        // 스타일 JSON 자체 로드 실패 (sourceId가 없거나 스타일 로드 완료 전 오류)
-        if (!isStyleReadyRef.current || !evt?.sourceId) {
+        const currentStyleObj = MAP_STYLES.find((s) => s.id === activeStyleIdRef.current);
+
+        // 스타일 JSON 자체의 치명적 네트워크/HTTP/파싱 실패일 때만 즉시 폴백
+        if (!isStyleReadyRef.current && isStyleJsonFatalError(evt, currentStyleObj?.url)) {
           fallbackToNextStyle(activeStyleIdRef.current, '스타일 로드 실패');
           return;
         }
 
-        // 외부 벡터 타일 소스 연속 실패 시 자동 대체 스타일로 전환
-        if (evt.sourceId !== ROUTE_SOURCE_ID) {
-          styleErrorCountRef.current += 1;
-          if (styleErrorCountRef.current >= 4) {
+        // 외부 벡터/래스터 타일 소스 자체의 지속적 실패 감지 (개별 글리프·스프라이트·일시 취소 제외)
+        if (evt?.sourceId && evt.sourceId !== ROUTE_SOURCE_ID) {
+          const status = Number(evt?.error?.status);
+          if (status === 404 && evt.tile) return;
+
+          styleErrorCountRef.current += !evt.tile ? 3 : 1;
+          if (styleErrorCountRef.current >= 6) {
             fallbackToNextStyle(activeStyleIdRef.current, '타일 응답 오류');
           }
         }

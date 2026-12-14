@@ -160,12 +160,9 @@ export function estimateTimetableDispatch({
   nowIso = '',
 } = {}) {
   const safeSchedule = schedule && typeof schedule === 'object' ? schedule : {};
-  const staOrder = toOptionalInt(safeSchedule.staOrder);
-  const isOrigin = Boolean(
-    safeSchedule.isOriginStop ||
-      safeSchedule.isOriginSection ||
-      staOrder === 1
-  );
+  // The server determines route endpoints. Nearby stops and turnaround sections
+  // are not origins, even when their sequence or names look similar.
+  const isOrigin = safeSchedule.isOrigin === true;
   const originStationName =
     typeof safeSchedule.originStationName === 'string'
       ? safeSchedule.originStationName.trim()

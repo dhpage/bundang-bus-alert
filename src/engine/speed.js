@@ -1,157 +1,94 @@
-/**
- * Pure bus speed estimation engine (Browser & Node.js compatible).
- * Estimates segment speed (km/h) from consecutive bus GPS snapshots using Haversine distance
- * with a road curvature multiplier (~1.18), without React, DOM, storage, or fetch.
- */
-
+/** Pure speed estimation; inputs and outputs are serializable in browser and Node. */
 const EARTH_RADIUS_METERS = 6371000;
-const ROAD_TORTUOSITY_FACTOR = 1.18;
 const MIN_ELAPSED_SEC = 4;
 const MAX_ELAPSED_SEC = 600;
-const MIN_SPEED_KMH = 5;
 const MAX_SPEED_KMH = 95;
 const MOVED_THRESHOLD_METERS = 8;
+const ESTIMATE_MAX_AGE_MS = 45000;
 
-function toFiniteNumber(val) {
-  if (val === null || val === undefined || val === '') return null;
-  const num = Number(val);
-  return Number.isFinite(num) ? num : null;
+function finite(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
-
-function toTimestampMs(isoOrDate) {
-  if (!isoOrDate) return null;
-  const ms = Date.parse(isoOrDate);
-  return Number.isFinite(ms) ? ms : null;
+function timestamp(value) {
+  const parsed = typeof value === 'number' ? value : Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : null;
 }
-
-function haversineMeters(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return EARTH_RADIUS_METERS * c;
+function distance(lat1, lng1, lat2, lng2) {
+  const r = Math.PI / 180;
+  const a = Math.sin((lat2 - lat1) * r / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lng2 - lng1) * r / 2) ** 2;
+  return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(a)));
 }
-
-function getBusSnapshotKey(bus) {
-  if (!bus || typeof bus !== 'object') return null;
-  if (typeof bus.busId === 'string' && bus.busId.trim()) return bus.busId.trim();
-  if (typeof bus.vehicleNo === 'string' && bus.vehicleNo.trim()) {
-    return `${bus.routeId || 'ROUTE'}:${bus.vehicleNo.trim()}`;
-  }
-  return null;
+function keyFor(bus) {
+  return bus?.busId ? String(bus.busId) : bus?.vehicleNo ? `${bus.routeId || 'ROUTE'}:${bus.vehicleNo}` : null;
 }
 
 /**
- * Estimates speedKmh for buses lacking upstream telemetry by comparing against prevSnapshots.
- * Holds the last moved segment speed across intermediate polls where discrete GBIS station
- * coordinates have not yet changed, and only recomputes when stationSeq changes or the bus
- * moves >= 8m using (currentMs - (prev.stationEnteredAtMs || prevMs)) / 1000.
- *
- * @param {object} [params]
- * @param {Array<object>} [params.buses=[]] NormalizedBus[]
- * @param {Record<string, { lat: number, lng: number, updatedAt: string, stationSeq?: number|null, speedKmh?: number|null, stationEnteredAtMs?: number|null, lastMovedSpeedKmh?: number|null }>} [params.prevSnapshots={}]
- * @param {string} [params.nowIso] Fallback ISO timestamp if bus.updatedAt is missing
- * @returns {{
- *   buses: Array<object>,
- *   nextSnapshots: Record<string, { lat: number, lng: number, updatedAt: string, stationSeq: number|null, speedKmh: number|null, stationEnteredAtMs: number|null, lastMovedSpeedKmh: number|null }>
- * }}
+ * Speed telemetry is preserved; otherwise a recent segment is estimated from
+ * distinct timestamped positions. Optional contextByBus[key].roadDistanceMeters
+ * can supply measured route distance between the two snapshots. Missing, stale,
+ * implausible or stationary observations never become fabricated live speeds.
  */
-export function estimateBusSpeeds({ buses = [], prevSnapshots = {}, nowIso = '' } = {}) {
-  const list = Array.isArray(buses) ? buses : [];
-  const prevMap = prevSnapshots && typeof prevSnapshots === 'object' ? prevSnapshots : {};
+export function estimateBusSpeeds({ buses = [], prevSnapshots = {}, nowIso = '', contextByBus = {} } = {}) {
   const nextSnapshots = {};
-
-  const enrichedBuses = list.map((bus) => {
+  const enriched = (Array.isArray(buses) ? buses : []).map((bus) => {
     if (!bus || typeof bus !== 'object') return bus;
+    const key = keyFor(bus);
+    const lat = finite(bus.position?.lat);
+    const lng = finite(bus.position?.lng);
+    const validPosition = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const currentTime = timestamp(bus.updatedAt || nowIso);
+    const prev = key ? prevSnapshots?.[key] : null;
+    const prevTime = timestamp(prev?.updatedAt);
+    const anchorLat = finite(prev?.anchorLat) ?? finite(prev?.lat);
+    const anchorLng = finite(prev?.anchorLng) ?? finite(prev?.lng);
+    const anchorTime = finite(prev?.anchorTime) ?? timestamp(prev?.updatedAt);
+    const observed = finite(bus.position?.speedKmh);
+    let speed = observed !== null && observed >= 0 && observed <= MAX_SPEED_KMH ? Math.round(observed) : null;
+    let source = speed !== null ? (bus.position?.speedSource || 'TELEMETRY') : null;
+    let lastSpeed = finite(prev?.lastMovedSpeedKmh);
+    let lastSpeedTime = finite(prev?.lastMovedAtMs);
+    let nextAnchorLat = anchorLat;
+    let nextAnchorLng = anchorLng;
+    let nextAnchorTime = anchorTime;
 
-    const key = getBusSnapshotKey(bus);
-    const lat = toFiniteNumber(bus.position?.lat);
-    const lng = toFiniteNumber(bus.position?.lng);
-    const existingRaw = toFiniteNumber(bus.position?.speedKmh);
-    const existingSpeed =
-      existingRaw !== null && existingRaw > 0
-        ? Math.max(MIN_SPEED_KMH, Math.min(MAX_SPEED_KMH, Math.round(existingRaw)))
-        : null;
-    const currentTimestamp = bus.updatedAt || nowIso || null;
-    const currentMs = toTimestampMs(currentTimestamp);
-    const stationSeq = toFiniteNumber(bus.currentStationSeq);
-
-    const prev = key ? prevMap[key] : null;
-    const prevLat = toFiniteNumber(prev?.lat);
-    const prevLng = toFiniteNumber(prev?.lng);
-    const prevMs = toTimestampMs(prev?.updatedAt);
-    const prevSeq = toFiniteNumber(prev?.stationSeq);
-    const prevEnteredMs = toFiniteNumber(prev?.stationEnteredAtMs) ?? prevMs;
-    const prevMovedRaw = toFiniteNumber(prev?.lastMovedSpeedKmh) ?? toFiniteNumber(prev?.speedKmh);
-    const prevMovedSpeed =
-      prevMovedRaw !== null && prevMovedRaw > 0
-        ? Math.max(MIN_SPEED_KMH, Math.min(MAX_SPEED_KMH, Math.round(prevMovedRaw)))
-        : null;
-
-    const straightMeters =
-      prevLat !== null && prevLng !== null && lat !== null && lng !== null
-        ? haversineMeters(prevLat, prevLng, lat, lng)
-        : null;
-    const seqChanged = stationSeq !== null && prevSeq !== null && stationSeq !== prevSeq;
-    const movedEnough = straightMeters !== null && straightMeters >= MOVED_THRESHOLD_METERS;
-    const hasProgressed = Boolean(prev && (seqChanged || movedEnough));
-
-    let resolvedSpeed = existingSpeed;
-
-    if (resolvedSpeed === null && key && lat !== null && lng !== null) {
-      if (prev && prevLat !== null && prevLng !== null && currentMs !== null) {
-        if (hasProgressed) {
-          const anchorMs = prevEnteredMs ?? prevMs;
-          const elapsedSec = anchorMs !== null ? (currentMs - anchorMs) / 1000 : null;
-          if (elapsedSec !== null && elapsedSec >= MIN_ELAPSED_SEC && elapsedSec <= MAX_ELAPSED_SEC) {
-            if (straightMeters !== null && straightMeters > 0) {
-              const roadMeters = straightMeters * ROAD_TORTUOSITY_FACTOR;
-              const rawKmh = (roadMeters / elapsedSec) * 3.6;
-              resolvedSpeed = Math.max(MIN_SPEED_KMH, Math.min(MAX_SPEED_KMH, Math.round(rawKmh)));
-            } else {
-              resolvedSpeed = prevMovedSpeed;
-            }
-          } else if (elapsedSec !== null && elapsedSec < MIN_ELAPSED_SEC) {
-            resolvedSpeed = prevMovedSpeed;
-          }
-        } else {
-          resolvedSpeed = prevMovedSpeed;
+    if (validPosition && currentTime !== null) {
+      if (anchorLat === null || anchorLng === null || anchorTime === null || currentTime < anchorTime) {
+        nextAnchorLat = lat; nextAnchorLng = lng; nextAnchorTime = currentTime;
+        lastSpeed = null; lastSpeedTime = null;
+      } else {
+        const meters = distance(anchorLat, anchorLng, lat, lng);
+        const elapsed = (currentTime - anchorTime) / 1000;
+        if (meters >= MOVED_THRESHOLD_METERS && elapsed >= MIN_ELAPSED_SEC) {
+          const roadMeters = finite(contextByBus?.[key]?.roadDistanceMeters);
+          const actualMeters = roadMeters !== null && roadMeters >= meters && roadMeters <= meters * 3 ? roadMeters : meters;
+          const calculated = actualMeters / elapsed * 3.6;
+          if (elapsed <= MAX_ELAPSED_SEC && calculated > 0 && calculated <= MAX_SPEED_KMH) {
+            lastSpeed = Math.round(calculated);
+            lastSpeedTime = currentTime;
+            if (speed === null) { speed = lastSpeed; source = 'ESTIMATED'; }
+          } else { lastSpeed = null; lastSpeedTime = null; }
+          nextAnchorLat = lat; nextAnchorLng = lng; nextAnchorTime = currentTime;
+        } else if (elapsed > MAX_ELAPSED_SEC) {
+          nextAnchorLat = lat; nextAnchorLng = lng; nextAnchorTime = currentTime;
+          lastSpeed = null; lastSpeedTime = null;
+        }
+        if (speed === null && lastSpeed !== null && lastSpeedTime !== null &&
+            currentTime >= lastSpeedTime && currentTime - lastSpeedTime <= ESTIMATE_MAX_AGE_MS) {
+          speed = lastSpeed; source = 'ESTIMATED';
         }
       }
+      if (key && (prevTime === null || currentTime >= prevTime)) {
+        nextSnapshots[key] = { lat, lng, updatedAt: bus.updatedAt || nowIso, stationSeq: finite(bus.currentStationSeq),
+          anchorLat: nextAnchorLat, anchorLng: nextAnchorLng, anchorTime: nextAnchorTime,
+          lastMovedSpeedKmh: lastSpeed, lastMovedAtMs: lastSpeedTime };
+      } else if (key && prev) {
+        nextSnapshots[key] = prev;
+        if (observed === null) { speed = null; source = null; }
+      }
     }
-
-    if (key && lat !== null && lng !== null) {
-      const nextStationEnteredAtMs = !prev || hasProgressed ? currentMs : prevEnteredMs ?? currentMs;
-      const nextLastMovedSpeedKmh =
-        resolvedSpeed !== null && resolvedSpeed > 0 ? resolvedSpeed : prevMovedSpeed;
-
-      nextSnapshots[key] = {
-        lat,
-        lng,
-        updatedAt: currentTimestamp || '',
-        stationSeq,
-        speedKmh: resolvedSpeed,
-        stationEnteredAtMs: nextStationEnteredAtMs,
-        lastMovedSpeedKmh: nextLastMovedSpeedKmh,
-      };
-    }
-
-    return {
-      ...bus,
-      position: {
-        ...(bus.position || {}),
-        lat,
-        lng,
-        speedKmh: resolvedSpeed,
-      },
-    };
+    return { ...bus, position: { ...(bus.position || {}), lat, lng, speedKmh: speed, speedSource: source } };
   });
-
-  return {
-    buses: enrichedBuses,
-    nextSnapshots,
-  };
+  return { buses: enriched, nextSnapshots };
 }

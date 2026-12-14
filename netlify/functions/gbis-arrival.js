@@ -49,12 +49,21 @@ async function fetchStationViaRoutes(stationId, deps) {
 }
 
 function mergeArrivalAndViaRoutes(arrivalItems = [], viaItems = []) {
-  const merged = new Map();
+  const merged = [];
+  const orderOf = (item) => {
+    const order = cleanStr(item?.staOrder);
+    return /^\d+$/.test(order) && Number.isSafeInteger(Number(order)) && Number(order) > 0
+      ? String(Number(order))
+      : order;
+  };
 
   for (const viaItem of viaItems) {
     const rId = cleanStr(viaItem?.routeId);
     if (!rId) continue;
-    merged.set(rId, {
+    const existing = merged.find((entry) => entry.routeId === rId &&
+      orderOf(entry.viaItem) === orderOf(viaItem));
+    if (existing) continue;
+    merged.push({
       routeId: rId,
       regionName: cleanStr(viaItem.regionName),
       viaItem,
@@ -65,14 +74,20 @@ function mergeArrivalAndViaRoutes(arrivalItems = [], viaItems = []) {
   for (const arrivalItem of arrivalItems) {
     const rId = cleanStr(arrivalItem?.routeId);
     if (!rId) continue;
-    const existing = merged.get(rId);
+    const arrivalOrder = orderOf(arrivalItem);
+    const candidates = merged.filter((entry) => entry.routeId === rId && !entry.arrivalItem);
+    let existing = candidates.find((entry) =>
+      arrivalOrder && orderOf(entry.viaItem) === arrivalOrder
+    );
+    if (!existing && candidates.length === 1 &&
+        (!arrivalOrder || !orderOf(candidates[0].viaItem))) existing = candidates[0];
     if (existing) {
       existing.arrivalItem = arrivalItem;
       if (!existing.regionName) {
         existing.regionName = cleanStr(arrivalItem.regionName);
       }
     } else {
-      merged.set(rId, {
+      merged.push({
         routeId: rId,
         regionName: cleanStr(arrivalItem.regionName),
         viaItem: null,
@@ -81,20 +96,23 @@ function mergeArrivalAndViaRoutes(arrivalItems = [], viaItems = []) {
     }
   }
 
-  return Array.from(merged.values());
+  return merged;
 }
 
 function sortNormalizedArrivals(arrivals = []) {
+  const earliestEta = (arrival) => {
+    const valid = [arrival.firstBus?.rawEtaSec, arrival.secondBus?.rawEtaSec]
+      .filter((eta) => Number.isFinite(eta) && eta >= 0);
+    return valid.length ? Math.min(...valid) : Infinity;
+  };
   return [...arrivals].sort((a, b) => {
-    const aHasBus = a.firstBus !== null;
-    const bHasBus = b.firstBus !== null;
-    if (aHasBus !== bHasBus) return aHasBus ? -1 : 1;
+    const aEta = earliestEta(a);
+    const bEta = earliestEta(b);
+    if (aEta !== bEta) return aEta - bEta;
 
-    if (aHasBus && bHasBus) {
-      const aEta = a.firstBus.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
-      const bEta = b.firstBus.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
-      if (aEta !== bEta) return aEta - bEta;
-    }
+    const aHasBus = a.firstBus !== null || a.secondBus !== null;
+    const bHasBus = b.firstBus !== null || b.secondBus !== null;
+    if (aHasBus !== bHasBus) return aHasBus ? -1 : 1;
 
     return a.routeName.localeCompare(b.routeName, 'ko', { numeric: true });
   });
@@ -105,6 +123,7 @@ function sortNormalizedArrivals(arrivals = []) {
  * - ?stationId=<id> (required)
  * - ?routeId=<id> (optional filter, preserves backward compatibility)
  * - ?stationName=<hint> & ?mobileNo=<hint> (optional metadata hints)
+ * - ?stationSeq=<sequence> (optional route-scoped visit hint)
  */
 export async function executeGbisArrival(event, deps = {}) {
   const fetchedAt = toKstIsoString();
@@ -134,11 +153,19 @@ export async function executeGbisArrival(event, deps = {}) {
   const routeId = cleanStr(query.routeId);
   const stationNameHint = cleanStr(query.stationName);
   const mobileNoHint = cleanStr(query.mobileNo);
+  const stationSeqHint = cleanStr(query.stationSeq);
 
   if (!stationId) {
     return jsonResponse(
       400,
       errorEnvelope('INVALID_PARAMETER', 'stationId 파라미터는 필수입니다.', false, fetchedAt)
+    );
+  }
+  if (stationSeqHint && (!/^\d+$/.test(stationSeqHint) ||
+      !Number.isSafeInteger(Number(stationSeqHint)) || Number(stationSeqHint) < 1)) {
+    return jsonResponse(
+      400,
+      errorEnvelope('INVALID_PARAMETER', 'stationSeq는 양의 정수여야 합니다.', false, fetchedAt)
     );
   }
 
@@ -157,10 +184,37 @@ export async function executeGbisArrival(event, deps = {}) {
         getRouteMetadataBundle(routeId, deps).catch(() => null),
       ]);
 
-      const filteredItems =
+      let filteredItems =
         arrivalRes.empty || arrivalRes.items.length === 0
           ? []
-          : arrivalRes.items.filter((item) => cleanStr(item.routeId) === routeId);
+          : arrivalRes.items.filter((item) => cleanStr(item.routeId) === routeId &&
+              (!cleanStr(item.stationId) || cleanStr(item.stationId) === stationId));
+
+      if (stationSeqHint) {
+        const stations = routeBundle?.stations ?? [];
+        const sequences = stations.map((station) => Number(station.stationSeq));
+        const reliableSequence = stations.length >= 2 && stations.every((station, index) =>
+          station.hasReliableStationSequence !== false &&
+          Number.isSafeInteger(sequences[index]) && sequences[index] > 0
+        ) && new Set(sequences).size === stations.length;
+        const visits = stations.filter((station) => station.stationId === stationId);
+        const hint = Number(stationSeqHint);
+        const isVerifiedVisit = reliableSequence &&
+          visits.filter((station) => station.stationSeq === hint).length === 1;
+        const hasExplicitConflict = stations.some((station) =>
+          station.rawStationSeq === hint && station.stationId !== stationId
+        );
+
+        // An explicit upstream order identifies the visit even if other route
+        // metadata is incomplete. Unordered data still needs a verified single visit.
+        filteredItems = filteredItems.filter((item) => {
+          const order = cleanStr(item.staOrder);
+          if (!order) return isVerifiedVisit && visits.length === 1;
+          return /^\d+$/.test(order) && Number.isSafeInteger(Number(order)) &&
+            Number(order) === hint && !hasExplicitConflict &&
+            (!reliableSequence || isVerifiedVisit);
+        });
+      }
 
       const itemsToNormalize =
         filteredItems.length > 0 ? filteredItems : [{ stationId, routeId }];
@@ -169,6 +223,7 @@ export async function executeGbisArrival(event, deps = {}) {
         stationId,
         stationNameHint,
         mobileNoHint,
+        stationSeqHint,
         routeBundle,
         fetchedAt,
       });

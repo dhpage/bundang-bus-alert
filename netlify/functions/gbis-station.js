@@ -8,7 +8,7 @@ import {
   okEnvelope,
   toKstIsoString,
 } from './_lib/gbisClient.js';
-import { cleanStr, isNonStopStationName, normalizeStationList } from './_lib/normalizers.js';
+import { cleanStr, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
 import { isSeongnamStation } from './_lib/seongnamCarriers.js';
 
 function parseOptionalCoord(value) {
@@ -104,7 +104,7 @@ export async function executeGbisStation(event, deps = {}) {
       const stations = aroundRes.empty
         ? []
         : normalizeStationList(aroundRes.items).filter(
-            (s) => !isNonStopStationName(s.stationName) && isSeongnamStation(s)
+            (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
           );
 
       return jsonResponse(
@@ -131,7 +131,7 @@ export async function executeGbisStation(event, deps = {}) {
     const filtered = searchRes.empty
       ? []
       : normalizeStationList(searchRes.items).filter(
-          (s) => !isNonStopStationName(s.stationName) && isSeongnamStation(s)
+          (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
         );
 
     const stations = sortStationSearchResults(filtered, keyword);

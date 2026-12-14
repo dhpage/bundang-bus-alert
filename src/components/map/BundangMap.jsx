@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import './bundangMapMobile.css';
 import {
   AlertTriangle,
   Bus,
@@ -39,8 +40,10 @@ import {
   getCrowdingMeta,
   getDataStatusMeta,
   getRouteTypeMeta,
+  getDisplayStationName,
   getStationLngLat,
   isNonStopStation,
+  isYatap3DownboundException,
   normalizeUserLocation,
 } from './mapStyles.js';
 
@@ -104,6 +107,18 @@ function getStationId(station) {
     return String(station.stationId);
   }
   return null;
+}
+
+function matchesSelectedStation(station, selectedId, selectedSeq) {
+  const stationId = getStationId(station);
+  if (selectedId == null || stationId == null || stationId !== String(selectedId)) return false;
+  if (selectedSeq == null || selectedSeq === '') return true;
+  return station?.stationSeq != null && String(station.stationSeq) === String(selectedSeq);
+}
+
+function getSelectionKey(id, seq) {
+  if (id == null) return null;
+  return `${String(id)}::${seq == null || seq === '' ? '' : String(seq)}`;
 }
 
 function getStationMarkerKey(station, index) {
@@ -238,7 +253,8 @@ function createNearbyStationsGeoJson(nearbyStations, lookupMap) {
       properties: {
         stationKey,
         stationId,
-        stationName: station.stationName || '정류소',
+        stationName: getDisplayStationName(station),
+        isNonStopException: isYatap3DownboundException(station),
         mobileNo: station.mobileNo || '',
       },
       geometry: {
@@ -276,7 +292,7 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
   rootEl.style.zIndex = isSelected ? '32' : isTurn ? '15' : '10';
 
   const stationTitle = [
-    station?.stationName || '정류소',
+    getDisplayStationName(station),
     station?.mobileNo ? `(${station.mobileNo})` : '',
     isTurn ? '[회차]' : '',
     station?.directionText ? `- ${station.directionText}` : '',
@@ -324,6 +340,9 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
   innerWrap.appendChild(dotEl);
 
   const labelEl = document.createElement('span');
+  if (isYatap3DownboundException(station)) {
+    labelEl.className = 'bundang-map-exception-label';
+  }
   labelEl.style.position = 'absolute';
   labelEl.style.bottom = '24px';
   labelEl.style.left = '50%';
@@ -336,7 +355,7 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
   labelEl.style.fontWeight = '700';
   labelEl.style.lineHeight = '1.2';
   labelEl.style.boxShadow = '0 4px 10px rgba(15, 23, 42, 0.25)';
-  labelEl.textContent = station?.stationName || '정류소';
+  labelEl.textContent = getDisplayStationName(station);
   innerWrap.appendChild(labelEl);
 
   const applyVisualState = (selected, hovered) => {
@@ -378,7 +397,7 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
       innerCenterEl.style.fontSize = '9px';
       innerCenterEl.style.fontWeight = '800';
 
-      labelEl.style.display = hovered ? 'inline-block' : 'none';
+      labelEl.style.display = hovered || isYatap3DownboundException(station) ? 'inline-block' : 'none';
       labelEl.style.backgroundColor = '#ffffff';
       labelEl.style.color = '#312e81';
       labelEl.style.border = '1px solid #c7d2fe';
@@ -393,7 +412,7 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
       innerCenterEl.style.width = '0px';
       innerCenterEl.style.height = '0px';
 
-      labelEl.style.display = hovered ? 'inline-block' : 'none';
+      labelEl.style.display = hovered || isYatap3DownboundException(station) ? 'inline-block' : 'none';
       labelEl.style.backgroundColor = '#ffffff';
       labelEl.style.color = '#0f172a';
       labelEl.style.border = '1px solid #cbd5e1';
@@ -475,6 +494,7 @@ export function BundangMap({
   polyline = [],
   buses = [],
   selectedStationId = null,
+  selectedStationSeq = null,
   onSelectStation,
   onViewportChange,
   userLocation = null,
@@ -524,12 +544,16 @@ export function BundangMap({
   const selectedNearbyStation = useMemo(() => {
     if (selectedStationId == null) return null;
     const targetId = String(selectedStationId);
+    const routeStation = safeStations.find((s) =>
+      matchesSelectedStation(s, selectedStationId, selectedStationSeq)
+    );
     return (
+      (safeViewMode === 'ROUTE' ? routeStation : null) ||
       safeNearbyStations.find((s) => getStationId(s) === targetId) ||
-      safeStations.find((s) => getStationId(s) === targetId) ||
+      routeStation ||
       null
     );
-  }, [selectedStationId, safeNearbyStations, safeStations]);
+  }, [selectedStationId, selectedStationSeq, safeNearbyStations, safeStations, safeViewMode]);
 
   const [activeStyleId, setActiveStyleId] = useState(MAP_STYLES[0].id);
   const [usingMinimalFallback, setUsingMinimalFallback] = useState(false);
@@ -537,15 +561,21 @@ export function BundangMap({
   const [mapInitError, setMapInitError] = useState(null);
   const [selectedBusKey, setSelectedBusKey] = useState(null);
   const [selectedSignalKey, setSelectedSignalKey] = useState(null);
-  const [legendExpanded, setLegendExpanded] = useState(true);
+  const [legendExpanded, setLegendExpanded] = useState(() =>
+    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+      ? true
+      : !window.matchMedia('(max-width: 768px)').matches
+  );
   const [currentZoom, setCurrentZoom] = useState(BUNDANG_ZOOM);
   const [retryCount, setRetryCount] = useState(0);
   const [internalUserLocation, setInternalUserLocation] = useState(null);
   const [locationNotice, setLocationNotice] = useState(null);
   const [isLocating, setIsLocating] = useState(false);
+  const [hasLocationError, setHasLocationError] = useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
 
   const propUserLocation = useMemo(() => normalizeUserLocation(userLocation), [userLocation]);
-  const effectiveUserLocation = propUserLocation || internalUserLocation;
+  const effectiveUserLocation = hasLocationError ? null : propUserLocation || internalUserLocation;
 
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -557,9 +587,11 @@ export function BundangMap({
   const styleWatchdogRef = useRef(null);
   const viewportDebounceRef = useRef(null);
   const geoWatchIdRef = useRef(null);
+  const geoActiveRef = useRef(false);
 
   const nearbyStationLookupRef = useRef(new Map());
   const selectedStationMarkerRef = useRef(null);
+  const nearbyExceptionMarkersRef = useRef([]);
   const userLocationMarkerRef = useRef(null);
   const stationMarkersRef = useRef(new Map());
   const busMarkersRef = useRef(new Map());
@@ -583,6 +615,8 @@ export function BundangMap({
 
   const selectedStationIdRef = useRef(selectedStationId);
   selectedStationIdRef.current = selectedStationId;
+  const selectedStationSeqRef = useRef(selectedStationSeq);
+  selectedStationSeqRef.current = selectedStationSeq;
 
   const routeCoordsRef = useRef(routeCoords);
   routeCoordsRef.current = routeCoords;
@@ -591,7 +625,15 @@ export function BundangMap({
   routeColorRef.current = routeTypeMeta.colorHex;
 
   const lastFittedRouteKeyRef = useRef('');
-  const prevPannedStationRef = useRef(selectedStationId);
+  const prevPannedStationRef = useRef(getSelectionKey(selectedStationId, selectedStationSeq));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const query = window.matchMedia('(max-width: 768px)');
+    const updateLegend = (event) => setLegendExpanded(!event.matches);
+    query.addEventListener?.('change', updateLegend);
+    return () => query.removeEventListener?.('change', updateLegend);
+  }, []);
 
   const selectedBus = useMemo(() => {
     if (!selectedBusKey || safeViewMode === 'IDLE') return null;
@@ -767,6 +809,8 @@ export function BundangMap({
       const filterExpr = selectedIdStr
         ? ['!=', ['get', 'stationId'], selectedIdStr]
         : ['has', 'stationId'];
+      // 예외 정류장은 항상 이름을 표시하는 DOM 마커로 별도 렌더링한다.
+      const normalStationFilter = ['all', filterExpr, ['!=', ['get', 'isNonStopException'], true]];
 
       const existingSource = map.getSource(NEARBY_STATIONS_SOURCE_ID);
       if (existingSource && typeof existingSource.setData === 'function') {
@@ -780,7 +824,7 @@ export function BundangMap({
             'visibility',
             showNearby ? 'visible' : 'none'
           );
-          map.setFilter(NEARBY_STATIONS_CIRCLE_LAYER_ID, filterExpr);
+          map.setFilter(NEARBY_STATIONS_CIRCLE_LAYER_ID, normalStationFilter);
         }
         if (map.getLayer(NEARBY_STATIONS_LABEL_LAYER_ID)) {
           if (typeof map.setLayerZoomRange === 'function') {
@@ -791,7 +835,7 @@ export function BundangMap({
             'visibility',
             showNearby ? 'visible' : 'none'
           );
-          map.setFilter(NEARBY_STATIONS_LABEL_LAYER_ID, filterExpr);
+          map.setFilter(NEARBY_STATIONS_LABEL_LAYER_ID, normalStationFilter);
         }
         return;
       }
@@ -806,7 +850,7 @@ export function BundangMap({
         type: 'circle',
         source: NEARBY_STATIONS_SOURCE_ID,
         minzoom: STATION_MIN_ZOOM,
-        filter: filterExpr,
+        filter: normalStationFilter,
         layout: {
           visibility: showNearby ? 'visible' : 'none',
         },
@@ -825,7 +869,7 @@ export function BundangMap({
           type: 'symbol',
           source: NEARBY_STATIONS_SOURCE_ID,
           minzoom: STATION_LABEL_MIN_ZOOM,
-          filter: filterExpr,
+          filter: normalStationFilter,
           layout: {
             visibility: showNearby ? 'visible' : 'none',
             'text-field': ['get', 'stationName'],
@@ -876,9 +920,16 @@ export function BundangMap({
       const padX = Math.min(48, Math.max(16, Math.floor(width * 0.12)));
       const padTop = Math.min(68, Math.max(20, Math.floor(height * 0.16)));
       const padBottom = Math.min(72, Math.max(20, Math.floor(height * 0.18)));
+      const isMobile = typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches;
 
       map.fitBounds(bounds, {
-        padding: { top: padTop, bottom: padBottom, left: padX, right: padX },
+        padding: {
+          top: isMobile ? Math.min(72, Math.floor(height * 0.34)) : padTop,
+          bottom: isMobile ? Math.min(46, Math.floor(height * 0.2)) : padBottom,
+          left: padX,
+          right: padX,
+        },
         maxZoom: 15,
         duration: 650,
       });
@@ -888,21 +939,78 @@ export function BundangMap({
     }
   }, []);
 
+  const reportGeoError = useCallback((err, showNotice = false) => {
+    if (!geoActiveRef.current) return;
+    const code = err?.code ?? 'UNAVAILABLE';
+    const message = code === 1
+      ? '위치 권한이 거부되었습니다. 브라우저 위치 접근 권한을 허용해 주세요.'
+      : code === 3
+        ? '위치 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.'
+        : code === 'UNSUPPORTED'
+          ? '이 브라우저에서는 위치 정보(Geolocation)를 지원하지 않습니다.'
+          : '현재 위치를 확인할 수 없습니다.';
+    setHasLocationError(true);
+    setInternalUserLocation(null);
+    if (showNotice) setLocationNotice(message);
+    onUserLocationChangeRef.current?.({
+      status: 'error',
+      error: { code, message },
+      timestamp: Date.now(),
+    });
+    if (code === 1 && geoWatchIdRef.current != null && typeof navigator !== 'undefined') {
+      try {
+        navigator.geolocation?.clearWatch?.(geoWatchIdRef.current);
+      } catch {
+        // 위치 감시가 이미 종료된 경우에도 권한 오류는 전달한다.
+      }
+      geoWatchIdRef.current = null;
+    }
+  }, []);
+
   const applyGeoPosition = useCallback((position) => {
+    if (!geoActiveRef.current) return null;
     const normalized = normalizeUserLocation({
       lat: position?.coords?.latitude,
       lng: position?.coords?.longitude,
       accuracy: position?.coords?.accuracy,
     });
-    if (!normalized) return null;
+    if (!normalized) {
+      reportGeoError({ code: 'INVALID_POSITION' });
+      return null;
+    }
+    const timestamp = Number.isFinite(position?.timestamp) ? position.timestamp : Date.now();
+    const date = new Date(timestamp);
+    const updatedAt = Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
     setInternalUserLocation(normalized);
+    setHasLocationError(false);
     setLocationNotice(null);
     onUserLocationChangeRef.current?.({
       ...normalized,
-      updatedAt: new Date().toISOString(),
+      status: 'success',
+      timestamp,
+      updatedAt,
     });
     return normalized;
-  }, []);
+  }, [reportGeoError]);
+
+  const startGeoWatch = useCallback(() => {
+    if (
+      geoWatchIdRef.current != null ||
+      typeof navigator === 'undefined' ||
+      typeof navigator.geolocation?.watchPosition !== 'function'
+    ) return false;
+    try {
+      geoWatchIdRef.current = navigator.geolocation.watchPosition(
+        applyGeoPosition,
+        (err) => reportGeoError(err),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }
+      );
+      return true;
+    } catch (err) {
+      reportGeoError(err);
+      return false;
+    }
+  }, [applyGeoPosition, reportGeoError]);
 
   const moveMapToUserLocation = useCallback((loc) => {
     const map = mapRef.current;
@@ -923,8 +1031,8 @@ export function BundangMap({
 
   const handleCenterOnUserLocation = useCallback(() => {
     if (effectiveUserLocation) {
-      setLocationNotice(null);
-      moveMapToUserLocation(effectiveUserLocation);
+      setLocationNotice(!mapInitError && mapRef.current ? null : '현재 위치를 확인했습니다. 지도를 다시 시도해 주세요.');
+      if (!mapInitError) moveMapToUserLocation(effectiveUserLocation);
       return;
     }
 
@@ -933,7 +1041,7 @@ export function BundangMap({
       !navigator.geolocation ||
       typeof navigator.geolocation.getCurrentPosition !== 'function'
     ) {
-      setLocationNotice('이 브라우저에서는 위치 정보(Geolocation)를 지원하지 않습니다.');
+      reportGeoError({ code: 'UNSUPPORTED' }, true);
       return;
     }
 
@@ -946,49 +1054,26 @@ export function BundangMap({
           setIsLocating(false);
           const loc = applyGeoPosition(position);
           if (loc) {
-            moveMapToUserLocation(loc);
-            if (
-              geoWatchIdRef.current == null &&
-              typeof navigator.geolocation.watchPosition === 'function'
-            ) {
-              try {
-                geoWatchIdRef.current = navigator.geolocation.watchPosition(
-                  (watchedPos) => {
-                    applyGeoPosition(watchedPos);
-                  },
-                  () => {
-                    // 백그라운드 watch 실패 무시
-                  },
-                  { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }
-                );
-              } catch {
-                // watchPosition 예외 무시
-              }
+            if (!mapInitError) moveMapToUserLocation(loc);
+            if (mapInitError || !mapRef.current) {
+              setLocationNotice('현재 위치를 확인했습니다. 지도를 다시 시도해 주세요.');
             }
+            startGeoWatch();
           } else {
             setLocationNotice('유효한 현재 위치 좌표를 확인하지 못했습니다.');
           }
         },
         (err) => {
           setIsLocating(false);
-          const code = err?.code;
-          if (code === 1) {
-            setLocationNotice(
-              '위치 권한이 거부되었습니다. 브라우저 위치 접근 권한을 허용해 주세요.'
-            );
-          } else if (code === 3) {
-            setLocationNotice('위치 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.');
-          } else {
-            setLocationNotice('현재 위치를 확인할 수 없습니다.');
-          }
+          reportGeoError(err, true);
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
       );
-    } catch {
+    } catch (err) {
       setIsLocating(false);
-      setLocationNotice('현재 위치를 요청하는 중 오류가 발생했습니다.');
+      reportGeoError(err, true);
     }
-  }, [applyGeoPosition, effectiveUserLocation, moveMapToUserLocation]);
+  }, [applyGeoPosition, effectiveUserLocation, mapInitError, moveMapToUserLocation, reportGeoError, startGeoWatch]);
 
   const handleFitRoute = useCallback(() => {
     if (viewModeRef.current === 'ROUTE' && routeCoordsRef.current.length > 0) {
@@ -1445,7 +1530,10 @@ export function BundangMap({
       const fitted = fitToCoordinates(routeCoords);
       if (fitted) {
         lastFittedRouteKeyRef.current = targetKey;
-        prevPannedStationRef.current = selectedStationIdRef.current;
+        prevPannedStationRef.current = getSelectionKey(
+          selectedStationIdRef.current,
+          selectedStationSeqRef.current
+        );
       }
     }
   }, [safeViewMode, route?.routeId, routeCoords, fitToCoordinates]);
@@ -1482,11 +1570,10 @@ export function BundangMap({
       .setLngLat(coord)
       .addTo(map);
 
-    const selectedKey = selectedStationId != null ? String(selectedStationId) : null;
-    const prevKey =
-      prevPannedStationRef.current != null ? String(prevPannedStationRef.current) : null;
+    const selectedKey = getSelectionKey(selectedStationId, selectedStationSeq);
+    const prevKey = prevPannedStationRef.current;
     if (selectedKey !== prevKey) {
-      prevPannedStationRef.current = selectedStationId;
+      prevPannedStationRef.current = selectedKey;
       try {
         const zoom = typeof map.getZoom === 'function' ? map.getZoom() : BUNDANG_ZOOM;
         map.easeTo({
@@ -1498,7 +1585,40 @@ export function BundangMap({
         // 패닝 예외 무시
       }
     }
-  }, [safeViewMode, selectedNearbyStation, selectedStationId, retryCount]);
+  }, [safeViewMode, selectedNearbyStation, selectedStationId, selectedStationSeq, retryCount]);
+
+  // 글꼴이 없는 폴백 스타일에서도 예외 정류장 이름과 미정차 안내를 표시한다.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || safeViewMode === 'ROUTE') return undefined;
+
+    safeNearbyStations.forEach((station) => {
+      if (!isYatap3DownboundException(station)) return;
+      const stationId = getStationId(station);
+      if (
+        safeViewMode === 'STATION' &&
+        stationId != null &&
+        selectedStationId != null &&
+        stationId === String(selectedStationId)
+      ) return;
+      const coord = getStationLngLat(station);
+      if (!coord) return;
+      const { rootEl } = createStationMarkerDom(station, '#0f766e', false, () => {
+        setSelectedBusKey(null);
+        setSelectedSignalKey(null);
+        onSelectStationRef.current?.(station);
+      });
+      const marker = new maplibregl.Marker({ element: rootEl, anchor: 'center' })
+        .setLngLat(coord)
+        .addTo(map);
+      nearbyExceptionMarkersRef.current.push(marker);
+    });
+
+    return () => {
+      nearbyExceptionMarkersRef.current.forEach((marker) => marker.remove());
+      nearbyExceptionMarkersRef.current = [];
+    };
+  }, [safeViewMode, safeNearbyStations, selectedStationId, retryCount]);
 
   // 4B. ROUTE 모드: 노선 경유 정류소 마커 생성·갱신 (IDLE/STATION에서는 즉시 제거)
   useEffect(() => {
@@ -1515,9 +1635,6 @@ export function BundangMap({
     if (!map || safeViewMode !== 'ROUTE') return;
 
     const routeColor = routeTypeMeta.colorHex || '#16A34A';
-    const currentSelectedId =
-      selectedStationIdRef.current != null ? String(selectedStationIdRef.current) : null;
-
     safeStations.forEach((station, index) => {
       const coord = getStationLngLat(station);
       if (!coord) return;
@@ -1527,10 +1644,11 @@ export function BundangMap({
       if (stationMarkersRef.current.has(markerKey)) {
         markerKey = `${markerKey}-${index}`;
       }
-      const isSelected =
-        currentSelectedId !== null &&
-        stationIdStr !== null &&
-        stationIdStr === currentSelectedId;
+      const isSelected = matchesSelectedStation(
+        station,
+        selectedStationIdRef.current,
+        selectedStationSeqRef.current
+      );
 
       const { rootEl, applyVisualState } = createStationMarkerDom(
         station,
@@ -1544,17 +1662,19 @@ export function BundangMap({
       );
 
       rootEl.addEventListener('mouseenter', () => {
-        const nowSelected =
-          selectedStationIdRef.current != null &&
-          stationIdStr !== null &&
-          stationIdStr === String(selectedStationIdRef.current);
+        const nowSelected = matchesSelectedStation(
+          station,
+          selectedStationIdRef.current,
+          selectedStationSeqRef.current
+        );
         applyVisualState(nowSelected, true);
       });
       rootEl.addEventListener('mouseleave', () => {
-        const nowSelected =
-          selectedStationIdRef.current != null &&
-          stationIdStr !== null &&
-          stationIdStr === String(selectedStationIdRef.current);
+        const nowSelected = matchesSelectedStation(
+          station,
+          selectedStationIdRef.current,
+          selectedStationSeqRef.current
+        );
         applyVisualState(nowSelected, false);
       });
 
@@ -1566,7 +1686,8 @@ export function BundangMap({
         .addTo(map);
 
       const initialZoom = typeof map.getZoom === 'function' ? map.getZoom() : currentZoom;
-      rootEl.style.display = initialZoom >= STATION_MIN_ZOOM ? 'flex' : 'none';
+      rootEl.style.display =
+        isYatap3DownboundException(station) || initialZoom >= STATION_MIN_ZOOM ? 'flex' : 'none';
 
       stationMarkersRef.current.set(markerKey, {
         marker,
@@ -1582,9 +1703,10 @@ export function BundangMap({
   // 4C. ROUTE 모드: 축소(zoom < STATION_MIN_ZOOM) 시 노선 정류장 마커 숨김
   const showRouteStationMarkers = safeViewMode === 'ROUTE' && currentZoom >= STATION_MIN_ZOOM;
   useEffect(() => {
-    stationMarkersRef.current.forEach(({ rootEl }) => {
+    stationMarkersRef.current.forEach(({ rootEl, station }) => {
       if (rootEl) {
-        rootEl.style.display = showRouteStationMarkers ? 'flex' : 'none';
+        rootEl.style.display =
+          showRouteStationMarkers || isYatap3DownboundException(station) ? 'flex' : 'none';
       }
     });
   }, [showRouteStationMarkers, safeStations, retryCount]);
@@ -1593,24 +1715,20 @@ export function BundangMap({
   useEffect(() => {
     if (safeViewMode !== 'ROUTE') return;
 
-    const selectedKey = selectedStationId != null ? String(selectedStationId) : null;
+    const selectedKey = getSelectionKey(selectedStationId, selectedStationSeq);
     let selectedEntry = null;
 
     stationMarkersRef.current.forEach((entry) => {
-      const isMatch =
-        selectedKey !== null &&
-        entry.stationId !== null &&
-        entry.stationId === selectedKey;
+      const isMatch = matchesSelectedStation(entry.station, selectedStationId, selectedStationSeq);
       entry.applyVisualState(isMatch, false);
       if (isMatch && !selectedEntry) {
         selectedEntry = entry;
       }
     });
 
-    const prevKey =
-      prevPannedStationRef.current != null ? String(prevPannedStationRef.current) : null;
+    const prevKey = prevPannedStationRef.current;
     if (selectedKey !== prevKey) {
-      prevPannedStationRef.current = selectedStationId;
+      prevPannedStationRef.current = selectedKey;
       const map = mapRef.current;
       if (map && selectedEntry) {
         try {
@@ -1625,7 +1743,7 @@ export function BundangMap({
         }
       }
     }
-  }, [safeViewMode, selectedStationId, safeStations]);
+  }, [safeViewMode, selectedStationId, selectedStationSeq, safeStations]);
 
   // 6. 실시간 버스 위치 마커 (IDLE에서는 미표시, STATION: 유형별 노선배지+속력, ROUTE: 차량번호+저상+혼잡도+속력)
   useEffect(() => {
@@ -2032,59 +2150,39 @@ export function BundangMap({
 
   // 9. 브라우저 Geolocation 추적 및 내 위치 파란 마커 표시
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return undefined;
-
-    let active = true;
-
-    if (typeof navigator.geolocation.getCurrentPosition === 'function') {
+    geoActiveRef.current = true;
+    const geo = typeof navigator === 'undefined' ? null : navigator.geolocation;
+    if (!geo) {
+      reportGeoError({ code: 'UNSUPPORTED' });
+    } else if (!startGeoWatch() && typeof geo.getCurrentPosition === 'function') {
       try {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            if (!active) return;
-            applyGeoPosition(position);
-          },
-          () => {
-            // 초기 자동 조회 실패 시에는 사용자가 버튼 클릭 시 안내
-          },
+        geo.getCurrentPosition(
+          applyGeoPosition,
+          (err) => reportGeoError(err),
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
         );
-      } catch {
-        // 예외 무시
+      } catch (err) {
+        reportGeoError(err);
       }
-    }
-
-    if (typeof navigator.geolocation.watchPosition === 'function') {
-      try {
-        geoWatchIdRef.current = navigator.geolocation.watchPosition(
-          (position) => {
-            if (!active) return;
-            applyGeoPosition(position);
-          },
-          () => {
-            // watch 실패 시 조용히 무시
-          },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }
-        );
-      } catch {
-        // 예외 무시
-      }
+    } else if (typeof geo.watchPosition !== 'function' && typeof geo.getCurrentPosition !== 'function') {
+      reportGeoError({ code: 'UNSUPPORTED' });
     }
 
     return () => {
-      active = false;
+      geoActiveRef.current = false;
       if (
         geoWatchIdRef.current != null &&
-        typeof navigator.geolocation.clearWatch === 'function'
+        typeof geo?.clearWatch === 'function'
       ) {
         try {
-          navigator.geolocation.clearWatch(geoWatchIdRef.current);
+          geo.clearWatch(geoWatchIdRef.current);
         } catch {
           // clearWatch 예외 무시
         }
         geoWatchIdRef.current = null;
       }
     };
-  }, [applyGeoPosition]);
+  }, [applyGeoPosition, reportGeoError, startGeoWatch]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2126,7 +2224,7 @@ export function BundangMap({
 
   const hasExplicitHeight = /\b(?:h-|min-h-|max-h-|aspect-)/.test(className);
   const containerClassName = [
-    'relative w-full min-h-[340px] overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 select-none',
+    'bundang-map-root relative w-full min-h-[340px] overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-100 select-none',
     hasExplicitHeight ? '' : 'h-[400px] sm:h-[460px]',
     className,
   ]
@@ -2140,13 +2238,14 @@ export function BundangMap({
     return (
       <section
         aria-label="분당 버스 노선 및 위치 대체 지도"
-        className={`${containerClassName} flex flex-col justify-between p-4 bg-gradient-to-br from-slate-50 to-slate-100 text-slate-800 overflow-y-auto select-text`}
+        className={`${containerClassName} flex flex-col bg-gradient-to-br from-slate-50 to-slate-100 text-slate-800 select-text`}
       >
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-3 h-full overflow-y-auto p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-10">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" aria-hidden="true" />
-              <span>WebGL 지도 대체 보기 · {mapInitError}</span>
+              <span className="bundang-map-error-desktop">WebGL 지도 대체 보기 · {mapInitError}</span>
+              <span className="bundang-map-error-mobile">지도를 표시할 수 없습니다.</span>
             </div>
             <button
               type="button"
@@ -2161,6 +2260,8 @@ export function BundangMap({
             </button>
           </div>
 
+          {locationNotice && <p role="status" className="text-xs text-slate-700">{locationNotice}</p>}
+
           {safeViewMode !== 'IDLE' && (
             <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -2168,7 +2269,7 @@ export function BundangMap({
                   <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${routeTypeMeta.badgeClass}`}>
                     {safeViewMode === 'ROUTE' && route?.routeName
                       ? `${route.routeName}번`
-                      : selectedNearbyStation?.stationName || '정차 노선 현황'}
+                      : selectedNearbyStation ? getDisplayStationName(selectedNearbyStation) : '정차 노선 현황'}
                   </span>
                   <span className="text-xs font-semibold text-slate-700">
                     {safeViewMode === 'ROUTE' && route?.startStationName && route?.endStationName
@@ -2218,12 +2319,12 @@ export function BundangMap({
               </p>
               <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
                 {fallbackStations.map((station, idx) => {
-                  const stationIdStr = getStationId(station);
                   const markerKey = `${getStationMarkerKey(station, idx)}-${idx}`;
-                  const isSelected =
-                    selectedStationId != null &&
-                    stationIdStr !== null &&
-                    stationIdStr === String(selectedStationId);
+                  const isSelected = matchesSelectedStation(
+                    station,
+                    selectedStationId,
+                    safeViewMode === 'ROUTE' ? selectedStationSeq : null
+                  );
                   return (
                     <button
                       key={markerKey}
@@ -2236,7 +2337,7 @@ export function BundangMap({
                       }`}
                     >
                       <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      <span>{station.stationName}</span>
+                      <span>{getDisplayStationName(station)}</span>
                       {station.turnYn === 'Y' ? (
                         <span className="text-[10px] font-bold text-indigo-600">회차</span>
                       ) : null}
@@ -2247,6 +2348,16 @@ export function BundangMap({
             </div>
           )}
         </div>
+        <button
+          type="button"
+          onClick={handleCenterOnUserLocation}
+          disabled={isLocating}
+          title="내 위치 복귀"
+          aria-label="내 위치 복귀"
+          className="bundang-map-compact-btn bundang-map-locate-btn absolute top-2 right-2 z-20 inline-flex items-center justify-center w-8 h-8 rounded-xl bg-white border border-slate-200 text-blue-600 shadow-sm disabled:opacity-60 cursor-pointer"
+        >
+          <LocateFixed className={`w-4 h-4 ${isLocating ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        </button>
       </section>
     );
   }
@@ -2272,6 +2383,13 @@ export function BundangMap({
     : null;
 
   const showZoomInHint = currentZoom < STATION_MIN_ZOOM;
+  const compactLocationNotice = locationNotice
+    ?.replace(
+      '위치 권한이 거부되었습니다. 브라우저 위치 접근 권한을 허용해 주세요.',
+      '위치 권한 거부 · 브라우저 설정에서 허용하세요.'
+    )
+    .replace('위치 확인 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.', '위치 확인 시간 초과 · 다시 시도하세요.')
+    .replace('이 브라우저에서는 위치 정보(Geolocation)를 지원하지 않습니다.', '위치 정보를 지원하지 않는 브라우저입니다.');
 
   return (
     <section aria-label="분당 실시간 버스 지도" className={containerClassName}>
@@ -2279,18 +2397,18 @@ export function BundangMap({
       <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
       {/* 상단 오버레이 컨트롤 바 */}
-      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex flex-col gap-2">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="bundang-map-topbar pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex flex-col gap-2">
+        <div className="bundang-map-toprow flex flex-wrap items-start justify-between gap-2">
           {/* 좌측 상단 상태 배지 */}
-          <div className="pointer-events-auto inline-flex items-center gap-2 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 px-2.5 py-1.5 shadow-sm max-w-full">
+          <div className="bundang-map-status-pill pointer-events-auto inline-flex items-center gap-2 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 px-2.5 py-1.5 shadow-sm max-w-full">
             <span
-              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${statusMeta.pillClass}`}
+              className={`bundang-map-status-badge inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${statusMeta.pillClass}`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
               <span>{statusMeta.shortLabel}</span>
             </span>
 
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 truncate">
+            <div className="bundang-map-status-text flex items-center gap-1.5 text-xs font-bold text-slate-800 truncate">
               {safeViewMode === 'ROUTE' && route?.routeName ? (
                 <>
                   <span
@@ -2304,8 +2422,8 @@ export function BundangMap({
                 </>
               ) : safeViewMode === 'STATION' && selectedNearbyStation ? (
                 <>
-                  <span className="text-emerald-700 font-extrabold text-[11px] truncate max-w-[140px]">
-                    {selectedNearbyStation.stationName}
+                  <span className="bundang-map-status-station text-emerald-700 font-extrabold text-[11px] truncate max-w-[140px]">
+                    {getDisplayStationName(selectedNearbyStation)}
                   </span>
                   <span className="text-slate-500 font-semibold text-[11px] hidden sm:inline">
                     최근접 {validBusCount}대
@@ -2320,11 +2438,11 @@ export function BundangMap({
           </div>
 
           {/* 우측 상단 스타일 전환 토글 + 노선 전체 보기/내 위치 복귀 */}
-          <div className="pointer-events-auto flex flex-col items-end gap-1.5 ml-auto">
+          <div className="bundang-map-controls pointer-events-auto flex flex-col items-end gap-1.5 ml-auto">
             <div
               role="group"
               aria-label="지도 배경 스타일 선택"
-              className="inline-flex items-center rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 p-0.5 shadow-sm"
+              className="bundang-map-desktop-styles inline-flex items-center rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 p-0.5 shadow-sm"
             >
               <span className="px-1.5 text-slate-400 hidden sm:inline-flex" aria-hidden="true">
                 <Layers className="w-3.5 h-3.5" />
@@ -2350,6 +2468,48 @@ export function BundangMap({
               })}
             </div>
 
+            <div
+              className="bundang-map-mobile-styles"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setStyleMenuOpen(false);
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setStyleMenuOpen((open) => !open)}
+                aria-label="지도 배경 스타일 선택"
+                aria-expanded={styleMenuOpen}
+                className="bundang-map-compact-btn bundang-map-style-trigger inline-flex items-center bg-white/95 border border-slate-200 shadow-sm font-semibold text-slate-700"
+              >
+                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{usingMinimalFallback ? '간단 지도' : MAP_STYLES.find((style) => style.id === activeStyleId)?.label}</span>
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              </button>
+              {styleMenuOpen && (
+                <div role="group" aria-label="지도 배경 스타일" className="bundang-map-style-menu bg-white border border-slate-200 shadow-lg">
+                  {MAP_STYLES.map((style) => (
+                    <button
+                      key={style.id}
+                      type="button"
+                      title={style.description}
+                      aria-pressed={!usingMinimalFallback && activeStyleId === style.id}
+                      onClick={() => {
+                        handleSelectStyle(style.id);
+                        setStyleMenuOpen(false);
+                      }}
+                      className={`bundang-map-compact-btn bundang-map-style-option ${
+                        !usingMinimalFallback && activeStyleId === style.id
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {style.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center gap-1.5">
               {safeViewMode === 'ROUTE' && routeCoords.length > 0 ? (
                 <>
@@ -2357,10 +2517,11 @@ export function BundangMap({
                     type="button"
                     onClick={handleFitRoute}
                     title="노선 전체 경로로 맞추기"
-                    className="min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-emerald-700 shadow-sm transition cursor-pointer"
+                    aria-label="노선 전체 보기"
+                    className="bundang-map-compact-btn bundang-map-action-btn min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-emerald-700 shadow-sm transition cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    <span>노선 전체 보기</span>
+                    <span className="bundang-map-action-label">노선 전체 보기</span>
                   </button>
                   <button
                     type="button"
@@ -2368,7 +2529,7 @@ export function BundangMap({
                     disabled={isLocating}
                     title="내 위치 복귀"
                     aria-label="내 위치 복귀"
-                    className="min-w-0 min-h-0 inline-flex items-center justify-center w-7 h-7 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-slate-600 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
+                    className="bundang-map-compact-btn bundang-map-locate-btn min-w-0 min-h-0 inline-flex items-center justify-center w-7 h-7 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-slate-600 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
                   >
                     <LocateFixed
                       className={`w-3.5 h-3.5 ${isLocating ? 'animate-pulse text-blue-600' : ''}`}
@@ -2383,13 +2544,13 @@ export function BundangMap({
                   disabled={isLocating}
                   title="내 위치 복귀"
                   aria-label="내 위치 복귀"
-                  className="min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
+                  className="bundang-map-compact-btn bundang-map-locate-btn min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
                 >
                   <LocateFixed
                     className={`w-3.5 h-3.5 text-blue-600 ${isLocating ? 'animate-pulse' : ''}`}
                     aria-hidden="true"
                   />
-                  <span>{isLocating ? '위치 확인 중' : '내 위치 복귀'}</span>
+                  <span className="bundang-map-locate-label">{isLocating ? '위치 확인 중' : '내 위치 복귀'}</span>
                 </button>
               )}
             </div>
@@ -2398,7 +2559,7 @@ export function BundangMap({
 
         {/* 줌 레벨 13.5 미만 정류소 안내 칩 */}
         {showZoomInHint && (
-          <div className="pointer-events-none self-center rounded-full bg-slate-900/85 backdrop-blur-md text-white px-3 py-1 text-[11px] font-semibold shadow-md">
+          <div className={`bundang-map-zoom-hint ${locationNotice || styleNotice ? 'bundang-map-notice-covered' : ''} pointer-events-none self-center rounded-full bg-slate-900/85 backdrop-blur-md text-white px-3 py-1 text-[11px] font-semibold shadow-md`}>
             지도를 확대하면 버스 정류장이 표시됩니다
           </div>
         )}
@@ -2407,9 +2568,10 @@ export function BundangMap({
         {locationNotice && (
           <div
             role="status"
-            className="pointer-events-auto self-center sm:max-w-md flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700 px-3 py-1.5 text-[11px] text-white shadow-md"
+            className="bundang-map-notice pointer-events-auto self-center sm:max-w-md flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700 px-3 py-1.5 text-[11px] text-white shadow-md"
           >
-            <span className="leading-snug">{locationNotice}</span>
+            <span className="bundang-map-notice-desktop leading-snug">{locationNotice}</span>
+            <span className="bundang-map-notice-mobile leading-snug">{compactLocationNotice}</span>
             <button
               type="button"
               onClick={() => setLocationNotice(null)}
@@ -2423,7 +2585,7 @@ export function BundangMap({
 
         {/* 타일 스타일 폴백 안내 배너 */}
         {styleNotice && (
-          <div className="pointer-events-auto self-start sm:max-w-sm flex items-center justify-between gap-2 rounded-xl bg-amber-50/95 backdrop-blur-md border border-amber-200 px-3 py-2 text-[11px] text-amber-900 shadow-sm">
+          <div className={`bundang-map-notice ${locationNotice ? 'bundang-map-notice-covered' : ''} pointer-events-auto self-start sm:max-w-sm flex items-center justify-between gap-2 rounded-xl bg-amber-50/95 backdrop-blur-md border border-amber-200 px-3 py-2 text-[11px] text-amber-900 shadow-sm`}>
             <span className="leading-snug">{styleNotice}</span>
             <div className="flex items-center gap-1 shrink-0">
               {usingMinimalFallback && (
@@ -2448,12 +2610,28 @@ export function BundangMap({
         )}
       </div>
 
+      {!usingMinimalFallback && (
+        <div className="bundang-map-attribution" aria-label="지도 출처">
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+          {' · '}
+          {activeStyleId === 'voyager' ? (
+            <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">© CARTO</a>
+          ) : (
+            <>
+              <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+              {' · '}
+              <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a>
+            </>
+          )}
+        </div>
+      )}
+
       {/* 선택된 버스 클릭 상세 오버레이 카드 */}
       {selectedBus && selectedBusCrowding && (
         <div
           role="dialog"
           aria-label={`${selectedBus.vehicleNo || selectedBus.routeName || '버스'} 실시간 상세 정보`}
-          className="pointer-events-auto absolute bottom-3 right-12 left-2.5 sm:left-auto sm:right-12 sm:w-80 z-20 rounded-2xl bg-white/96 backdrop-blur-md border border-slate-200/95 shadow-xl p-3.5 space-y-2.5"
+          className="bundang-map-detail-card pointer-events-auto absolute bottom-3 right-12 left-2.5 sm:left-auto sm:right-12 sm:w-80 z-20 rounded-2xl bg-white/96 backdrop-blur-md border border-slate-200/95 shadow-xl p-3.5 space-y-2.5"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -2542,7 +2720,7 @@ export function BundangMap({
         <div
           role="dialog"
           aria-label={`${selectedSignal.intersectionName || '교차로'} 신호등 상태`}
-          className="pointer-events-auto absolute bottom-3 right-12 left-2.5 sm:left-auto sm:right-12 sm:w-72 z-20 rounded-2xl bg-slate-900/95 text-white border border-slate-700 shadow-xl p-3 space-y-1.5"
+          className="bundang-map-detail-card pointer-events-auto absolute bottom-3 right-12 left-2.5 sm:left-auto sm:right-12 sm:w-72 z-20 rounded-2xl bg-slate-900/95 text-white border border-slate-700 shadow-xl p-3 space-y-1.5"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -2583,9 +2761,9 @@ export function BundangMap({
       {!selectedBus && !selectedSignal && (
         <aside
           aria-label="지도 유형 및 상태 범례"
-          className="pointer-events-auto absolute bottom-2.5 left-2.5 z-10 rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/90 shadow-md px-2.5 py-2 text-[11px] text-slate-700 max-w-[260px]"
+          className="bundang-map-legend pointer-events-auto absolute bottom-2.5 left-2.5 z-10 rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/90 shadow-md px-2.5 py-2 text-[11px] text-slate-700 max-w-[260px]"
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="bundang-map-legend-header flex items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 font-bold text-slate-800">
               <Bus className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>
@@ -2602,7 +2780,7 @@ export function BundangMap({
               onClick={() => setLegendExpanded((prev) => !prev)}
               aria-expanded={legendExpanded}
               aria-label={legendExpanded ? '범례 접기' : '범례 펼치기'}
-              className="min-w-0 min-h-0 p-0.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
+              className="bundang-map-compact-btn bundang-map-legend-toggle min-w-0 min-h-0 p-0.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
             >
               {legendExpanded ? (
                 <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />

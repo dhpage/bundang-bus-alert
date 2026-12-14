@@ -645,11 +645,23 @@ export function searchMockRoutes(keyword = '') {
     });
 }
 
+function normalizeMockStations(stations) {
+  const sequence = stations.map((station) => Number(station.stationSeq)).filter(Number.isFinite);
+  const first = sequence.length ? Math.min(...sequence) : null;
+  const last = sequence.length ? Math.max(...sequence) : null;
+  return stations.map((station) => ({
+    ...station,
+    position: station.position ? { ...station.position } : null,
+    isOrigin: first !== null && Number(station.stationSeq) === first,
+    isTerminal: last !== null && Number(station.stationSeq) === last,
+  }));
+}
+
 export function getMockRouteOverview(routeId = DEFAULT_ROUTE_ID) {
   const entry = MOCK_ROUTE_CATALOG[routeId] || MOCK_ROUTE_CATALOG[DEFAULT_ROUTE_ID];
   return {
     route: { ...entry.route },
-    stations: entry.stations.map((s) => ({ ...s, position: { ...s.position } })),
+    stations: normalizeMockStations(entry.stations),
     polyline: entry.polyline.map((pt) => [...pt]),
   };
 }
@@ -684,6 +696,7 @@ function buildArrivalLeg(bus, stopsAway, secPerStop = 90) {
 export function getMockStationArrivals({
   stationId,
   routeId = null,
+  stationSeq = null,
   stationName = '',
   mobileNo = '',
 } = {}) {
@@ -693,7 +706,8 @@ export function getMockStationArrivals({
   for (const entry of Object.values(MOCK_ROUTE_CATALOG)) {
     if (routeId && entry.route.routeId !== routeId) continue;
     const totalStops = entry.stations.length;
-    const targetStation = entry.stations.find((s) => s.stationId === stationId);
+    const targetStation = normalizeMockStations(entry.stations).find((s) => s.stationId === stationId &&
+      (stationSeq == null || String(s.stationSeq) === String(stationSeq)));
     if (!targetStation) continue;
 
     const sortedLegs = entry.buses
@@ -712,12 +726,8 @@ export function getMockStationArrivals({
     const turnStation = entry.stations.find((s) => s.turnYn === 'Y') || null;
     const turnSeq = turnStation?.stationSeq ?? null;
     const isInbound = turnSeq !== null && targetStation.stationSeq > turnSeq;
-    const isOriginStop =
-      targetStation.stationSeq === 1 ||
-      (turnSeq !== null && targetStation.stationSeq === turnSeq + 1);
-    const isOriginSection =
-      targetStation.stationSeq <= 3 ||
-      (turnSeq !== null && targetStation.stationSeq > turnSeq && targetStation.stationSeq <= turnSeq + 2);
+    const isOrigin = targetStation.isOrigin === true;
+    const isTerminal = targetStation.isTerminal === true;
 
     candidates.push({
       arrivalId: `GBIS-${targetStation.stationId}-${entry.route.routeId}`,
@@ -730,7 +740,9 @@ export function getMockStationArrivals({
       routeType: entry.route.routeType,
       companyName: entry.route.companyName,
       directionText: targetStation.directionText,
-      status: firstBus ? 'RUNNING' : isOriginStop ? 'WAITING_AT_GARAGE' : 'NO_INFO',
+      isOrigin,
+      isTerminal,
+      status: firstBus ? 'RUNNING' : isOrigin ? 'WAITING_AT_GARAGE' : 'NO_INFO',
       firstBus,
       secondBus,
       schedule: {
@@ -748,8 +760,7 @@ export function getMockStationArrivals({
         nPeekAlloc: entry.route.nPeekAlloc ?? null,
         staOrder: targetStation.stationSeq,
         turnSeq,
-        isOriginStop,
-        isOriginSection,
+        isOrigin,
         originStationName: isInbound
           ? entry.route.endStationName || turnStation?.stationName || entry.route.startStationName
           : entry.route.startStationName || entry.stations[0]?.stationName || '',
@@ -822,8 +833,7 @@ export function getMockStationArrivals({
           nPeekAlloc: fallbackRoute.nPeekAlloc ?? null,
           staOrder: 7,
           turnSeq: null,
-          isOriginStop: false,
-          isOriginSection: false,
+          isOrigin: false,
           originStationName: fallbackRoute.startStationName || '',
         },
         fetchedAt,

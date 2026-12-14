@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getValidRawEtaSec } from '../../engine/eta.js';
 import {
   AlertTriangle,
   ArrowLeft,
   Bus,
-  CalendarClock,
   Info,
   MapPin,
   Pause,
@@ -46,10 +46,16 @@ export function StationArrivalPanel({
   viewMode = 'STATION',
   selectedStation = null,
   selectedRouteId = null,
+  selectedRoute = null,
   arrivals = [],
   buses = [],
   signals = [],
   incidents = [],
+  routeGeometry = [],
+  traffic = [],
+  intersections = [],
+  roadContext = null,
+  modelEstimates = {},
   dataStatus = DATA_STATUS.LOADING,
   statusReason = null,
   lastUpdatedAt = null,
@@ -67,7 +73,6 @@ export function StationArrivalPanel({
   const [secondsLeft, setSecondsLeft] = useState(autoRefreshIntervalSec);
   const [isPaused, setIsPaused] = useState(false);
   const [routeTypeFilter, setRouteTypeFilter] = useState('ALL');
-  const [showTimetableByDefault, setShowTimetableByDefault] = useState(true);
 
   const secondsLeftRef = useRef(autoRefreshIntervalSec);
   const inFlightRef = useRef(false);
@@ -127,19 +132,38 @@ export function StationArrivalPanel({
   const dotCls = STATUS_DOT_CLASSES[statusMeta.badgeTone] || STATUS_DOT_CLASSES.slate;
 
   const sortedArrivals = useMemo(() => {
-    const list = Array.isArray(arrivals) ? arrivals : [];
+    let list = Array.isArray(arrivals) ? arrivals : [];
+    // A successful empty response can still show the selected route's schedule;
+    // it must not invent a live arrival or an endpoint flag.
+    if (list.length === 0 && dataStatus === DATA_STATUS.NO_BUSES && !isRefreshing &&
+        viewMode === 'ROUTE' && selectedRoute?.routeId && selectedStation?.stationId) {
+      list = [{
+        arrivalId: `empty-${selectedStation.stationId}-${selectedRoute.routeId}-${selectedStation.stationSeq ?? ''}`,
+        stationId: selectedStation.stationId,
+        stationName: selectedStation.stationName,
+        mobileNo: selectedStation.mobileNo,
+        routeId: selectedRoute.routeId,
+        routeName: selectedRoute.routeName,
+        routeType: selectedRoute.routeType,
+        directionText: selectedStation.directionText,
+        isOrigin: selectedStation.isOrigin === true,
+        isTerminal: selectedStation.isTerminal === true,
+        status: 'NO_INFO', firstBus: null, secondBus: null,
+        schedule: { ...selectedRoute, isOrigin: selectedStation.isOrigin === true },
+        fetchedAt: lastUpdatedAt,
+      }];
+    }
     return [...list].sort((a, b) => {
       const aSelected = a.routeId === selectedRouteId ? 0 : 1;
       const bSelected = b.routeId === selectedRouteId ? 0 : 1;
       if (aSelected !== bSelected) return aSelected - bSelected;
-      const aRunning = a.firstBus ? 0 : 1;
-      const bRunning = b.firstBus ? 0 : 1;
-      if (aRunning !== bRunning) return aRunning - bRunning;
-      const aEta = a.firstBus?.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
-      const bEta = b.firstBus?.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
+      const closestEta = (item) => Math.min(...[item.firstBus, item.secondBus]
+        .map(getValidRawEtaSec).filter((eta) => eta !== null), Number.MAX_SAFE_INTEGER);
+      const aEta = closestEta(a);
+      const bEta = closestEta(b);
       return aEta - bEta;
     });
-  }, [arrivals, selectedRouteId]);
+  }, [arrivals, selectedRouteId, selectedRoute, selectedStation, dataStatus, isRefreshing, viewMode, lastUpdatedAt]);
 
   const availableTypes = useMemo(() => {
     const types = new Set();
@@ -155,22 +179,22 @@ export function StationArrivalPanel({
   }, [sortedArrivals, routeTypeFilter]);
 
   const hasAnyRunningArrival = sortedArrivals.some(
-    (item) => item && (item.firstBus !== null || item.secondBus !== null)
+    (item) => item && [item.firstBus, item.secondBus].some((bus) => getValidRawEtaSec(bus) !== null)
   );
 
   return (
     <section aria-labelledby="station-arrival-heading" className={`space-y-3 ${className}`}>
       {/* 선택된 정류소 & 새로고침 컨트롤 헤더 */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4 space-y-2 sm:space-y-3">
         {/* 모드 복귀/닫기 바 */}
         {(viewMode === 'ROUTE' || onClearSelection) && (
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
             <span className="text-[11px] font-semibold text-slate-500">
               {viewMode === 'ROUTE'
-                ? '노선 집중 보기 모드 · 정류소 도착 현황'
+                ? <><span className="min-[769px]:hidden">노선별 도착 현황</span><span className="hidden min-[769px]:inline">노선 집중 보기 모드 · 정류소 도착 현황</span></>
                 : '정류소 정차 성남시 노선 실시간 도착'}
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {viewMode === 'ROUTE' && canReturnToStation && onBackToStation && (
                 <button
                   type="button"
@@ -178,7 +202,7 @@ export function StationArrivalPanel({
                   className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                 >
                   <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-                  <span>정류소로 돌아가기</span>
+                  <span className="min-[769px]:hidden">돌아가기</span><span className="hidden min-[769px]:inline">정류소로 돌아가기</span>
                 </button>
               )}
               {onClearSelection && (
@@ -211,7 +235,7 @@ export function StationArrivalPanel({
 
             <div className="flex items-center gap-1.5 pt-0.5">
               <MapPin className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              <h2 id="station-arrival-heading" className="text-base font-bold text-slate-900 truncate">
+              <h2 id="station-arrival-heading" className="text-base font-bold text-slate-900 break-words">
                 {selectedStation?.stationName || '정류소를 선택하세요'}
               </h2>
               {selectedStation?.mobileNo && (
@@ -219,6 +243,8 @@ export function StationArrivalPanel({
                   {selectedStation.mobileNo}
                 </span>
               )}
+              {viewMode === 'ROUTE' && selectedStation?.isOrigin === true && <span className="text-[10px] font-bold text-emerald-700">시점</span>}
+              {viewMode === 'ROUTE' && selectedStation?.isTerminal === true && <span className="text-[10px] font-bold text-violet-700">종점</span>}
             </div>
 
             {selectedStation?.directionText && (
@@ -314,29 +340,6 @@ export function StationArrivalPanel({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowTimetableByDefault((prev) => !prev)}
-            aria-pressed={showTimetableByDefault}
-            title="도착 예정이 없는 노선을 시간표 기준으로 자동 표시합니다"
-            className={`ml-auto px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${
-              showTimetableByDefault
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <CalendarClock className="w-3 h-3" aria-hidden="true" />
-            <span>시간표 기준</span>
-            <span
-              className={`text-[10px] px-1.5 rounded-full font-bold ${
-                showTimetableByDefault
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 text-slate-600'
-              }`}
-            >
-              {showTimetableByDefault ? 'ON' : 'OFF'}
-            </span>
-          </button>
         </div>
 
         {/* 상태 안내 배너 (폴백 / 운행 차량 없음) */}
@@ -356,7 +359,7 @@ export function StationArrivalPanel({
       </div>
 
       {/* 도착 카드 목록 또는 빈 상태 */}
-      {isRefreshing && sortedArrivals.length === 0 ? (
+      {(dataStatus === DATA_STATUS.LOADING || (isRefreshing && sortedArrivals.length === 0)) ? (
         <div className="space-y-3" aria-busy="true" aria-label="도착 정보 불러오는 중">
           {[1, 2].map((skeletonId) => (
             <div
@@ -396,16 +399,21 @@ export function StationArrivalPanel({
             const watchKey = `${arrival.stationId}:${arrival.routeId}`;
             return (
               <ArrivalCard
-                key={arrival.arrivalId || watchKey}
+                key={`${arrival.arrivalId || watchKey}:${arrival.staOrder ?? selectedStation?.stationSeq ?? ''}`}
                 arrival={arrival}
                 buses={buses}
                 signals={signals}
                 incidents={incidents}
+                routeGeometry={routeGeometry}
+                stationPosition={selectedStation?.position}
+                traffic={traffic}
+                intersections={intersections}
+                roadContext={roadContext}
+                modelEstimates={modelEstimates?.[arrival.routeId] || {}}
                 isSelectedRoute={viewMode === 'ROUTE' && arrival.routeId === selectedRouteId}
                 onSelectRoute={onSelectRoute}
                 watchEntry={watchMap?.[watchKey] || null}
                 onToggleWatch={onToggleWatch}
-                showTimetableByDefault={showTimetableByDefault}
               />
             );
           })}

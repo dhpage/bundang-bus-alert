@@ -1,0 +1,34 @@
+@media (max-width: 768px) {
+  .bus-search-panel {
+    padding: 10px;
+  }
+
+  .bus-search-panel > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 6px;
+  }
+
+  .bus-search-panel button {
+    min-block-size: 32px;
+    min-inline-size: 0;
+  }
+
+  .bus-search-panel form input,
+  .bus-search-panel form > button {
+    height: 40px;
+  }
+
+  .bus-search-favorites button {
+    min-block-size: 32px;
+    padding-block: 4px;
+  }
+
+  .bus-search-route > button {
+    min-block-size: 32px;
+  }
+}
+
+@media (max-width: 359px) {
+  .bus-search-panel [role="tab"] {
+    padding-inline: 6px;
+  }
+}

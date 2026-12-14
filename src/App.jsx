@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Bus, ChevronDown, ChevronUp, MapPin, RefreshCw } from 'lucide-react';
+import { version } from '../package.json';
+import { useFavorites } from './hooks/useFavorites.js';
+import { distanceMeters, useNearbyFavoritePrompt } from './hooks/useNearbyFavoritePrompt.js';
 import {
   BUNDANG_CENTER,
   BundangMap,
@@ -8,6 +11,8 @@ import {
 import {
   AlertToastBanner,
   CanaryBadge,
+  FavoritesPanel,
+  FavoriteSuggestionDialog,
   IdleMenuPanel,
   RouteSearchBar,
   StationArrivalPanel,
@@ -34,6 +39,7 @@ import {
 } from './services/index.js';
 
 const MAX_CACHED_NEARBY_STATIONS = 600;
+const NEARBY_RELOAD_METERS = 150;
 const SIGNAL_POLL_INTERVAL_MS = 6000;
 const WATCH_BG_POLL_INTERVAL_MS = 10000;
 
@@ -71,7 +77,10 @@ function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_
     if (st?.stationId && !isNonStopStation(st)) map.set(String(st.stationId), st);
   }
   for (const st of incomingList) {
-    if (st?.stationId && !isNonStopStation(st)) map.set(String(st.stationId), st);
+    if (!st?.stationId || isNonStopStation(st)) continue;
+    const id = String(st.stationId);
+    map.delete(id);
+    map.set(id, st);
   }
   const merged = Array.from(map.values());
   if (merged.length <= maxCount) return merged;
@@ -99,6 +108,12 @@ export default function App() {
   const [incidents] = useState([]);
   const [isSignalsZoomActive, setIsSignalsZoomActive] = useState(false);
   const [userLocation, setUserLocation] = useState(null);
+  const [isFavoritesOpen, setIsFavoritesOpen] = useState(false);
+  const favorites = useFavorites();
+  const suggestionStations = useMemo(
+    () => mergeStationCache(nearbyStations, stations),
+    [nearbyStations, stations]
+  );
 
   const [overviewStatus, setOverviewStatus] = useState(DATA_STATUS.LIVE);
   const [overviewReason, setOverviewReason] = useState(null);
@@ -140,7 +155,7 @@ export default function App() {
   const arrivalAbortRef = useRef(null);
   const nearbyAbortRef = useRef(null);
   const userNearbyAbortRef = useRef(null);
-  const hasSeededUserNearbyRef = useRef(false);
+  const lastNearbyCenterRef = useRef(null);
   const signalAbortRef = useRef(null);
   const refreshInFlightRef = useRef(false);
 
@@ -239,6 +254,7 @@ export default function App() {
           {
             stationId: station.stationId,
             routeId: targetRouteId,
+            stationSeq: targetRouteId ? station.stationSeq : null,
             stationName: station.stationName,
             mobileNo: station.stationNo || station.mobileNo || '',
           },
@@ -368,14 +384,20 @@ export default function App() {
   const handleUserLocationChange = useCallback((nextLoc) => {
     const lat = Number(nextLoc?.lat);
     const lng = Number(nextLoc?.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) {
+    if (
+      nextLoc?.status === 'error' ||
+      !Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0
+    ) {
+      setUserLocation(null);
       return;
     }
 
     setUserLocation(nextLoc);
 
-    if (hasSeededUserNearbyRef.current) return;
-    hasSeededUserNearbyRef.current = true;
+    // 사용자가 지도를 다른 곳으로 옮겨도 현재 위치 주변의 추천 후보는 갱신한다.
+    const lastCenter = lastNearbyCenterRef.current;
+    if (lastCenter && distanceMeters(lastCenter, nextLoc) < NEARBY_RELOAD_METERS) return;
+    lastNearbyCenterRef.current = { lat, lng };
 
     userNearbyAbortRef.current?.abort(new Error('USER_LOCATION_UPDATED'));
     const controller = new AbortController();
@@ -388,8 +410,17 @@ export default function App() {
       })
       .catch((err) => {
         if (isAbortError(err)) return;
+        lastNearbyCenterRef.current = null;
       });
   }, []);
+
+  const { suggestedStation, acceptSuggestion, dismissSuggestion } = useNearbyFavoritePrompt({
+    userLocation,
+    stations: suggestionStations,
+    favoriteStations: favorites.favoriteStations,
+    addFavoriteStation: favorites.addFavoriteStation,
+    onUserLocationChange: handleUserLocationChange,
+  });
 
   // Poll traffic signals every 6 seconds while zoom >= 15
   useEffect(() => {
@@ -459,6 +490,7 @@ export default function App() {
   const enterStationMode = useCallback(
     (station) => {
       if (!station?.stationId) return;
+      setIsFavoritesOpen(false);
 
       routeAbortRef.current?.abort(new Error('STATION_CHANGED'));
       locationAbortRef.current?.abort(new Error('STATION_CHANGED'));
@@ -475,6 +507,7 @@ export default function App() {
 
       setSelectedStation(station);
       selectedStationRef.current = station;
+      setArrivals([]);
       setOriginStation(station);
       originStationRef.current = station;
 
@@ -495,14 +528,22 @@ export default function App() {
 
   // Enter ROUTE mode (from clicking route badge/card in STATION mode or searching route)
   const loadRouteBundle = useCallback(
-    async (targetRouteId) => {
+    async (targetRouteId, source) => {
       const normalizedId = String(targetRouteId || '').trim();
       if (!normalizedId) return;
+      setIsFavoritesOpen(false);
 
       const rememberedOrigin =
         viewModeRef.current === 'STATION'
           ? selectedStationRef.current
           : originStationRef.current;
+      // 도착 카드에서 노선으로 넘어갈 때 같은 정류장의 다른 방문으로 이동하지 않는다.
+      const stationIdHint = source?.stationId || rememberedOrigin?.stationId;
+      const sameRouteVisit =
+        source?.stationId && routeRef.current?.routeId === normalizedId &&
+        selectedStationRef.current?.stationId === source.stationId;
+      const stationSeqHint = source?.staOrder ?? source?.schedule?.staOrder ??
+        (sameRouteVisit ? selectedStationRef.current.stationSeq : null);
 
       routeAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
       locationAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
@@ -522,6 +563,7 @@ export default function App() {
 
       setIsLoadingRoute(true);
       setIsRefreshing(true);
+      setArrivals([]);
       setOverviewStatus(DATA_STATUS.LOADING);
       setLocationsStatus(DATA_STATUS.LOADING);
       setArrivalsStatus(DATA_STATUS.LOADING);
@@ -540,15 +582,18 @@ export default function App() {
           (s) => !isNonStopStation(s)
         );
 
-        const matchedOriginOnRoute = rememberedOrigin?.stationId
-          ? resolvedStations.find((s) => s.stationId === rememberedOrigin.stationId)
+        const matchedVisit = stationIdHint
+          ? resolvedStations.find(
+              (s) => String(s.stationId) === String(stationIdHint) &&
+                (stationSeqHint == null || Number(s.stationSeq) === Number(stationSeqHint))
+            )
           : null;
         const safeDefaultStation =
           overviewRes.defaultStation && !isNonStopStation(overviewRes.defaultStation)
             ? overviewRes.defaultStation
             : null;
         const targetStation =
-          matchedOriginOnRoute ||
+          matchedVisit ||
           safeDefaultStation ||
           pickDefaultStation(resolvedStations);
 
@@ -600,9 +645,9 @@ export default function App() {
   );
 
   const handleSelectRoute = useCallback(
-    (nextRouteId) => {
+    (nextRouteId, source) => {
       if (!nextRouteId) return;
-      loadRouteBundle(nextRouteId);
+      loadRouteBundle(nextRouteId, source);
     },
     [loadRouteBundle]
   );
@@ -611,8 +656,10 @@ export default function App() {
     (station, source = 'map') => {
       if (!station?.stationId) return;
       if (source === 'route-stop' && viewModeRef.current === 'ROUTE' && routeRef.current?.routeId) {
+        setIsFavoritesOpen(false);
         setSelectedStation(station);
         selectedStationRef.current = station;
+        setArrivals([]);
         fetchArrivalsForStation(station, routeRef.current.routeId, {
           updateClosestBuses: false,
         });
@@ -631,6 +678,7 @@ export default function App() {
   }, [enterStationMode]);
 
   const handleClearSelection = useCallback(() => {
+    setIsFavoritesOpen(false);
     routeAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
     locationAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
     arrivalAbortRef.current?.abort(new Error('STATION_CHANGED'));
@@ -729,6 +777,7 @@ export default function App() {
                 {
                   stationId: currentStation.stationId,
                   routeId: currentRoute.routeId,
+                  stationSeq: currentStation.stationSeq,
                   stationName: currentStation.stationName,
                   mobileNo: currentStation.stationNo || currentStation.mobileNo || '',
                 },
@@ -901,36 +950,44 @@ export default function App() {
     HEADER_DOT_CLASSES[bundleMeta.badgeTone] || HEADER_DOT_CLASSES.slate;
 
   return (
-    <div className="min-h-dvh bg-slate-100 text-slate-900 flex flex-col">
+    <div className="bus-app min-h-dvh bg-slate-100 text-slate-900 flex flex-col">
+      {suggestedStation && (
+        <FavoriteSuggestionDialog
+          station={suggestedStation}
+          onAccept={acceptSuggestion}
+          onDismiss={dismissSuggestion}
+        />
+      )}
       {/* 상단 앱 헤더 */}
       <header className="bg-emerald-700 text-white shadow-sm border-b border-emerald-800/40">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
+        <div className="bus-header max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="bus-brand flex items-center gap-3 min-w-0">
+            <div className="bus-logo w-10 h-10 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
               <Bus className="w-5 h-5 text-white" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="bus-title flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
                   분당 버스 알리미
                 </h1>
-                <CanaryBadge />
+                <CanaryBadge className="bus-canary" />
+                <span className="text-[11px] font-medium text-emerald-100">v{version}</span>
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
+                  className={`bus-status inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
                   title={bundleMeta.description}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${headerDotCls}`} aria-hidden="true" />
                   {bundleMeta.label}
                 </span>
               </div>
-              <p className="text-xs text-emerald-100/90 truncate mt-0.5">
+              <p className="bus-subtitle text-xs text-emerald-100/90 truncate mt-0.5">
                 성남시 17개 운수사 실시간 탐색 · 내 위치 주변 정류소 · 시간표·승차 알림
               </p>
             </div>
           </div>
 
           {/* 현재 모드 요약 및 새로고침 */}
-          <div className="flex items-center gap-2 sm:gap-3 ml-auto">
+          <div className="bus-header-actions flex items-center gap-2 sm:gap-3 ml-auto">
             <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-800/60 border border-emerald-500/30 text-xs">
               {viewMode === 'IDLE' ? (
                 <span className="font-medium text-emerald-100">
@@ -995,29 +1052,48 @@ export default function App() {
       )}
 
       {/* 반응형 3단계 대시보드 본문 */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5">
-        <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
+      <main className="bus-main flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5">
+        <div className="bus-dashboard grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
           {/* 1. 노선·정류장 통합 검색바 (IDLE/STATION에서는 콤팩트, ROUTE에서는 상세 펼침) */}
           <div className="lg:col-start-8 lg:col-span-5 lg:row-start-1">
-            <RouteSearchBar
-              viewMode={viewMode}
-              route={route}
-              stations={stations}
-              buses={buses}
-              selectedStationId={selectedStation?.stationId || null}
-              onSelectRoute={handleSelectRoute}
-              onSelectStation={handleSelectStation}
-              onBackToStation={handleBackToStation}
-              onClearSelection={handleClearSelection}
-              canReturnToStation={Boolean(originStation?.stationId)}
-              dataStatus={bundleStatus}
-              isLoadingRoute={isLoadingRoute}
-            />
+            {isFavoritesOpen ? (
+              <FavoritesPanel
+                favoriteStations={favorites.favoriteStations}
+                favoriteRoutes={favorites.favoriteRoutes}
+                onSelectStation={enterStationMode}
+                onSelectRoute={handleSelectRoute}
+                onRemoveStation={favorites.removeFavoriteStation}
+                onRemoveRoute={favorites.removeFavoriteRoute}
+                onClose={() => setIsFavoritesOpen(false)}
+              />
+            ) : (
+              <RouteSearchBar
+                viewMode={viewMode}
+                route={route}
+                stations={stations}
+                buses={buses}
+                selectedStation={selectedStation}
+                selectedStationId={selectedStation?.stationId || null}
+                selectedStationSeq={selectedStation?.stationSeq ?? null}
+                onSelectRoute={handleSelectRoute}
+                onSelectStation={handleSelectStation}
+                onBackToStation={handleBackToStation}
+                onClearSelection={handleClearSelection}
+                canReturnToStation={Boolean(originStation?.stationId)}
+                dataStatus={bundleStatus}
+                isLoadingRoute={isLoadingRoute}
+                onOpenFavorites={() => setIsFavoritesOpen(true)}
+                isStationFavorite={favorites.isFavoriteStation(selectedStation?.stationId)}
+                isRouteFavorite={favorites.isFavoriteRoute(route?.routeId)}
+                onToggleStationFavorite={() => favorites.toggleFavoriteStation(selectedStation)}
+                onToggleRouteFavorite={() => favorites.toggleFavoriteRoute(route)}
+              />
+            )}
           </div>
 
           {/* 2. 카카오버스형 3단계 대화형 지도 */}
           <div className="lg:col-start-1 lg:col-span-7 lg:row-start-1 lg:row-span-3 lg:h-full">
-            <div className="lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[calc(100dvh-7.5rem)] lg:min-h-[580px] lg:max-h-[840px]">
+            <div className="bus-map-frame lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[calc(100dvh-7.5rem)] lg:min-h-[580px] lg:max-h-[840px]">
               <BundangMap
                 viewMode={viewMode}
                 nearbyStations={nearbyStations}
@@ -1026,7 +1102,13 @@ export default function App() {
                 polyline={viewMode === 'ROUTE' ? polyline : []}
                 buses={viewMode === 'IDLE' ? [] : buses}
                 selectedStationId={selectedStation?.stationId || null}
-                onSelectStation={(st) => handleSelectStation(st, 'map')}
+                selectedStationSeq={selectedStation?.stationSeq ?? null}
+                onSelectStation={(st) =>
+                  handleSelectStation(
+                    st,
+                    viewMode === 'ROUTE' && st.stationSeq != null ? 'route-stop' : 'map'
+                  )
+                }
                 onViewportChange={handleViewportChange}
                 signals={signals}
                 incidents={incidents}
@@ -1051,6 +1133,8 @@ export default function App() {
               <StationArrivalPanel
                 viewMode={viewMode}
                 selectedStation={selectedStation}
+                selectedRoute={route}
+                routeGeometry={polyline}
                 selectedRouteId={route?.routeId || null}
                 arrivals={arrivals}
                 buses={buses}
@@ -1083,8 +1167,8 @@ export default function App() {
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Bot className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                  <span className="text-xs font-bold text-slate-800 truncate">
-                    실험실 AI 교통 비서 예약 안내
+                  <span className="text-xs font-bold text-slate-800">
+                    실험실 AI 교통 비서<span className="bus-agent-note"> 예약 안내</span>
                   </span>
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
                     4단계 예정

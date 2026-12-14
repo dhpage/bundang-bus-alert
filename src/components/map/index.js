@@ -8,6 +8,8 @@ export {
   STATION_LABEL_MIN_ZOOM,
   STATION_MIN_ZOOM,
   USER_LOCATION_ZOOM,
+  getDisplayStationName,
   isNonStopStation,
+  isYatap3DownboundException,
   normalizeUserLocation,
 } from './mapStyles.js';

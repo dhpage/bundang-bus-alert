@@ -44,8 +44,88 @@ const CROWDING_MAP = {
 export const NON_STOP_STATION_PATTERN =
   /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
 
+const YATAP3_CHIAN_PATTERN = /야탑\s*3\s*동?\s*치안\s*센터/i;
+// 07378 is the stop toward 테크노파크.아파트동; 07289 is the opposite stop.
+// https://allnosun.com/citybus/gyeonggi/stop/GGB206000373
+const YATAP3_DOWNBOUND_ID = '206000373';
+const YATAP3_OPPOSITE_ID = '206000072';
+const YATAP3_UPBOUND_PATTERN = /(야탑역|종합버스터미널|성남시청|모란|대원빌라|영남아파트|상행)/i;
+const YATAP3_DOWNBOUND_PATTERN = /(테크노파크|아파트\s*동|하행)/i;
+const YATAP3_DEFAULT_DIRECTION = '테크노파크·아파트동 방면';
+
 export function isNonStopStationName(name) {
   return NON_STOP_STATION_PATTERN.test(cleanStr(name));
+}
+
+/**
+ * Ensures the exempted Yatap 3 Chian Center stop always displays `(미정차)` beside its name.
+ */
+export function formatNonStopExceptionName(name) {
+  const raw = cleanStr(name);
+  if (!raw) return '';
+  let normalized = raw
+    .replace(/\s*\(\s*미정차\s*\)/gi, ' (미정차)')
+    .replace(/\s*\[\s*미정차\s*\]/gi, ' (미정차)');
+  if (!/\(미정차\)/.test(normalized)) {
+    normalized = normalized.replace(/\s*미정차(?=\s|$)/gi, ' (미정차)');
+  }
+  normalized = normalized.replace(/\s+/g, ' ').trim();
+  if (/\(미정차\)/.test(normalized)) {
+    return normalized;
+  }
+  return `${normalized} (미정차)`;
+}
+
+/**
+ * Identifies the exempted downbound `(미정차)` stop at `야탑3 치안센터` (테크노파크·아파트동 방면/쪽)
+ * while excluding its opposite-side upbound counterpart (야탑역·터미널·성남시청·모란 방면).
+ */
+export function isYatap3DownboundNonStopException(stationOrItem, context = {}) {
+  if (!stationOrItem) return false;
+  const stationObj =
+    typeof stationOrItem === 'string' ? { stationName: stationOrItem } : stationOrItem;
+  const stationName = cleanStr(stationObj.stationName ?? stationObj.stationNm);
+  if (!YATAP3_CHIAN_PATTERN.test(stationName)) return false;
+
+  const stationId = cleanStr(stationObj.stationId);
+  const mobileNo = cleanStr(stationObj.mobileNo).replace(/\D/g, '').padStart(5, '0');
+  if (stationId === YATAP3_OPPOSITE_ID || mobileNo === '07289') return false;
+  if (stationId === YATAP3_DOWNBOUND_ID || mobileNo === '07378') return true;
+
+  const stations = Array.isArray(context.stations) ? context.stations : [];
+  const index = Number.isInteger(context.index) ? context.index : -1;
+  const next = context.nextStation ?? (index >= 0 ? stations[index + 1] : null);
+  const directionText = [
+    stationName,
+    stationObj.directionText,
+    stationObj.routeDestName,
+    context.directionText,
+    context.routeDestName,
+    context.nextStationName ?? next?.stationName ?? next?.stationNm,
+  ].map(cleanStr).join(' ');
+
+  // Unknown identities need explicit local direction evidence, never a coordinate guess.
+  return YATAP3_DOWNBOUND_PATTERN.test(directionText) &&
+    !YATAP3_UPBOUND_PATTERN.test(directionText);
+}
+
+/**
+ * Returns true when a station is a virtual/non-stop stop that must be filtered out.
+ * Exempts only the downbound `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방면) stop.
+ */
+export function shouldExcludeNonStopStation(stationOrItem, context = {}) {
+  if (!stationOrItem) return false;
+  if (typeof stationOrItem === 'string') {
+    if (!isNonStopStationName(stationOrItem)) return false;
+    return !isYatap3DownboundNonStopException({ stationName: stationOrItem }, context);
+  }
+  const name = cleanStr(stationOrItem.stationName ?? stationOrItem.stationNm);
+  const isNonStop = isNonStopStationName(name) || stationOrItem.isNonStop === true ||
+    stationOrItem.isNonStopException === true;
+  if (!isNonStop) {
+    return false;
+  }
+  return !isYatap3DownboundNonStopException(stationOrItem, context);
 }
 
 export function cleanStr(value) {
@@ -58,6 +138,23 @@ export function toOptionalInt(value) {
   const num = Number(String(value).trim());
   if (!Number.isFinite(num)) return null;
   return Math.trunc(num);
+}
+
+function toStationSeq(value) {
+  if (value === null || value === undefined || cleanStr(value) === '') return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function getStationSequenceBounds(stations = []) {
+  if (stations.length < 2) return { first: null, last: null };
+  const sequences = stations.map((station) =>
+    station.hasReliableStationSequence === false ? null : toStationSeq(station.stationSeq)
+  );
+  if (sequences.some((seq) => seq === null) || new Set(sequences).size !== stations.length) {
+    return { first: null, last: null };
+  }
+  return { first: Math.min(...sequences), last: Math.max(...sequences) };
 }
 
 export function toFiniteCoord(value) {
@@ -343,21 +440,22 @@ export function normalizeRouteInfo(rawInfo, fallbackRouteId = '') {
 /**
  * Normalizes route station sequence list and computes per-stop directionText around turnYn/turnSeq.
  * Retains all stations (including non-stop virtual nodes) so coordinate enrichment stays intact;
- * callers returning user-visible station lists should filter with isNonStopStationName.
+ * callers returning user-visible station lists should filter with shouldExcludeNonStopStation.
  */
 export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = null) {
-  const sorted = [...rawStations]
+  const rows = [...rawStations]
     .map((item, idx) => {
       const lat = toFiniteCoord(item.y);
       const lng = toFiniteCoord(item.x);
-      const stationSeq = toOptionalInt(item.stationSeq) ?? idx + 1;
+      const rawStationSeq = toStationSeq(item.stationSeq);
+      const stationSeq = rawStationSeq ?? idx + 1;
       const turnYn = cleanStr(item.turnYn).toUpperCase();
       const centerYn = cleanStr(item.centerYn).toUpperCase();
       const turnSeqCandidate = toOptionalInt(item.turnSeq);
 
       return {
         stationId: cleanStr(item.stationId),
-        stationName: cleanStr(item.stationName),
+        stationName: cleanStr(item.stationName ?? item.stationNm),
         stationSeq,
         mobileNo: cleanStr(item.mobileNo),
         position: lat !== null && lng !== null ? { lat, lng } : null,
@@ -365,8 +463,15 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
         centerYn: centerYn || 'N',
         turnYn: turnYn || 'N',
         _turnSeq: turnSeqCandidate,
+        _rawStationSeq: rawStationSeq,
+        _rawDirection: cleanStr(item?.directionText ?? item?.routeDestName),
+        _rawIsNonStop: item?.isNonStop === true,
       };
-    })
+    });
+  const hasReliableStationSequence = rows.length >= 2 &&
+    rows.every((station) => station.stationId && station._rawStationSeq !== null) &&
+    new Set(rows.map((station) => station._rawStationSeq)).size === rows.length;
+  const sorted = rows
     .filter((s) => s.stationId !== '')
     .sort((a, b) => a.stationSeq - b.stationSeq);
 
@@ -396,19 +501,70 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
   const outboundDir = formatDirectionText(outboundTarget);
   const inboundDir = formatDirectionText(inboundTarget);
 
-  return sorted.map(({ _turnSeq, ...station }) => {
-    const directionText =
-      turnSeq !== null && station.stationSeq > turnSeq ? inboundDir : outboundDir;
+  const enriched = sorted.map(
+    ({ _turnSeq, _rawStationSeq, _rawDirection, _rawIsNonStop, ...station }, idx) => {
+      const computedDirection =
+        turnSeq !== null && station.stationSeq > turnSeq ? inboundDir : outboundDir;
+      const rawNonStop = isNonStopStationName(station.stationName) || _rawIsNonStop;
+      const isException = isYatap3DownboundNonStopException(
+        { ...station, directionText: _rawDirection },
+        { stations: hasReliableStationSequence ? sorted : [], index: idx }
+      );
+
+      const finalDirection = isException ? YATAP3_DEFAULT_DIRECTION : computedDirection;
+      const finalStationName = isException
+        ? formatNonStopExceptionName(station.stationName)
+        : station.stationName;
+
+      return {
+        ...station,
+        stationName: finalStationName,
+        directionText: finalDirection,
+        isNonStop: rawNonStop || isException,
+        isNonStopException: isException,
+        hasReliableStationSequence,
+      };
+    }
+  );
+
+  const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(enriched);
+
+  return enriched.map((station, index) => {
+    const isOrigin =
+      firstStationSeq !== null && station.stationSeq === firstStationSeq;
+    const isTerminal = lastStationSeq !== null && station.stationSeq === lastStationSeq;
 
     const normalized = {
       ...station,
-      directionText,
+      isOrigin,
+      isTerminal,
     };
+    // Keep the upstream order available for conflict checks without changing
+    // the public station schema or treating a fallback index as evidence.
+    Object.defineProperty(normalized, 'rawStationSeq', { value: sorted[index]._rawStationSeq });
+    Object.defineProperty(normalized, 'rawStationSeqUnique', {
+      value: sorted[index]._rawStationSeq !== null &&
+        rows.filter((row) => row._rawStationSeq === sorted[index]._rawStationSeq).length === 1,
+    });
 
-    if (!isNonStopStationName(normalized.stationName)) {
+    if (!shouldExcludeNonStopStation(normalized)) {
       cacheStationMeta(normalized);
     }
     return normalized;
+  });
+}
+
+// Individual visits can be trusted even when another stop has no upstream order.
+// Reject both duplicate upstream orders and collisions with generated indices.
+function getVerifiedSequenceEntries(stations) {
+  const sequenceKnown = getStationSequenceBounds(stations).first !== null;
+  return stations.map((station, index) => ({ station, index })).filter(({ station }) => {
+    const seq = toStationSeq(station.stationSeq);
+    if (seq === null || stations.filter((candidate) => candidate.stationSeq === seq).length !== 1) return false;
+    if (Object.hasOwn(station, 'rawStationSeq')) {
+      return station.rawStationSeq === seq && station.rawStationSeqUnique === true;
+    }
+    return sequenceKnown;
   });
 }
 
@@ -468,15 +624,24 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
   const rawInfo = infoRes.items[0];
   const routeInfo = normalizeRouteInfo(rawInfo, cleanId);
   const allStations = normalizeRouteStations(stationsRes.items, routeInfo, rawInfo);
-  const visibleStations = allStations.filter((s) => !isNonStopStationName(s.stationName));
+  const visibleStations = allStations.filter((s) => !shouldExcludeNonStopStation(s));
+  const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(allStations);
 
   const stationsBySeq = new Map();
   const stationsById = new Map();
+  const stationEntriesById = new Map();
   for (let i = 0; i < allStations.length; i += 1) {
     const st = allStations[i];
-    stationsBySeq.set(st.stationSeq, { station: st, index: i });
+    const entry = { station: st, index: i };
+    stationsBySeq.set(st.stationSeq, entry);
     if (!stationsById.has(st.stationId)) {
-      stationsById.set(st.stationId, { station: st, index: i });
+      stationsById.set(st.stationId, entry);
+    }
+    const entries = stationEntriesById.get(st.stationId);
+    if (entries) {
+      entries.push(entry);
+    } else {
+      stationEntriesById.set(st.stationId, [entry]);
     }
   }
 
@@ -492,6 +657,10 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
     visibleStations,
     stationsBySeq,
     stationsById,
+    stationEntriesById,
+    firstStationSeq,
+    lastStationSeq,
+    totalStations: allStations.length,
     turnSeq,
     turnStationName: cleanStr(turnStation?.stationName),
   };
@@ -530,7 +699,8 @@ export function computeStationBearing(stations = [], matchedIndex = -1, basePos 
 
 /**
  * Normalizes getBusStationAroundListv2 / getBusStationListv2 items into station DTOs,
- * filtering out (미정차), 미정차, and (경유) virtual stops.
+ * filtering out (미정차), 미정차, and (경유) virtual stops except the exempted downbound
+ * `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방면) stop.
  */
 export function normalizeStationList(rawStations = []) {
   const seen = new Set();
@@ -538,21 +708,39 @@ export function normalizeStationList(rawStations = []) {
 
   for (const item of rawStations) {
     const stationId = cleanStr(item.stationId);
-    const stationName = cleanStr(item.stationName);
-    if (!stationId || seen.has(stationId) || isNonStopStationName(stationName)) continue;
+    const rawStationName = cleanStr(item.stationName ?? item.stationNm);
+    if (!stationId || seen.has(stationId)) continue;
 
-    const lat = toFiniteCoord(item.y);
-    const lng = toFiniteCoord(item.x);
+    const lat = toFiniteCoord(item.y ?? item.lat);
+    const lng = toFiniteCoord(item.x ?? item.lng);
     if (lat === null || lng === null) continue;
+
+    const rawDirectionText = cleanStr(item.directionText ?? item.routeDestName);
+    const stationCandidate = {
+      stationId,
+      stationName: rawStationName,
+      mobileNo: cleanStr(item.mobileNo),
+      directionText: rawDirectionText,
+      position: { lat, lng },
+      isNonStop: isNonStopStationName(rawStationName) || item.isNonStop === true,
+      isNonStopException: item.isNonStopException === true,
+    };
+    const isException = isYatap3DownboundNonStopException(stationCandidate);
+    if (!isException && shouldExcludeNonStopStation(stationCandidate)) continue;
 
     seen.add(stationId);
     const normalized = {
       stationId,
-      stationName,
+      stationName: isException ? formatNonStopExceptionName(rawStationName) : rawStationName,
       mobileNo: cleanStr(item.mobileNo),
       regionName: cleanStr(item.regionName),
       position: { lat, lng },
     };
+    if (isException) {
+      normalized.isNonStop = true;
+      normalized.isNonStopException = true;
+      normalized.directionText = YATAP3_DEFAULT_DIRECTION;
+    }
     cacheStationMeta(normalized);
     result.push(normalized);
   }
@@ -688,7 +876,7 @@ function normalizeArrivalBusSlot(
   const hasBus =
     vehicleNo !== '' ||
     (stopsAway !== null && stopsAway >= 0) ||
-    (secVal !== null && secVal > 0) ||
+    (secVal !== null && secVal >= 0) ||
     (minVal !== null && minVal > 0);
 
   if (!hasBus) {
@@ -696,25 +884,28 @@ function normalizeArrivalBusSlot(
   }
 
   let rawEtaSec = null;
-  if (secVal !== null && secVal > 0) {
+  if (secVal !== null && secVal >= 0) {
     rawEtaSec = secVal;
   } else if (minVal !== null && minVal >= 0) {
     rawEtaSec = minVal * 60;
   }
 
-  const stationsBySeq = routeMeta?.stationsBySeq ?? null;
   const stations = routeMeta?.stations ?? [];
+  const verifiedEntries = getVerifiedSequenceEntries(stations);
+  const stationsBySeq = new Map(verifiedEntries.map((entry) => [entry.station.stationSeq, entry]));
+  const verifiedStations = verifiedEntries.map((entry) => entry.station);
   const validStopsAway = stopsAway !== null && stopsAway >= 0 ? stopsAway : null;
-  const currentStationSeq =
+  const candidateStationSeq =
     staOrder !== null && validStopsAway !== null
-      ? Math.max(1, staOrder - validStopsAway)
+      ? staOrder - validStopsAway
       : null;
 
   const matchedEntry =
-    currentStationSeq !== null && stationsBySeq
-      ? stationsBySeq.get(currentStationSeq) ?? null
+    candidateStationSeq !== null && candidateStationSeq > 0
+      ? stationsBySeq.get(candidateStationSeq) ?? null
       : null;
   const matchedStation = matchedEntry?.station ?? null;
+  const currentStationSeq = matchedEntry ? candidateStationSeq : null;
 
   const currentStationName =
     cleanStr(item[`stationNm${suffix}`] || item[`stationName${suffix}`]) ||
@@ -737,19 +928,21 @@ function normalizeArrivalBusSlot(
 
   if (includePosition) {
     const pos = matchedStation?.position;
+    const speedKmh = estimateApproachSpeedKmh({
+      currentStationSeq,
+      staOrder,
+      rawEtaSec,
+      stationsBySeq,
+    });
     slot.currentStationSeq = currentStationSeq;
     slot.currentStationId = matchedStation?.stationId ?? '';
     slot.position = hasValidPosition(pos)
       ? {
           lat: pos.lat,
           lng: pos.lng,
-          bearing: computeStationBearing(stations, matchedEntry.index, pos),
-          speedKmh: estimateApproachSpeedKmh({
-            currentStationSeq,
-            staOrder,
-            rawEtaSec,
-            stationsBySeq,
-          }),
+          bearing: computeStationBearing(verifiedStations, verifiedStations.indexOf(matchedStation), pos),
+          speedKmh,
+          ...(speedKmh !== null ? { speedSource: 'ESTIMATED' } : {}),
         }
       : null;
   }
@@ -757,14 +950,45 @@ function normalizeArrivalBusSlot(
   return slot;
 }
 
-function mapArrivalStatus(flag, firstBus, secondBus, isOriginStop = false) {
+export function mapArrivalStatus(flag, firstBus, secondBus, isOrigin = false) {
   const upperFlag = cleanStr(flag).toUpperCase();
   if (upperFlag === 'WAIT') return 'WAITING_AT_GARAGE';
   if (upperFlag === 'STOP') return 'ENDED';
   if (upperFlag === 'RUN' || upperFlag === 'PASS') return 'RUNNING';
   if (firstBus !== null || secondBus !== null) return 'RUNNING';
-  if (isOriginStop) return 'WAITING_AT_GARAGE';
+  if (isOrigin === true) return 'WAITING_AT_GARAGE';
   return 'NO_INFO';
+}
+
+function resolveArrivalStaOrder(item, viaItem, routeMeta, resolvedStationId, stationSeqHint) {
+  const stations = routeMeta?.stations ?? [];
+  const bounds = getStationSequenceBounds(stations);
+  const sequenceKnown = bounds.first !== null;
+  const itemOrder = toStationSeq(item?.staOrder);
+  const viaOrder = toStationSeq(viaItem?.staOrder);
+  const hasItemOrder = cleanStr(item?.staOrder) !== '';
+  const hasViaOrder = cleanStr(viaItem?.staOrder) !== '';
+  if ((hasItemOrder && itemOrder === null) || (hasViaOrder && viaOrder === null) ||
+      (itemOrder !== null && viaOrder !== null && itemOrder !== viaOrder)) return null;
+
+  const explicitOrder = itemOrder ?? viaOrder;
+  const hasHint = cleanStr(stationSeqHint) !== '';
+  const hint = toStationSeq(stationSeqHint);
+  if (hasHint && (hint === null ||
+      (explicitOrder !== null && explicitOrder !== hint))) return null;
+
+  const requestedOrder = hint ?? explicitOrder;
+  if (requestedOrder !== null) {
+    if (stations.length === 0) return hasHint ? null : requestedOrder;
+    const matches = getVerifiedSequenceEntries(stations).filter(({ station }) =>
+      station.stationId === resolvedStationId && station.stationSeq === requestedOrder
+    );
+    return matches.length === 1 ? requestedOrder : null;
+  }
+
+  if (!sequenceKnown) return null;
+  const matches = stations.filter((station) => station.stationId === resolvedStationId);
+  return matches.length === 1 ? matches[0].stationSeq : null;
 }
 
 /**
@@ -777,6 +1001,7 @@ export function normalizeArrivals(
     stationId,
     stationNameHint = '',
     mobileNoHint = '',
+    stationSeqHint = null,
     routeBundle = null,
     routeBundlesById = null,
     fetchedAt = toKstIsoString(),
@@ -784,7 +1009,7 @@ export function normalizeArrivals(
 ) {
   const cachedStation = getCachedStationMeta(stationId);
 
-  return rawArrivals.map((entry) => {
+  const arrivals = rawArrivals.map((entry) => {
     const item = entry && entry.arrivalItem !== undefined ? entry.arrivalItem || {} : entry || {};
     const viaItem = entry && entry.viaItem !== undefined ? entry.viaItem : null;
 
@@ -799,24 +1024,26 @@ export function normalizeArrivals(
       routeBundlesById?.get(resolvedRouteId) ||
       getCachedRouteMeta(resolvedRouteId);
 
-    const matchedById = routeMeta?.stationsById?.get(resolvedStationId)?.station ?? null;
-    const staOrder =
-      toOptionalInt(item.staOrder ?? viaItem?.staOrder) ??
-      matchedById?.stationSeq ??
-      null;
-    const matchedStationFromRoute =
-      (staOrder !== null ? routeMeta?.stationsBySeq?.get(staOrder)?.station : null) ||
-      matchedById ||
-      null;
+    const allStations = routeMeta?.stations ?? [];
+    const staOrder = resolveArrivalStaOrder(
+      item, viaItem, routeMeta, resolvedStationId, stationSeqHint
+    );
+    const matchesById = allStations.filter((station) => station.stationId === resolvedStationId);
+    const matchesByOrder = staOrder === null ? [] : matchesById.filter(
+      (station) => station.stationSeq === staOrder
+    );
+    const matchedStationFromRoute = matchesByOrder.length === 1
+      ? matchesByOrder[0]
+      : staOrder === null && matchesById.length === 1 ? matchesById[0] : null;
 
     const itemCachedStation = getCachedStationMeta(resolvedStationId) || cachedStation;
 
-    const stationName =
+    const rawStationName =
       cleanStr(item.stationName || item.stationNm) ||
       cleanStr(stationNameHint) ||
       matchedStationFromRoute?.stationName ||
       itemCachedStation?.stationName ||
-      '';
+      (resolvedStationId === YATAP3_DOWNBOUND_ID ? '야탑3치안센터' : '');
 
     const mobileNo =
       cleanStr(item.mobileNo) ||
@@ -845,41 +1072,70 @@ export function normalizeArrivals(
       formatDirectionText(routeMeta?.routeInfo?.endStationName) ||
       '';
 
+    const stationCandidate = {
+      stationId: resolvedStationId,
+      stationName: matchedStationFromRoute?.stationName || rawStationName,
+      mobileNo,
+      directionText: matchedStationFromRoute?.isNonStopException
+        ? matchedStationFromRoute.directionText
+        : cleanStr(item.directionText || viaItem?.directionText),
+      isNonStop: matchedStationFromRoute?.isNonStop === true ||
+        isNonStopStationName(rawStationName) || item.isNonStop === true,
+    };
+    const isNonStopExceptionStation = isYatap3DownboundNonStopException(stationCandidate);
+    if (!isNonStopExceptionStation && shouldExcludeNonStopStation(stationCandidate)) return null;
+    const stationName = isNonStopExceptionStation
+      ? formatNonStopExceptionName(rawStationName)
+      : rawStationName;
+
     const firstBus = normalizeArrivalBusSlot(item, '1', {
       staOrder,
       routeMeta,
       routeType,
       includePosition: true,
     });
-    const secondBus = normalizeArrivalBusSlot(item, '2', {
+    let secondBus = normalizeArrivalBusSlot(item, '2', {
       staOrder,
       routeMeta,
       routeType,
       includePosition: false,
     });
+    if ((!Number.isFinite(firstBus?.rawEtaSec) || firstBus.rawEtaSec < 0) &&
+        Number.isFinite(secondBus?.rawEtaSec) && secondBus.rawEtaSec >= 0) {
+      secondBus = normalizeArrivalBusSlot(item, '2', {
+        staOrder, routeMeta, routeType, includePosition: true,
+      });
+    }
 
     const routeInfo = routeMeta?.routeInfo ?? null;
+    const visibleStations =
+      routeMeta?.visibleStations ??
+      allStations.filter((s) => !shouldExcludeNonStopStation(s));
+    const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(allStations);
+    const totalStations =
+      routeMeta?.totalStations ?? (allStations.length > 0 ? allStations.length : null);
+
     const turnSeq =
-      toOptionalInt(item.turnSeq ?? viaItem?.turnSeq) ??
+      toOptionalInt(item.turnSeq) ??
+      toOptionalInt(viaItem?.turnSeq) ??
       routeMeta?.turnSeq ??
       null;
     const isInbound = Boolean(turnSeq !== null && staOrder !== null && staOrder > turnSeq);
-    const isOriginStop = Boolean(
-      staOrder !== null && (staOrder === 1 || (turnSeq !== null && staOrder === turnSeq + 1))
-    );
-    const isOriginSection = Boolean(
-      staOrder !== null &&
-        (staOrder <= 3 || (turnSeq !== null && staOrder > turnSeq && staOrder <= turnSeq + 2))
-    );
+
+    const isOrigin = Boolean(matchedStationFromRoute && staOrder !== null &&
+      firstStationSeq !== null && staOrder === firstStationSeq);
+    const isTerminal = Boolean(matchedStationFromRoute && staOrder !== null &&
+      lastStationSeq !== null && staOrder === lastStationSeq);
+
     const originStationName = isInbound
       ? cleanStr(routeInfo?.endStationName) ||
         cleanStr(routeMeta?.turnStationName) ||
         cleanStr(routeInfo?.startStationName) ||
-        cleanStr(routeMeta?.visibleStations?.[0]?.stationName) ||
-        cleanStr(routeMeta?.stations?.[0]?.stationName)
+        cleanStr(visibleStations[0]?.stationName) ||
+        cleanStr(allStations[0]?.stationName)
       : cleanStr(routeInfo?.startStationName) ||
-        cleanStr(routeMeta?.visibleStations?.[0]?.stationName) ||
-        cleanStr(routeMeta?.stations?.[0]?.stationName);
+        cleanStr(visibleStations[0]?.stationName) ||
+        cleanStr(allStations[0]?.stationName);
 
     const upFirstTime = cleanStr(routeInfo?.upFirstTime);
     const upLastTime = cleanStr(routeInfo?.upLastTime);
@@ -899,8 +1155,14 @@ export function normalizeArrivals(
       nPeekAlloc: routeInfo?.nPeekAlloc ?? null,
       staOrder,
       turnSeq,
-      isOriginStop,
-      isOriginSection,
+      firstStationSeq,
+      lastStationSeq,
+      totalStations,
+      isOrigin,
+      isTerminal,
+      isOriginStop: isOrigin,
+      isTerminalStop: isTerminal,
+      isOriginSection: false,
       originStationName,
     };
 
@@ -913,8 +1175,13 @@ export function normalizeArrivals(
       routeId: resolvedRouteId,
       routeName,
       routeType,
-      directionText,
-      status: mapArrivalStatus(item.flag, firstBus, secondBus, isOriginStop),
+      directionText: isNonStopExceptionStation ? YATAP3_DEFAULT_DIRECTION : directionText,
+      isNonStop: stationCandidate.isNonStop || isNonStopExceptionStation,
+      isNonStopException: isNonStopExceptionStation,
+      staOrder,
+      isOrigin,
+      isTerminal,
+      status: mapArrivalStatus(item.flag, firstBus, secondBus, isOrigin),
       firstBus,
       secondBus,
       schedule,
@@ -927,5 +1194,19 @@ export function normalizeArrivals(
     }
 
     return normalized;
+  }).filter(Boolean);
+
+  const counts = new Map();
+  for (const arrival of arrivals) {
+    counts.set(arrival.arrivalId, (counts.get(arrival.arrivalId) || 0) + 1);
+  }
+  const occurrences = new Map();
+  return arrivals.map((arrival) => {
+    if (counts.get(arrival.arrivalId) === 1) return arrival;
+    const visit = arrival.staOrder === null ? 'unknown' : String(arrival.staOrder);
+    const key = `${arrival.arrivalId}-${visit}`;
+    const occurrence = (occurrences.get(key) || 0) + 1;
+    occurrences.set(key, occurrence);
+    return { ...arrival, arrivalId: `${key}-${occurrence}` };
   });
 }

@@ -4,3 +4,4 @@ export { IdleMenuPanel } from './IdleMenuPanel.jsx';
 export { ArrivalCard } from './ArrivalCard.jsx';
 export { StationArrivalPanel } from './StationArrivalPanel.jsx';
 export { AlertToastBanner } from './AlertToastBanner.jsx';
+export { FavoritesPanel, FavoriteSuggestionDialog } from './FavoritesPanel.jsx';

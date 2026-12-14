@@ -308,9 +308,34 @@ export function normalizeUserLocation(location) {
 const NON_STOP_STATION_PATTERN =
   /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
 
+export function isYatap3DownboundException(station) {
+  // 방향이 비슷한 다른 방문을 추측하지 않고 서버가 식별한 예외만 표시한다.
+  return station?.isNonStopException === true;
+}
+
 export function isNonStopStation(station) {
-  const name = String(station?.stationName ?? station?.name ?? '');
+  if (!station || typeof station !== 'object') return false;
+  if (isYatap3DownboundException(station)) return false;
+  const name = String(station.stationName ?? station.name ?? '');
   return NON_STOP_STATION_PATTERN.test(name);
+}
+
+export function getDisplayStationName(station, fallback = '정류소') {
+  const rawName = String(station?.stationName ?? station?.name ?? '').trim();
+  const baseName = rawName || fallback;
+  if (!isYatap3DownboundException(station)) {
+    return baseName;
+  }
+  if (/\(\s*미정차\s*\)/.test(baseName)) {
+    return baseName.replace(/\s*\(\s*미정차\s*\)/g, ' (미정차)').trim();
+  }
+  if (/\[\s*미정차\s*\]/.test(baseName)) {
+    return baseName.replace(/\s*\[\s*미정차\s*\]/g, ' (미정차)').trim();
+  }
+  if (/미정차/.test(baseName)) {
+    return baseName.replace(/\s*미정차/g, ' (미정차)').trim();
+  }
+  return `${baseName} (미정차)`;
 }
 
 export function extractPlateLast4(vehicleNo) {

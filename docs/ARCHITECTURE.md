@@ -149,6 +149,10 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 - `routeType`: §3.2와 동일 (`"REGULAR" | "EXPRESS" | "WIDE" | "VILLAGE" | "AIRPORT" | "NIGHT" | "OTHER"`)
 - `status`: `"RUNNING" | "WAITING_AT_GARAGE" | "ENDED" | "NO_INFO"`
 - `firstBus` / `secondBus`: 운행 차량이 없으면 `null` (`firstBus`에는 정류소 뷰 최근접 버스 지도 표시용 선택 필드 `position: { lat, lng, bearing, speedKmh }`, `currentStationSeq`, `currentStationId` 포함 가능)
+- 노선에서 특정 정류장을 선택하면 도착 조회에 `stationId`, `routeId`와 함께 선택한 `stationSeq`를 전달합니다. 같은 정류장을 두 번 지나는 노선에서도 어느 방문인지 구분할 수 있습니다.
+- `isOrigin`과 `isTerminal`은 서버가 경유 순서에서 확인한 시점과 종점을 뜻합니다. 실시간 정보가 없거나 회차 지점을 지났다는 이유로 시점을 추정하지 않습니다. 순서를 확정할 수 없으면 두 값 모두 `false`입니다.
+- 실시간 도착 정보가 없을 때 시점은 시간표를 켠 채 유지합니다. 나머지 정류장은 처음에 ‘도착 예정 없음’을 표시하고 사용자가 시간표를 켤 수 있습니다.
+- 야탑3 치안센터 하행(테크노파크·아파트동 방면)은 `isNonStopException: true`와 이름의 `(미정차)` 표시를 검색 결과, 노선, 지도에 유지합니다. 다른 미정차 정류장은 표시 목록에서 제외합니다.
 
 ---
 
@@ -209,11 +213,22 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 `src/engine/`의 모든 함수는 **정규화 객체(`Normalized*`)를 입력받아 계산 결과 JSON을 반환하는 순수 함수**입니다.
 
-| 모듈 (예정) | 핵심 순수 함수 | 입력 (Plain JSON) | 출력 (Plain JSON) |
+| 모듈 | 핵심 순수 함수 | 입력 (Plain JSON) | 출력 (Plain JSON) |
 | --- | --- | --- | --- |
-| `eta.js` | `calculateAdjustedEta({ arrival, signals, incidents })` | `NormalizedArrival`, 경로상 `NormalizedSignal[]`, `NormalizedIncident[]` | `{ rawEtaSec, adjustedEtaSec, deltaSec, signalPenaltySec, incidentPenaltySec, confidence, factors[] }` |
+| `eta.js` | `calculateAdjustedEta` | 도착 정보, 경로, 정류장 좌표, 신호·소통·교차로·도로 조건 및 모델 예측 | `rawEtaSec`, `adjustedEtaSec`, `predictedSpeedKmh`, `deltaSec`, `factors[]` 등 |
+| `speed.js` | `estimateBusSpeeds` | 차량 목록과 이전 위치 스냅샷, 관측 시각, 선택적 구간 거리 | 속도 및 출처가 담긴 `buses`, 다음 관측에 쓸 `nextSnapshots` |
 | `crowding.js` | `evaluateCrowdingScore({ crowding, remainSeats, routeType })` | 혼잡도 등급, 잔여좌석, 노선유형 | `{ comfortScore, level, labelKo, recommendationKo }` |
 | `transfer.js` | `evaluateTransferOption({ legA, legB, walkSec })` | 하차 노선 보정 ETA, 환승 노선 보정 ETA, 도보 이동 시간(초) | `{ transferScore, bufferSec, feasibility: "SAFE" \| "TIGHT" \| "RISKY", summaryKo }` |
+
+### 4.1 경로와 예측값의 해석
+
+- `routeGeometry`는 순서가 있는 `[lng, lat][]`, `stationPosition`은 선택한 정류장의 좌표입니다. 엔진은 버스에서 정류장까지의 경로에 해당하는 신호와 돌발정보를 선별합니다. 모의 신호는 실시간 보정에서 제외합니다.
+- `traffic`에 구간 거리와 현재·기준 속도, `intersections`에 교차로 지체 시간, `roadContext`에 제한속도 등 도로 조건을 전달할 수 있습니다. `modelEstimate`는 근거가 확인된 모델 예측을 받을 때만 사용합니다. 외부 소통·V2X·AI 서비스가 연결되지 않은 경우에는 해당 입력을 생략합니다.
+- `predictedSpeedKmh`는 남은 경로 거리와 보정된 소요 시간에서 구한 예상 평균 속도입니다. 현재 차량의 속도와 구분합니다. 실시간 도착 정보가 없을 때는 엔진이 도착 시각을 만들어 내지 않습니다.
+
+### 4.2 위치 기반 즐겨찾기
+
+정류장과 노선은 각각 ID로 구분해 브라우저의 `localStorage`에 저장합니다. GPS 정확도가 50m 이내이고 정류장 반경 40m 안에서 12초 이상 체류한 경우, 저장하지 않은 가장 가까운 한 곳을 추천합니다. 거절한 정류장은 24시간 동안 다시 제안하지 않습니다. 거절 시각만 기록하며 사용자의 위치 이력은 즐겨찾기에 저장하지 않습니다.
 
 ---
 
@@ -244,6 +259,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 ├── src/
 │   ├── engine/                 # [알고리즘 엔진 에이전트] 순수 함수 ETA·혼잡도·환승 계산 모듈
 │   ├── services/               # [통신 계층] 프론트엔드에서 /api/* 호출 및 상태 전달
+│   ├── hooks/                  # 즐겨찾기 저장 및 위치 기반 추천 상태 관리
 │   ├── components/
 │   │   ├── map/                # [지도 UI 에이전트] MapLibre GL JS 지도·마커·노선·신호등 레이어
 │   │   ├── bus/                # [버스 UI 에이전트] 도착 카드·혼잡도 배지·정류소 검색 UI
@@ -253,3 +269,10 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 │   └── index.css
 └── netlify.toml
 ```
+
+## 7. 버전 관리
+
+앱 버전은 `package.json`의 `version`을 기준으로 합니다. 앱 화면은 이 값을 읽어 표시하며, 배포 전 `package-lock.json`의 루트 버전도 맞춥니다.
+
+- 일반 수정은 **+0.1**로, 마이너 버전을 1 올립니다. 이번 업데이트는 `0.1.0`에서 `0.2.0`으로 올렸습니다.
+- 큰 업데이트는 **+1.0**으로, 메이저 버전을 1 올립니다. 예를 들어 `0.2.0` 다음의 큰 업데이트는 `1.2.0`입니다.

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import './busMobile.css';
 import {
   ArrowLeft,
   Bus,
@@ -8,6 +9,7 @@ import {
   MapPin,
   Navigation,
   Search,
+  Star,
   X,
 } from 'lucide-react';
 import {
@@ -46,6 +48,13 @@ export function RouteSearchBar({
   stations = [],
   buses = [],
   selectedStationId = null,
+  selectedStationSeq = null,
+  selectedStation = null,
+  onOpenFavorites,
+  isStationFavorite = false,
+  isRouteFavorite = false,
+  onToggleStationFavorite,
+  onToggleRouteFavorite,
   onSelectRoute,
   onSelectStation,
   onBackToStation,
@@ -68,6 +77,8 @@ export function RouteSearchBar({
   const [searchError, setSearchError] = useState(null);
   const [searchNotice, setSearchNotice] = useState(null);
   const [searchHistory, setSearchHistory] = useState(() => loadSearchHistory());
+  const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
+  const [isRouteStopsExpanded, setIsRouteStopsExpanded] = useState(false);
 
   const containerRef = useRef(null);
   const activeStationChipRef = useRef(null);
@@ -96,7 +107,9 @@ export function RouteSearchBar({
         inline: 'center',
       });
     }
-  }, [selectedStationId]);
+  }, [selectedStationId, selectedStationSeq]);
+
+  useEffect(() => { setIsRouteStopsExpanded(false); }, [route?.routeId]);
 
   async function handleSearchSubmit(event) {
     event.preventDefault();
@@ -214,14 +227,19 @@ export function RouteSearchBar({
   }
 
   function handleStationDropdownChange(event) {
-    const nextId = event.target.value;
-    const found = visibleStations.find((s) => s.stationId === nextId);
+    const nextKey = event.target.value;
+    const found = visibleStations.find((s) => `${s.stationId}:${s.stationSeq ?? ''}` === nextKey);
     if (found) {
       onSelectStation?.(found, 'route-stop');
     }
   }
 
   const routeTheme = getBusTypeTheme(route?.routeType);
+  const selectedStationKey = (() => {
+    const match = visibleStations.find((s) => String(s.stationId) === String(selectedStationId) &&
+      (selectedStationSeq === null || String(s.stationSeq) === String(selectedStationSeq)));
+    return match ? `${match.stationId}:${match.stationSeq ?? ''}` : '';
+  })();
   const routeTypeLabel = route?.routeTypeLabel || routeTheme.fullLabel;
 
   const allocText = (() => {
@@ -236,15 +254,15 @@ export function RouteSearchBar({
   const hasAnySearchResult = routeResults.length > 0 || stationResults.length > 0;
   const searchPlaceholder =
     searchTab === 'route'
-      ? '성남 노선 번호 검색 (예: 380, 602-1, 1500-2, 5300)'
+      ? '노선 번호 검색'
       : searchTab === 'station'
-        ? '정류장 이름 또는 번호 검색 (예: 서현역, 07-155)'
-        : '노선 번호 또는 정류장 이름 검색 (예: 380, 서현역)';
+        ? '정류장 이름·번호 검색'
+        : '노선 번호·정류장 검색';
 
   return (
     <section
       aria-label="노선 및 정류소 통합 검색"
-      className={`bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3 ${className}`}
+      className={`bus-search-panel bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4 space-y-2 sm:space-y-3 ${className}`}
     >
       {/* 검색 모드 탭 */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -270,8 +288,13 @@ export function RouteSearchBar({
           })}
         </div>
 
+        <button type="button" onClick={() => setIsHistoryExpanded((value) => !value)} aria-expanded={isHistoryExpanded} className="min-[769px]:hidden text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1 cursor-pointer">
+          <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
+          최근 검색 <ChevronDown className={`w-3 h-3 ${isHistoryExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+
         {resolvedViewMode === 'ROUTE' && (onBackToStation || onClearSelection) && (
-          <div className="flex items-center gap-1.5">
+          <div className="hidden min-[769px]:flex items-center gap-1.5">
             {canReturnToStation && onBackToStation && (
               <button
                 type="button"
@@ -465,24 +488,33 @@ export function RouteSearchBar({
         )}
       </div>
 
+      {(onOpenFavorites || (selectedStation && onToggleStationFavorite) || (route && onToggleRouteFavorite)) && (
+        <div className="bus-search-favorites flex flex-wrap items-center gap-1.5">
+          {onOpenFavorites && <button type="button" onClick={onOpenFavorites} className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 cursor-pointer"><Star className="w-3.5 h-3.5" aria-hidden="true" />즐겨찾기 열기</button>}
+          {selectedStation && onToggleStationFavorite && <button type="button" onClick={onToggleStationFavorite} aria-pressed={isStationFavorite} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${isStationFavorite ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-600'}`}>정류장 {isStationFavorite ? '저장됨' : '저장'}</button>}
+          {route && onToggleRouteFavorite && <button type="button" onClick={onToggleRouteFavorite} aria-pressed={isRouteFavorite} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${isRouteFavorite ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-600'}`}>노선 {isRouteFavorite ? '저장됨' : '저장'}</button>}
+        </div>
+      )}
+
       {/* 최근 검색 기록 칩 (노선·정류장 통합, 개별 × 및 전체 삭제) */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-slate-500 inline-flex items-center gap-1">
+      <div className={`bus-search-history space-y-1.5 ${isHistoryExpanded ? '' : 'hidden min-[769px]:block'}`}>
+        <div className="flex items-center justify-end min-[769px]:justify-between gap-2">
+          <button type="button" onClick={() => setIsHistoryExpanded((value) => !value)} aria-expanded={isHistoryExpanded} className="hidden min-[769px]:inline-flex text-[11px] font-semibold text-slate-500 items-center gap-1 cursor-pointer min-[769px]:pointer-events-none">
             <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
-            <span>최근 검색</span>
-          </span>
+            <span>최근 검색</span><ChevronDown className={`w-3 h-3 min-[769px]:hidden ${isHistoryExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
           {searchHistory.length > 0 && (
             <button
               type="button"
               onClick={handleClearHistory}
-              className="text-[11px] font-medium text-slate-400 hover:text-rose-600 transition cursor-pointer"
+              className={`text-[11px] font-medium text-slate-400 hover:text-rose-600 transition cursor-pointer ${isHistoryExpanded ? '' : 'hidden min-[769px]:block'}`}
             >
               전체 삭제
             </button>
           )}
         </div>
 
+        <div className={isHistoryExpanded ? '' : 'hidden min-[769px]:block'}>
         {searchHistory.length === 0 ? (
           <p className="text-[11px] text-slate-400">
             검색한 노선이나 정류장을 선택하면 최근 검색에 저장됩니다.
@@ -547,11 +579,17 @@ export function RouteSearchBar({
             })}
           </div>
         )}
+        </div>
       </div>
 
       {/* ROUTE 모드일 때만 선택 노선 요약 및 경유 정류소 펼침 (IDLE/STATION에서는 깔끔히 숨김) */}
       {resolvedViewMode === 'ROUTE' && (route || isLoadingRoute) && (
-        <div className="space-y-3 pt-1 border-t border-slate-100">
+        <div className="bus-search-route space-y-2 pt-1 border-t border-slate-100">
+          <button type="button" onClick={() => setIsRouteStopsExpanded((value) => !value)} aria-expanded={isRouteStopsExpanded} className="min-[769px]:hidden w-full flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-700 cursor-pointer">
+            <span>{route?.routeName ? `${route.routeName}번 노선 정보·경유 정류장` : '노선 정보 불러오는 중'}</span>
+            <span className="text-emerald-700 shrink-0">{isRouteStopsExpanded ? '접기' : '펼치기'}</span>
+          </button>
+          <div className={`space-y-3 ${isRouteStopsExpanded ? '' : 'hidden min-[769px]:block'}`}>
           <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs ${routeTheme.badgeClass}`}>
@@ -612,13 +650,13 @@ export function RouteSearchBar({
                 <div className="relative flex-1 max-w-xs">
                   <select
                     id="station-quick-select"
-                    value={selectedStationId || ''}
+                    value={selectedStationKey}
                     onChange={handleStationDropdownChange}
                     aria-label="경유 정류소 드롭다운 선택"
                     className="w-full h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 appearance-none focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
                   >
                     {visibleStations.map((station) => (
-                      <option key={`${station.stationId}-${station.stationSeq}`} value={station.stationId}>
+                      <option key={`${station.stationId}-${station.stationSeq}`} value={`${station.stationId}:${station.stationSeq ?? ''}`}>
                         {station.stationSeq}. {station.stationName}
                         {station.mobileNo ? ` (${station.mobileNo})` : ''}
                       </option>
@@ -637,7 +675,7 @@ export function RouteSearchBar({
                 className="flex items-center gap-1.5 overflow-x-auto pb-1"
               >
                 {visibleStations.map((station) => {
-                  const isSelected = station.stationId === selectedStationId;
+                  const isSelected = `${station.stationId}:${station.stationSeq ?? ''}` === selectedStationKey;
                   return (
                     <button
                       key={`${station.stationId}-${station.stationSeq}`}
@@ -671,6 +709,7 @@ export function RouteSearchBar({
               </div>
             </div>
           )}
+          </div>
         </div>
       )}
     </section>

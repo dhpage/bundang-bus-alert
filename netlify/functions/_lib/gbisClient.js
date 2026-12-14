@@ -147,16 +147,34 @@ export function jsonResponse(statusCode, envelope) {
  */
 export function handleEndpointError(err, fetchedAt = toKstIsoString()) {
   if (err instanceof GbisError) {
+    // Upstream error text can include request URLs or credentials. Only expose
+    // fixed messages while keeping the structured code and retry information.
+    const messages = {
+      MISSING_API_KEY: 'DATA_GO_KR_API_KEY 환경변수가 설정되지 않았습니다.',
+      GATEWAY_ERROR: '공공데이터포털 게이트웨이 오류가 발생했습니다.',
+      UPSTREAM_ERROR: 'GBIS API 오류가 발생했습니다.',
+      UPSTREAM_HTTP_ERROR: 'GBIS API HTTP 오류가 발생했습니다.',
+      UPSTREAM_TIMEOUT: 'GBIS API 응답 시간이 초과되었습니다.',
+      NETWORK_ERROR: 'GBIS API 네트워크 호출에 실패했습니다.',
+      PARSE_ERROR: 'GBIS 응답 파싱에 실패했습니다.',
+      INVALID_UPSTREAM_RESPONSE: 'GBIS 응답 형식이 올바르지 않습니다.',
+      EMPTY_UPSTREAM_RESPONSE: 'GBIS 응답 본문이 비어 있습니다.',
+      RUNTIME_ERROR: 'GBIS 요청을 처리할 수 없는 런타임입니다.',
+    };
+    const knownCode = Object.hasOwn(messages, err.code);
     return jsonResponse(
       err.statusCode,
-      errorEnvelope(err.code, err.message, err.retryable, fetchedAt)
+      errorEnvelope(
+        knownCode ? err.code : 'UPSTREAM_ERROR',
+        knownCode ? messages[err.code] : 'GBIS 요청 처리 중 오류가 발생했습니다.',
+        err.retryable,
+        fetchedAt
+      )
     );
   }
-  const message =
-    err instanceof Error && err.message
-      ? err.message
-      : 'GBIS 서버리스 처리 중 예기치 않은 오류가 발생했습니다.';
-  return jsonResponse(500, errorEnvelope('INTERNAL_ERROR', message, true, fetchedAt));
+  return jsonResponse(500, errorEnvelope(
+    'INTERNAL_ERROR', 'GBIS 서버리스 처리 중 예기치 않은 오류가 발생했습니다.', true, fetchedAt
+  ));
 }
 
 /**

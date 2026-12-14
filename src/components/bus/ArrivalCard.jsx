@@ -58,28 +58,25 @@ function extractPlateLast4(vehicleNo) {
   return vehicleNo.trim().slice(-4);
 }
 
-function resolveBusSpeedKmh(busLeg, arrival, buses) {
-  if (Number.isFinite(Number(busLeg?.position?.speedKmh)) && busLeg?.position?.speedKmh !== null) {
-    return Math.round(Number(busLeg.position.speedKmh));
+function resolveBusSpeed(busLeg, buses) {
+  if (busLeg?.position?.speedKmh != null && Number.isFinite(Number(busLeg.position.speedKmh))) {
+    return { value: Math.round(Number(busLeg.position.speedKmh)), source: busLeg.position.speedSource || 'ESTIMATED' };
   }
   if (!Array.isArray(buses) || buses.length === 0) return null;
   const targetPlate = busLeg?.vehicleNo;
-  const matched = buses.find((b) => {
-    if (!b) return false;
-    if (targetPlate && b.vehicleNo === targetPlate) return true;
-    return !targetPlate && b.routeId === arrival?.routeId;
-  });
+  const matched = targetPlate ? buses.find((b) => b?.vehicleNo === targetPlate) : null;
   const matchedSpeed = matched?.position?.speedKmh;
   return Number.isFinite(Number(matchedSpeed)) && matchedSpeed !== null
-    ? Math.round(Number(matchedSpeed))
+    && matchedSpeed !== undefined
+    ? { value: Math.round(Number(matchedSpeed)), source: matched.position.speedSource || 'ESTIMATED' }
     : null;
 }
 
-function BusLegTags({ bus, speedKmh = null, routeType = 'REGULAR' }) {
+function BusLegTags({ bus, speed = null, predictedSpeedKmh = null, routeType = 'REGULAR' }) {
   const plateLast4 = extractPlateLast4(bus?.vehicleNo);
   const isSeatedRoute = SEATED_ROUTE_TYPES.has(String(routeType || '').trim().toUpperCase());
   const hasValidSpeed =
-    typeof speedKmh === 'number' && Number.isFinite(speedKmh) && speedKmh > 0;
+    typeof speed?.value === 'number' && Number.isFinite(speed.value) && speed.value >= 0;
   const hasRemainSeats =
     isSeatedRoute &&
     bus?.remainSeats !== null &&
@@ -97,7 +94,12 @@ function BusLegTags({ bus, speedKmh = null, routeType = 'REGULAR' }) {
       {hasValidSpeed && (
         <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-white">
           <Gauge className="w-3 h-3 text-emerald-300" aria-hidden="true" />
-          <span>{Math.round(speedKmh)}km/h</span>
+          <span>{speed.source === 'ESTIMATED' ? '추정 ' : ''}{speed.value}km/h</span>
+        </span>
+      )}
+      {predictedSpeedKmh !== null && (
+        <span title="경로 길이와 보정 도착시간으로 계산한 평균 예측 속도" className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-200">
+          경로 평균 예측 {predictedSpeedKmh}km/h
         </span>
       )}
       {bus?.isLowFloor && (
@@ -145,28 +147,45 @@ export function ArrivalCard({
   buses = [],
   signals = [],
   incidents = [],
+  routeGeometry = [],
+  stationPosition = null,
+  traffic = [],
+  intersections = [],
+  roadContext = null,
+  modelEstimates = {},
   isSelectedRoute = false,
   onSelectRoute,
   watchEntry = null,
   onToggleWatch,
-  showTimetableByDefault = true,
   className = '',
 }) {
   const [isTimetableExpanded, setIsTimetableExpanded] = useState(false);
+  const [showOriginNotice, setShowOriginNotice] = useState(false);
 
   if (!arrival) return null;
 
+  const targetLeg = (leg) => {
+    if (!leg) return leg;
+    const matched = leg.vehicleNo && Array.isArray(buses) ? buses.find((bus) => bus?.vehicleNo === leg.vehicleNo) : null;
+    return { ...leg, position: leg.position || matched?.position || null };
+  };
   const firstEta = calculateAdjustedEta({
     arrival,
     signals,
     incidents,
-    targetBus: 'firstBus',
+    routeGeometry,
+    stationPosition,
+    traffic, intersections, roadContext, modelEstimate: modelEstimates.firstBus,
+    targetBus: targetLeg(arrival.firstBus) || 'firstBus',
   });
   const secondEta = calculateAdjustedEta({
     arrival,
     signals,
     incidents,
-    targetBus: 'secondBus',
+    routeGeometry,
+    stationPosition,
+    traffic, intersections, roadContext, modelEstimate: modelEstimates.secondBus,
+    targetBus: targetLeg(arrival.secondBus) || 'secondBus',
   });
 
   const firstCrowding = arrival.firstBus
@@ -186,37 +205,36 @@ export function ArrivalCard({
     : null;
 
   const timetable = estimateTimetableDispatch({
-    schedule: arrival.schedule || null,
+    schedule: { ...(arrival.schedule || {}), isOrigin: arrival.isOrigin === true },
     status: arrival.status,
     nowIso: arrival.fetchedAt || new Date().toISOString(),
   });
-  const isOriginStop =
-    timetable.isOrigin ||
-    Boolean(
-      arrival.schedule?.isOriginStop ||
-        arrival.schedule?.isOriginSection ||
-        arrival.schedule?.staOrder === 1
-    );
-  const shouldShowTimetableOnEmpty = isOriginStop || showTimetableByDefault || isTimetableExpanded;
-
+  const isOriginStop = arrival.isOrigin === true;
+  const isTerminalStop = arrival.isTerminal === true;
   const theme = getBusTypeTheme(arrival.routeType);
   const hasFirstBus = Boolean(arrival.firstBus && firstEta.adjustedEtaSec !== null);
   const hasSecondBus = Boolean(arrival.secondBus && secondEta.adjustedEtaSec !== null);
-  const firstSpeedKmh = hasFirstBus ? resolveBusSpeedKmh(arrival.firstBus, arrival, buses) : null;
-  const secondSpeedKmh = hasSecondBus ? resolveBusSpeedKmh(arrival.secondBus, arrival, buses) : null;
+  const forceOriginTimetable = isOriginStop && !hasFirstBus && !hasSecondBus;
+  const timetableEnabled = forceOriginTimetable || isTimetableExpanded;
+  const firstSpeed = hasFirstBus ? resolveBusSpeed(arrival.firstBus, buses) : null;
+  const secondSpeed = hasSecondBus ? resolveBusSpeed(arrival.secondBus, buses) : null;
+  const primaryBus = hasFirstBus ? arrival.firstBus : arrival.secondBus;
+  const primaryEta = hasFirstBus ? firstEta : secondEta;
+  const primarySpeed = hasFirstBus ? firstSpeed : secondSpeed;
+  const primaryCrowding = hasFirstBus ? firstCrowding : secondCrowding;
   const isWatching = Boolean(watchEntry && !watchEntry.completed);
 
   return (
     <article
-      className={`bg-white rounded-2xl border shadow-xs p-4 space-y-3 transition ${
+      className={`bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-3 transition ${
         isSelectedRoute
           ? 'border-emerald-400 ring-1 ring-emerald-500/20'
           : 'border-slate-200/90 hover:border-slate-300'
       } ${className}`}
     >
       {/* 노선 헤더 (노선 번호 클릭 시 ROUTE 모드로 진입) */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0 w-full min-[769px]:w-auto">
           <button
             type="button"
             disabled={!onSelectRoute}
@@ -238,11 +256,11 @@ export function ArrivalCard({
                 type="button"
                 disabled={!onSelectRoute}
                 onClick={() => onSelectRoute?.(arrival.routeId, arrival)}
-                className={`text-left text-sm font-bold text-slate-900 truncate inline-flex items-center gap-0.5 ${
+                className={`text-left text-sm font-bold text-slate-900 inline-flex items-center gap-0.5 min-w-0 ${
                   onSelectRoute ? 'hover:text-emerald-700 cursor-pointer' : 'cursor-default'
                 }`}
               >
-                <span className="truncate">{arrival.directionText || `${arrival.stationName} 경유`}</span>
+                <span className="break-words [overflow-wrap:anywhere]">{arrival.directionText || `${arrival.stationName} 경유`}</span>
                 {onSelectRoute && (
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                 )}
@@ -252,10 +270,12 @@ export function ArrivalCard({
                   경로 보기 중
                 </span>
               )}
+              {isOriginStop && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">시점</span>}
+              {isTerminalStop && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">종점</span>}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
+            <p className="text-xs text-slate-500 mt-0.5 flex items-start gap-1 min-w-0">
               <Navigation className="w-3 h-3 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span className="truncate">
+              <span className="break-words [overflow-wrap:anywhere]">
                 {arrival.stationName}
                 {arrival.mobileNo ? ` (${arrival.mobileNo})` : ''}
                 {arrival.companyName ? ` · ${arrival.companyName}` : ''}
@@ -266,20 +286,26 @@ export function ArrivalCard({
 
         {/* 시간표 & 승차 알림 버튼 */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsTimetableExpanded((prev) => !prev)}
-            aria-pressed={isTimetableExpanded}
+          <label
             title="첫차·막차·배차간격 및 시간표 기준 예정 시각 보기"
             className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
-              isTimetableExpanded
+              timetableEnabled
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-xs'
                 : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>시간표</span>
-          </button>
+            <input
+              type="checkbox"
+              checked={timetableEnabled}
+              onChange={() => {
+              if (forceOriginTimetable) { setShowOriginNotice(true); return; }
+              setShowOriginNotice(false);
+              setIsTimetableExpanded((prev) => !prev);
+              }}
+              className="accent-emerald-600"
+            />
+            <span>시간표 {timetableEnabled ? 'ON' : 'OFF'}</span>
+          </label>
 
           {onToggleWatch && (
             <button
@@ -309,9 +335,11 @@ export function ArrivalCard({
         </div>
       </div>
 
+      {showOriginNotice && forceOriginTimetable && <p role="status" className="text-xs text-amber-800">시점 정류장은 시간표 기준만 확인할 수 있습니다</p>}
+
       {/* 도착 차량 정보 */}
-      {!hasFirstBus ? (
-        shouldShowTimetableOnEmpty && (isOriginStop || timetable.available) ? (
+      {!hasFirstBus && !hasSecondBus ? (
+        timetableEnabled ? (
           <div className="rounded-xl bg-slate-50 border border-slate-200/90 p-3.5 space-y-2">
             {isOriginStop && (
               <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
@@ -321,7 +349,7 @@ export function ArrivalCard({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                <p className="text-sm font-bold text-slate-900 truncate">
+                <p className="text-sm font-bold text-slate-900 break-words [overflow-wrap:anywhere] min-[769px]:truncate">
                   {timetable.headlineKo}
                 </p>
               </div>
@@ -341,7 +369,7 @@ export function ArrivalCard({
           <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex items-center justify-between gap-2 text-xs text-slate-600">
             <div className="flex items-center gap-2">
               <Bus className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-              <span>{STATUS_EMPTY_MESSAGES[arrival.status] || STATUS_EMPTY_MESSAGES.NO_INFO}</span>
+              <span>도착 예정 없음</span>
             </div>
             {onSelectRoute && (
               <button
@@ -363,8 +391,9 @@ export function ArrivalCard({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-emerald-800">가장 가까운 버스</span>
                   <BusLegTags
-                    bus={arrival.firstBus}
-                    speedKmh={firstSpeedKmh}
+                    bus={primaryBus}
+                    speed={primarySpeed}
+                    predictedSpeedKmh={primaryEta.predictedSpeedKmh}
                     routeType={arrival.routeType}
                   />
                 </div>
@@ -372,11 +401,11 @@ export function ArrivalCard({
                 <div className="flex items-baseline gap-2 flex-wrap">
                   <Clock className="w-4 h-4 text-emerald-600 self-center shrink-0" aria-hidden="true" />
                   <p className="text-xl font-extrabold text-emerald-700">
-                    {formatEtaLabel(firstEta.adjustedEtaSec)}
+                    {formatEtaLabel(primaryEta.adjustedEtaSec)}
                   </p>
                   <span className="text-[11px] font-medium text-emerald-700/80">
-                    ({firstEta.adjustedEtaSec}초
-                    {firstEta.deltaSec > 0 ? `, 보정 +${firstEta.deltaSec}초` : ''})
+                    ({primaryEta.adjustedEtaSec}초
+                    {primaryEta.deltaSec !== 0 ? `, 보정 ${primaryEta.deltaSec > 0 ? '+' : ''}${primaryEta.deltaSec}초` : ''})
                   </span>
                 </div>
 
@@ -384,42 +413,42 @@ export function ArrivalCard({
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 border border-emerald-200/80 text-xs font-semibold text-slate-800">
                   <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                   <span>
-                    {arrival.firstBus.stopsAway !== null && arrival.firstBus.stopsAway !== undefined
-                      ? `${arrival.firstBus.stopsAway}정거장 전`
+                    {primaryBus.stopsAway !== null && primaryBus.stopsAway !== undefined
+                      ? `${primaryBus.stopsAway}정거장 전`
                       : '접근 중'}
-                    {arrival.firstBus.currentStationName
-                      ? ` · ${arrival.firstBus.currentStationName} 부근`
+                    {primaryBus.currentStationName
+                      ? ` · ${primaryBus.currentStationName} 부근`
                       : ''}
                   </span>
                 </div>
               </div>
 
-              {firstCrowding && (
+              {primaryCrowding && (
                 <div className="text-right shrink-0">
                   <span
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                      CROWDING_BADGE_STYLES[firstCrowding.level] || CROWDING_BADGE_STYLES.UNKNOWN
+                      CROWDING_BADGE_STYLES[primaryCrowding.level] || CROWDING_BADGE_STYLES.UNKNOWN
                     }`}
                   >
                     <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{firstCrowding.labelKo}</span>
+                    <span>{primaryCrowding.labelKo}</span>
                   </span>
                 </div>
               )}
             </div>
 
-            {firstCrowding && (
+            {primaryCrowding && (
               <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-emerald-200/50 text-[11px] text-slate-600">
-                <span>{firstCrowding.recommendationKo}</span>
+                <span>{primaryCrowding.recommendationKo}</span>
                 <span className="shrink-0 text-slate-500">
-                  신뢰도 {Math.round(firstEta.confidence * 100)}%
+                  {primaryEta.deltaSec ? '경로 정보 반영 추정' : '제공 도착 정보'}
                 </span>
               </div>
             )}
           </div>
 
           {/* 두 번째 버스 */}
-          {hasSecondBus && (
+          {hasFirstBus && hasSecondBus && (
             <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -442,7 +471,8 @@ export function ArrivalCard({
                 </div>
                 <BusLegTags
                   bus={arrival.secondBus}
-                  speedKmh={secondSpeedKmh}
+                  speed={secondSpeed}
+                  predictedSpeedKmh={secondEta.predictedSpeedKmh}
                   routeType={arrival.routeType}
                 />
               </div>

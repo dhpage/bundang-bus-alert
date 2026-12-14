@@ -11,10 +11,10 @@ import {
 import {
   cleanStr,
   getRouteMetadataBundle,
-  isNonStopStationName,
   mapRouteType,
   normalizeRoutePolyline,
   normalizeRouteSearchList,
+  shouldExcludeNonStopStation,
 } from './_lib/normalizers.js';
 import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
 
@@ -81,7 +81,7 @@ export async function executeGbisRoute(event, deps = {}) {
       const allStations = bundle?.stations ?? [];
       const stations =
         bundle?.visibleStations ??
-        allStations.filter((s) => !isNonStopStationName(s.stationName));
+        allStations.filter((s) => !shouldExcludeNonStopStation(s));
       const polyline = normalizeRoutePolyline(lineRes?.items ?? [], allStations);
 
       const firstStation = stations[0] ?? allStations[0] ?? null;

@@ -6,6 +6,7 @@
  *  3. FALLBACK: network/HTTP/non-JSON/ok: false failure -> automatic Bundang mock fallback
  */
 
+import { getValidRawEtaSec } from '../engine/eta.js';
 import {
   DEFAULT_ROUTE_ID,
   DEFAULT_STATION_ID,
@@ -26,6 +27,9 @@ export const NON_STOP_STATION_PATTERN =
   /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
 
 export function isNonStopStation(stationOrName) {
+  if (stationOrName && typeof stationOrName === 'object' && stationOrName.isNonStopException === true) {
+    return false;
+  }
   const name =
     typeof stationOrName === 'string'
       ? stationOrName
@@ -107,7 +111,7 @@ export function resolveBundleStatus({ overviewStatus, locationsStatus, arrivalsS
 }
 
 /**
- * Extracts at most 1 closest active bus (firstBus with valid coordinates) per route
+ * Extracts at most 1 closest active bus with valid coordinates per route
  * from station arrival records so STATION mode displays map markers without extra API calls.
  */
 export function extractClosestBusesFromArrivals(arrivals = []) {
@@ -116,11 +120,17 @@ export function extractClosestBusesFromArrivals(arrivals = []) {
   const result = [];
 
   for (const item of arrivals) {
-    if (!item || item.status !== 'RUNNING' || !item.firstBus) continue;
-    const first = item.firstBus;
-    const lat = Number(first.position?.lat);
-    const lng = Number(first.position?.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) continue;
+    if (!item || item.status !== 'RUNNING') continue;
+    const buses = [item.firstBus, item.secondBus].map((bus) => {
+      const lat = Number(bus?.position?.lat), lng = Number(bus?.position?.lng);
+      const position = bus?.position && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0
+        ? { lat, lng } : null;
+      return { bus, position };
+    });
+    const selected = buses.find(({ bus }) => getValidRawEtaSec(bus) !== null) || buses.find(({ position }) => position);
+    if (!selected?.position) continue;
+    const first = selected.bus;
+    const { lat, lng } = selected.position;
 
     const routeKey = String(item.routeId || item.routeName || '');
     if (routeKey && seenRouteIds.has(routeKey)) continue;
@@ -147,6 +157,7 @@ export function extractClosestBusesFromArrivals(arrivals = []) {
           Number(first.position.speedKmh) > 0
             ? Number(first.position.speedKmh)
             : null,
+        speedSource: first.position?.speedSource || (first.position?.speedKmh != null ? 'ESTIMATED' : null),
       },
       currentStationSeq: first.currentStationSeq ?? null,
       currentStationId: first.currentStationId ?? null,
@@ -517,7 +528,7 @@ export async function loadRouteLocations(routeId = DEFAULT_ROUTE_ID, options = {
  * Distinguishes LIVE, NO_BUSES (ok: true with empty or all null firstBus/secondBus), and FALLBACK.
  */
 export async function loadStationArrivals(
-  { stationId, routeId = null, stationName = '', mobileNo = '' } = {},
+  { stationId, routeId = null, stationSeq = null, stationName = '', mobileNo = '' } = {},
   options = {}
 ) {
   if (!stationId) {
@@ -532,13 +543,14 @@ export async function loadStationArrivals(
 
   const query = { stationId };
   if (routeId) query.routeId = routeId;
+  if (stationSeq !== null && stationSeq !== undefined && stationSeq !== '') query.stationSeq = stationSeq;
   if (stationName) query.stationName = stationName;
   if (mobileNo) query.mobileNo = mobileNo;
 
   const result = await fetchServerlessEnvelope('/.netlify/functions/gbis-arrival', query, options);
 
   if (!result.ok) {
-    const mockArrivals = getMockStationArrivals({ stationId, routeId, stationName, mobileNo });
+    const mockArrivals = getMockStationArrivals({ stationId, routeId, stationSeq, stationName, mobileNo });
     return {
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,
@@ -550,7 +562,7 @@ export async function loadStationArrivals(
 
   const arrivals = Array.isArray(result.envelope.data) ? result.envelope.data : [];
   const hasActiveVehicle = arrivals.some(
-    (item) => item && (item.firstBus !== null || item.secondBus !== null)
+    (item) => item && [item.firstBus, item.secondBus].some((bus) => getValidRawEtaSec(bus) !== null)
   );
 
   if (arrivals.length === 0 || !hasActiveVehicle) {

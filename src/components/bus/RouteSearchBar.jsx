@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bus,
   ChevronDown,
   Loader2,
@@ -12,25 +13,15 @@ import {
   DATA_STATUS,
   DEFAULT_QUICK_ROUTES,
   searchBusRoutes,
+  searchStations,
 } from '../../services/index.js';
+import { getBusTypeTheme } from './busTheme.jsx';
 
-const ROUTE_TYPE_STYLE = {
-  REGULAR: 'bg-emerald-600 text-white',
-  WIDE: 'bg-rose-600 text-white',
-  EXPRESS: 'bg-rose-600 text-white',
-  VILLAGE: 'bg-lime-600 text-white',
-  NIGHT: 'bg-indigo-700 text-white',
-  OTHER: 'bg-slate-600 text-white',
-};
-
-const ROUTE_TYPE_LABEL_KO = {
-  REGULAR: '경기 일반',
-  WIDE: '경기 광역',
-  EXPRESS: '경기 직행좌석',
-  VILLAGE: '마을버스',
-  NIGHT: '심야버스',
-  OTHER: '기타 노선',
-};
+const SEARCH_TABS = [
+  { id: 'all', label: '통합' },
+  { id: 'route', label: '노선 번호' },
+  { id: 'station', label: '정류장 이름' },
+];
 
 function formatRouteEndpoints(item) {
   const start = typeof item?.startStationName === 'string' ? item.startStationName.trim() : '';
@@ -56,20 +47,29 @@ function pickBestRouteMatch(routes, targetName) {
 }
 
 export function RouteSearchBar({
+  viewMode,
   route = null,
   stations = [],
   buses = [],
   selectedStationId = null,
   onSelectRoute,
   onSelectStation,
+  onBackToStation,
+  onClearSelection,
+  canReturnToStation = false,
   onSearch,
+  onSearchStations,
   quickRoutes = DEFAULT_QUICK_ROUTES,
   dataStatus = DATA_STATUS.LOADING,
   isLoadingRoute = false,
   className = '',
 }) {
+  const resolvedViewMode = viewMode || (route ? 'ROUTE' : 'IDLE');
+
+  const [searchTab, setSearchTab] = useState('all');
   const [keyword, setKeyword] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
+  const [routeResults, setRouteResults] = useState([]);
+  const [stationResults, setStationResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchError, setSearchError] = useState(null);
@@ -79,6 +79,7 @@ export function RouteSearchBar({
   const containerRef = useRef(null);
   const activeStationChipRef = useRef(null);
   const quickResolveSeqRef = useRef(0);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     function handleOutsideClick(event) {
@@ -104,43 +105,86 @@ export function RouteSearchBar({
     event.preventDefault();
     const trimmed = keyword.trim();
     if (!trimmed) {
-      setSearchResults([]);
+      setRouteResults([]);
+      setStationResults([]);
       setIsDropdownOpen(false);
       setSearchError(null);
       setSearchNotice(null);
       return;
     }
 
+    const seq = ++searchSeqRef.current;
     setIsSearching(true);
     setSearchError(null);
     setSearchNotice(null);
     setIsDropdownOpen(true);
 
     try {
-      const result = onSearch ? await onSearch(trimmed) : await searchBusRoutes(trimmed);
-      const list = Array.isArray(result?.routes) ? result.routes : Array.isArray(result) ? result : [];
-      setSearchResults(list);
-      if (result?.isFallback) {
-        setSearchNotice('모의 노선 목록 기준 검색 결과입니다.');
+      const needRoutes = searchTab === 'all' || searchTab === 'route';
+      const needStations = searchTab === 'all' || searchTab === 'station';
+
+      const [routeRes, stationRes] = await Promise.all([
+        needRoutes
+          ? onSearch
+            ? onSearch(trimmed)
+            : searchBusRoutes(trimmed)
+          : Promise.resolve(null),
+        needStations
+          ? onSearchStations
+            ? onSearchStations(trimmed)
+            : searchStations(trimmed)
+          : Promise.resolve(null),
+      ]);
+
+      if (seq !== searchSeqRef.current) return;
+
+      const rList = Array.isArray(routeRes?.routes)
+        ? routeRes.routes
+        : Array.isArray(routeRes)
+          ? routeRes
+          : [];
+      const sList = Array.isArray(stationRes?.stations)
+        ? stationRes.stations
+        : Array.isArray(stationRes)
+          ? stationRes
+          : [];
+
+      setRouteResults(rList);
+      setStationResults(sList);
+
+      if (routeRes?.isFallback || stationRes?.isFallback) {
+        setSearchNotice('분당 모의 목록 기준 검색 결과입니다.');
       }
     } catch {
-      setSearchError('노선 검색 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
-      setSearchResults([]);
+      if (seq !== searchSeqRef.current) return;
+      setSearchError('검색 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+      setRouteResults([]);
+      setStationResults([]);
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   }
 
-  function handleSelectSearchItem(item) {
+  function handleSelectRouteItem(item) {
     if (!item?.routeId) return;
     setIsDropdownOpen(false);
     setKeyword(item.routeName || '');
     onSelectRoute?.(item.routeId, item);
   }
 
+  function handleSelectStationItem(station) {
+    if (!station?.stationId) return;
+    setIsDropdownOpen(false);
+    setKeyword(station.stationName || '');
+    onSelectStation?.(station, 'search');
+  }
+
   function handleClearSearch() {
     setKeyword('');
-    setSearchResults([]);
+    setRouteResults([]);
+    setStationResults([]);
     setIsDropdownOpen(false);
     setSearchError(null);
     setSearchNotice(null);
@@ -192,13 +236,12 @@ export function RouteSearchBar({
     const nextId = event.target.value;
     const found = stations.find((s) => s.stationId === nextId);
     if (found) {
-      onSelectStation?.(found);
+      onSelectStation?.(found, 'route-stop');
     }
   }
 
-  const routeBadgeStyle = ROUTE_TYPE_STYLE[route?.routeType] || ROUTE_TYPE_STYLE.OTHER;
-  const routeTypeLabel =
-    route?.routeTypeLabel || ROUTE_TYPE_LABEL_KO[route?.routeType] || '노선 정보';
+  const routeTheme = getBusTypeTheme(route?.routeType);
+  const routeTypeLabel = route?.routeTypeLabel || routeTheme.fullLabel;
 
   const allocText = (() => {
     const peek = route?.peekAlloc;
@@ -209,12 +252,70 @@ export function RouteSearchBar({
     return '배차 정보 제공';
   })();
 
+  const hasAnySearchResult = routeResults.length > 0 || stationResults.length > 0;
+  const searchPlaceholder =
+    searchTab === 'route'
+      ? '성남 노선 번호 검색 (예: 380, 602-1, 1500-2, 5300)'
+      : searchTab === 'station'
+        ? '정류장 이름 또는 번호 검색 (예: 서현역, 07-155)'
+        : '노선 번호 또는 정류장 이름 검색 (예: 380, 서현역)';
+
   return (
     <section
-      aria-label="노선 검색 및 정류소 선택"
-      className={`bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3.5 ${className}`}
+      aria-label="노선 및 정류소 통합 검색"
+      className={`bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3 ${className}`}
     >
-      {/* 노선 검색 입력창 & 결과 드롭다운 */}
+      {/* 검색 모드 탭 */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div role="tablist" aria-label="검색 대상 선택" className="inline-flex rounded-xl bg-slate-100 p-0.5">
+          {SEARCH_TABS.map((tab) => {
+            const active = searchTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSearchTab(tab.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {resolvedViewMode === 'ROUTE' && (onBackToStation || onClearSelection) && (
+          <div className="flex items-center gap-1.5">
+            {canReturnToStation && onBackToStation && (
+              <button
+                type="button"
+                onClick={onBackToStation}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                <span>정류소로 돌아가기</span>
+              </button>
+            )}
+            {onClearSelection && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>선택 해제</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 통합 검색 입력창 & 결과 드롭다운 */}
       <div ref={containerRef} className="relative">
         <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
@@ -229,8 +330,8 @@ export function RouteSearchBar({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setIsDropdownOpen(false);
               }}
-              placeholder="노선 번호 검색 (예: 380, 33, 1500-2)"
-              aria-label="버스 노선 번호 검색"
+              placeholder={searchPlaceholder}
+              aria-label="버스 노선 또는 정류장 검색"
               className="w-full h-11 pl-10 pr-9 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition"
             />
             {keyword && (
@@ -259,12 +360,12 @@ export function RouteSearchBar({
           </button>
         </form>
 
-        {/* 검색 결과 드롭다운 */}
+        {/* 통합 검색 결과 드롭다운 */}
         {isDropdownOpen && (
           <div
             role="region"
-            aria-label="노선 검색 결과"
-            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-72 overflow-y-auto"
+            aria-label="노선 및 정류장 검색 결과"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto"
           >
             {searchNotice && (
               <div className="px-3.5 py-2 text-[11px] font-medium text-amber-700 bg-amber-50 border-b border-amber-100">
@@ -275,68 +376,125 @@ export function RouteSearchBar({
             {isSearching ? (
               <div className="py-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-emerald-600" aria-hidden="true" />
-                <span>노선을 검색하고 있습니다...</span>
+                <span>성남시 노선·정류장을 검색하고 있습니다...</span>
               </div>
             ) : searchError ? (
               <p className="py-5 px-4 text-center text-xs text-rose-600">{searchError}</p>
-            ) : searchResults.length === 0 ? (
+            ) : !hasAnySearchResult ? (
               <p className="py-5 px-4 text-center text-xs text-slate-500">
-                &ldquo;{keyword.trim()}&rdquo;에 해당하는 노선을 찾지 못했습니다.
+                &ldquo;{keyword.trim()}&rdquo;에 해당하는 성남시 노선·정류장을 찾지 못했습니다.
               </p>
             ) : (
-              <ul className="divide-y divide-slate-100">
-                {searchResults.map((item) => {
-                  const badgeCls = ROUTE_TYPE_STYLE[item.routeType] || ROUTE_TYPE_STYLE.OTHER;
-                  const isCurrent = item.routeId === route?.routeId;
-                  return (
-                    <li key={item.routeId}>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectSearchItem(item)}
-                        className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-emerald-50/70 transition cursor-pointer ${
-                          isCurrent ? 'bg-emerald-50/80' : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className={`px-2.5 py-1 rounded-lg text-xs font-extrabold shrink-0 ${badgeCls}`}
-                          >
-                            {item.routeName}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
-                              {formatRouteEndpoints(item)}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {item.routeTypeLabel || ROUTE_TYPE_LABEL_KO[item.routeType] || '버스'}
-                              {item.regionName ? ` · ${item.regionName}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        {isCurrent && (
-                          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
-                            선택됨
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="divide-y divide-slate-100">
+                {routeResults.length > 0 && (
+                  <div>
+                    <div className="px-3.5 py-1.5 bg-slate-50 text-[11px] font-bold text-slate-500">
+                      버스 노선 ({routeResults.length})
+                    </div>
+                    <ul className="divide-y divide-slate-100">
+                      {routeResults.map((item) => {
+                        const theme = getBusTypeTheme(item.routeType);
+                        const isCurrent =
+                          resolvedViewMode === 'ROUTE' && item.routeId === route?.routeId;
+                        return (
+                          <li key={`route-${item.routeId}`}>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectRouteItem(item)}
+                              className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-emerald-50/70 transition cursor-pointer ${
+                                isCurrent ? 'bg-emerald-50/80' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold shrink-0 ${theme.badgeClass}`}
+                                >
+                                  {item.routeName}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                    {formatRouteEndpoints(item)}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {item.routeTypeLabel || theme.fullLabel}
+                                    {item.companyName ? ` · ${item.companyName}` : ''}
+                                    {item.regionName ? ` · ${item.regionName}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              {isCurrent && (
+                                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+                                  선택됨
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {stationResults.length > 0 && (
+                  <div>
+                    <div className="px-3.5 py-1.5 bg-slate-50 text-[11px] font-bold text-slate-500">
+                      정류장 ({stationResults.length})
+                    </div>
+                    <ul className="divide-y divide-slate-100">
+                      {stationResults.map((station) => {
+                        const isCurrent = station.stationId === selectedStationId;
+                        return (
+                          <li key={`st-${station.stationId}`}>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectStationItem(station)}
+                              className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-emerald-50/70 transition cursor-pointer ${
+                                isCurrent ? 'bg-emerald-50/80' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+                                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
+                                    {station.stationName}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {station.mobileNo ? `정류소 번호 ${station.mobileNo}` : '정류소'}
+                                    {station.regionName ? ` · ${station.regionName}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              {isCurrent && (
+                                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full shrink-0">
+                                  선택됨
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {/* 빠른 노선 선택 칩 */}
+      {/* 빠른 노선 선택 칩 (유형별 색상 점 포함) */}
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] font-semibold text-slate-500 mr-0.5">빠른 선택</span>
+        <span className="text-[11px] font-semibold text-slate-500 mr-0.5">빠른 노선</span>
         {quickRoutes.map((item) => {
           const chipKey = item.routeId || item.routeName;
           const isResolving = resolvingQuickKey === chipKey;
+          const chipTheme = getBusTypeTheme(item.routeType);
           const isActive =
-            item.routeId === route?.routeId ||
-            (Boolean(route?.routeName) && route.routeName === item.routeName);
+            resolvedViewMode === 'ROUTE' &&
+            (item.routeId === route?.routeId ||
+              (Boolean(route?.routeName) && route.routeName === item.routeName));
           return (
             <button
               key={chipKey}
@@ -344,16 +502,20 @@ export function RouteSearchBar({
               onClick={() => handleQuickRouteClick(item)}
               disabled={isResolving}
               aria-pressed={isActive}
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer inline-flex items-center gap-1 disabled:opacity-70 ${
+              className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-70 ${
                 isActive
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-800'
+                  ? chipTheme.badgeClass
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              {isResolving && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+              {isResolving ? (
+                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              ) : !isActive ? (
+                <span className={`w-2 h-2 rounded-full ${chipTheme.dotClass}`} aria-hidden="true" />
+              ) : null}
               <span>{item.label || `${item.routeName}번`}</span>
               {item.corridor && (
-                <span className={`hidden sm:inline text-[10px] ${isActive ? 'text-emerald-100' : 'text-slate-400'}`}>
+                <span className={`hidden sm:inline text-[10px] ${isActive ? 'opacity-85' : 'text-slate-400'}`}>
                   {item.corridor}
                 </span>
               )}
@@ -362,124 +524,128 @@ export function RouteSearchBar({
         })}
       </div>
 
-      {/* 현재 선택 노선 요약 */}
-      <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs ${routeBadgeStyle}`}>
-            <span className="block text-[10px] font-medium opacity-90 leading-tight">
-              {routeTypeLabel}
-            </span>
-            <span className="block text-lg font-extrabold leading-tight">
-              {route?.routeName || (isLoadingRoute ? '...' : '380')}
-            </span>
-          </div>
-
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">
-              {route
-                ? `${route.startStationName || '기점'} ↔ ${route.endStationName || '종점'}`
-                : '노선 정보를 불러오는 중...'}
-            </p>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-0.5">
-              <span className="inline-flex items-center gap-1">
-                <Navigation className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                {allocText}
-              </span>
-              {route?.upFirstTime && route?.upLastTime && (
-                <span>
-                  첫차 {route.upFirstTime} · 막차 {route.upLastTime}
+      {/* ROUTE 모드일 때만 선택 노선 요약 및 경유 정류소 펼침 (IDLE/STATION에서는 깔끔히 숨김) */}
+      {resolvedViewMode === 'ROUTE' && (route || isLoadingRoute) && (
+        <div className="space-y-3 pt-1 border-t border-slate-100">
+          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs ${routeTheme.badgeClass}`}>
+                <span className="block text-[10px] font-medium opacity-90 leading-tight">
+                  {routeTypeLabel}
                 </span>
-              )}
-            </div>
-          </div>
-        </div>
+                <span className="block text-lg font-extrabold leading-tight">
+                  {route?.routeName || (isLoadingRoute ? '...' : '')}
+                </span>
+              </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
-              dataStatus === DATA_STATUS.NO_BUSES
-                ? 'bg-slate-100 text-slate-600 border-slate-200'
-                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-            }`}
-          >
-            <Bus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>운행 {Array.isArray(buses) ? buses.length : 0}대</span>
-          </span>
-        </div>
-      </div>
-
-      {/* 경유 정류소 빠른 선택 (지도 마커 클릭과 양방향 동기화) */}
-      {Array.isArray(stations) && stations.length > 0 && (
-        <div className="space-y-2 pt-0.5">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="station-quick-select"
-              className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"
-            >
-              <MapPin className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              <span>경유 정류소 선택 ({stations.length}개)</span>
-            </label>
-
-            <div className="relative flex-1 max-w-xs">
-              <select
-                id="station-quick-select"
-                value={selectedStationId || ''}
-                onChange={handleStationDropdownChange}
-                aria-label="경유 정류소 드롭다운 선택"
-                className="w-full h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 appearance-none focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
-              >
-                {stations.map((station) => (
-                  <option key={`${station.stationId}-${station.stationSeq}`} value={station.stationId}>
-                    {station.stationSeq}. {station.stationName}
-                    {station.mobileNo ? ` (${station.mobileNo})` : ''}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div
-            role="list"
-            aria-label="경유 정류소 빠른 칩 목록"
-            className="flex items-center gap-1.5 overflow-x-auto pb-1"
-          >
-            {stations.map((station) => {
-              const isSelected = station.stationId === selectedStationId;
-              return (
-                <button
-                  key={`${station.stationId}-${station.stationSeq}`}
-                  ref={isSelected ? activeStationChipRef : null}
-                  type="button"
-                  role="listitem"
-                  onClick={() => onSelectStation?.(station)}
-                  aria-pressed={isSelected}
-                  className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer inline-flex items-center gap-1 ${
-                    isSelected
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <span className={isSelected ? 'text-emerald-300 font-bold' : 'text-slate-400'}>
-                    {station.stationSeq}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">
+                  {route
+                    ? `${route.startStationName || '기점'} ↔ ${route.endStationName || '종점'}`
+                    : '노선 정보를 불러오는 중...'}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 mt-0.5">
+                  <span className="inline-flex items-center gap-1">
+                    <Navigation className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                    {allocText}
                   </span>
-                  <span className="max-w-[130px] truncate">{station.stationName}</span>
-                  {station.turnYn === 'Y' && (
-                    <span
-                      className={`text-[10px] px-1 rounded ${
-                        isSelected ? 'bg-amber-400/20 text-amber-200' : 'bg-amber-100 text-amber-700'
-                      }`}
-                    >
-                      회차
+                  {route?.companyName && <span>{route.companyName}</span>}
+                  {route?.upFirstTime && route?.upLastTime && (
+                    <span>
+                      첫차 {route.upFirstTime} · 막차 {route.upLastTime}
                     </span>
                   )}
-                </button>
-              );
-            })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                  dataStatus === DATA_STATUS.NO_BUSES
+                    ? 'bg-slate-100 text-slate-600 border-slate-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                }`}
+              >
+                <Bus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>운행 {Array.isArray(buses) ? buses.length : 0}대</span>
+              </span>
+            </div>
           </div>
+
+          {Array.isArray(stations) && stations.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="station-quick-select"
+                  className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                  <span>경유 정류소 선택 ({stations.length}개)</span>
+                </label>
+
+                <div className="relative flex-1 max-w-xs">
+                  <select
+                    id="station-quick-select"
+                    value={selectedStationId || ''}
+                    onChange={handleStationDropdownChange}
+                    aria-label="경유 정류소 드롭다운 선택"
+                    className="w-full h-9 pl-3 pr-8 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 appearance-none focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
+                  >
+                    {stations.map((station) => (
+                      <option key={`${station.stationId}-${station.stationSeq}`} value={station.stationId}>
+                        {station.stationSeq}. {station.stationName}
+                        {station.mobileNo ? ` (${station.mobileNo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+
+              <div
+                role="list"
+                aria-label="경유 정류소 빠른 칩 목록"
+                className="flex items-center gap-1.5 overflow-x-auto pb-1"
+              >
+                {stations.map((station) => {
+                  const isSelected = station.stationId === selectedStationId;
+                  return (
+                    <button
+                      key={`${station.stationId}-${station.stationSeq}`}
+                      ref={isSelected ? activeStationChipRef : null}
+                      type="button"
+                      role="listitem"
+                      onClick={() => onSelectStation?.(station, 'route-stop')}
+                      aria-pressed={isSelected}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer inline-flex items-center gap-1 ${
+                        isSelected
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className={isSelected ? 'text-emerald-300 font-bold' : 'text-slate-400'}>
+                        {station.stationSeq}
+                      </span>
+                      <span className="max-w-[130px] truncate">{station.stationName}</span>
+                      {station.turnYn === 'Y' && (
+                        <span
+                          className={`text-[10px] px-1 rounded ${
+                            isSelected ? 'bg-amber-400/20 text-amber-200' : 'bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          회차
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -1,23 +1,17 @@
-import { Armchair, Bus, Clock, Navigation, Users } from 'lucide-react';
+import {
+  Armchair,
+  Bell,
+  BellRing,
+  Bus,
+  ChevronRight,
+  Clock,
+  Gauge,
+  MapPin,
+  Navigation,
+  Users,
+} from 'lucide-react';
 import { calculateAdjustedEta, evaluateCrowdingScore } from '../../engine/index.js';
-
-const ROUTE_BADGE_COLORS = {
-  REGULAR: 'bg-emerald-600 text-white',
-  WIDE: 'bg-rose-600 text-white',
-  EXPRESS: 'bg-rose-600 text-white',
-  VILLAGE: 'bg-lime-600 text-white',
-  NIGHT: 'bg-indigo-700 text-white',
-  OTHER: 'bg-slate-600 text-white',
-};
-
-const ROUTE_TYPE_LABELS = {
-  REGULAR: '일반',
-  WIDE: '광역',
-  EXPRESS: '직행',
-  VILLAGE: '마을',
-  NIGHT: '심야',
-  OTHER: '버스',
-};
+import { getBusTypeTheme } from './busTheme.jsx';
 
 const CROWDING_BADGE_STYLES = {
   LOW: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -56,13 +50,36 @@ function extractPlateLast4(vehicleNo) {
   return vehicleNo.trim().slice(-4);
 }
 
-function BusLegTags({ bus }) {
+function resolveBusSpeedKmh(busLeg, arrival, buses) {
+  if (Number.isFinite(Number(busLeg?.position?.speedKmh)) && busLeg?.position?.speedKmh !== null) {
+    return Math.round(Number(busLeg.position.speedKmh));
+  }
+  if (!Array.isArray(buses) || buses.length === 0) return null;
+  const targetPlate = busLeg?.vehicleNo;
+  const matched = buses.find((b) => {
+    if (!b) return false;
+    if (targetPlate && b.vehicleNo === targetPlate) return true;
+    return !targetPlate && b.routeId === arrival?.routeId;
+  });
+  const matchedSpeed = matched?.position?.speedKmh;
+  return Number.isFinite(Number(matchedSpeed)) && matchedSpeed !== null
+    ? Math.round(Number(matchedSpeed))
+    : null;
+}
+
+function BusLegTags({ bus, speedKmh = null }) {
   const plateLast4 = extractPlateLast4(bus?.vehicleNo);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {plateLast4 && (
         <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200/80">
           {plateLast4}
+        </span>
+      )}
+      {speedKmh !== null && (
+        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-white">
+          <Gauge className="w-3 h-3 text-emerald-300" aria-hidden="true" />
+          <span>{speedKmh === 0 ? '정차' : `${speedKmh}km/h`}</span>
         </span>
       )}
       {bus?.isLowFloor && (
@@ -87,10 +104,13 @@ function BusLegTags({ bus }) {
 
 export function ArrivalCard({
   arrival,
+  buses = [],
   signals = [],
   incidents = [],
   isSelectedRoute = false,
   onSelectRoute,
+  watchEntry = null,
+  onToggleWatch,
   className = '',
 }) {
   if (!arrival) return null;
@@ -124,73 +144,125 @@ export function ArrivalCard({
       })
     : null;
 
-  const routeBadgeCls = ROUTE_BADGE_COLORS[arrival.routeType] || ROUTE_BADGE_COLORS.OTHER;
-  const routeTypeShort = ROUTE_TYPE_LABELS[arrival.routeType] || '버스';
+  const theme = getBusTypeTheme(arrival.routeType);
   const hasFirstBus = Boolean(arrival.firstBus && firstEta.adjustedEtaSec !== null);
   const hasSecondBus = Boolean(arrival.secondBus && secondEta.adjustedEtaSec !== null);
+  const firstSpeedKmh = hasFirstBus ? resolveBusSpeedKmh(arrival.firstBus, arrival, buses) : null;
+  const secondSpeedKmh = hasSecondBus ? resolveBusSpeedKmh(arrival.secondBus, arrival, buses) : null;
+  const isWatching = Boolean(watchEntry && !watchEntry.completed);
 
   return (
     <article
       className={`bg-white rounded-2xl border shadow-xs p-4 space-y-3 transition ${
         isSelectedRoute
-          ? 'border-emerald-300/90 ring-1 ring-emerald-500/15'
-          : 'border-slate-200/90'
+          ? 'border-emerald-400 ring-1 ring-emerald-500/20'
+          : 'border-slate-200/90 hover:border-slate-300'
       } ${className}`}
     >
-      {/* 노선 헤더 */}
-      <div className="flex items-start justify-between gap-3">
+      {/* 노선 헤더 (노선 번호 클릭 시 ROUTE 모드로 진입) */}
+      <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             disabled={!onSelectRoute}
             onClick={() => onSelectRoute?.(arrival.routeId, arrival)}
-            className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs ${routeBadgeCls} ${
-              onSelectRoute ? 'hover:opacity-90 cursor-pointer' : 'cursor-default'
+            title={onSelectRoute ? `${arrival.routeName}번 노선 전체 경로·버스 보기` : undefined}
+            className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs transition ${theme.badgeClass} ${
+              onSelectRoute ? 'hover:opacity-90 active:scale-95 cursor-pointer' : 'cursor-default'
             }`}
           >
-            <span className="block text-[10px] font-medium opacity-90 leading-tight">
-              {routeTypeShort}
+            <span className="block text-[10px] font-semibold opacity-90 leading-tight">
+              {theme.shortLabel}
             </span>
             <span className="block text-lg font-extrabold leading-tight">{arrival.routeName}</span>
           </button>
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h3 className="text-sm font-bold text-slate-900 truncate">
-                {arrival.directionText || `${arrival.stationName} 경유`}
-              </h3>
+              <button
+                type="button"
+                disabled={!onSelectRoute}
+                onClick={() => onSelectRoute?.(arrival.routeId, arrival)}
+                className={`text-left text-sm font-bold text-slate-900 truncate inline-flex items-center gap-0.5 ${
+                  onSelectRoute ? 'hover:text-emerald-700 cursor-pointer' : 'cursor-default'
+                }`}
+              >
+                <span className="truncate">{arrival.directionText || `${arrival.stationName} 경유`}</span>
+                {onSelectRoute && (
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                )}
+              </button>
               {isSelectedRoute && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  현재 노선
+                  경로 보기 중
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
               <Navigation className="w-3 h-3 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>
+              <span className="truncate">
                 {arrival.stationName}
                 {arrival.mobileNo ? ` (${arrival.mobileNo})` : ''}
+                {arrival.companyName ? ` · ${arrival.companyName}` : ''}
               </span>
             </p>
           </div>
         </div>
+
+        {/* 승차 알림 토글 버튼 (3전 -> 2전 -> 1전) */}
+        {onToggleWatch && (
+          <button
+            type="button"
+            onClick={() => onToggleWatch(arrival)}
+            aria-pressed={isWatching}
+            title="3정거장 전·2정거장 전·1정거장 전 접근 시 자동 알림"
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
+              isWatching
+                ? 'bg-amber-50 text-amber-900 border-amber-300 shadow-xs'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            {isWatching ? (
+              <>
+                <BellRing className="w-3.5 h-3.5 text-amber-600 animate-pulse" aria-hidden="true" />
+                <span>알림 대기 중</span>
+              </>
+            ) : (
+              <>
+                <Bell className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                <span>3→1전 알림</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       {/* 도착 차량 정보 */}
       {!hasFirstBus ? (
-        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex items-center gap-2.5 text-xs text-slate-600">
-          <Bus className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-          <span>{STATUS_EMPTY_MESSAGES[arrival.status] || STATUS_EMPTY_MESSAGES.NO_INFO}</span>
+        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2">
+            <Bus className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+            <span>{STATUS_EMPTY_MESSAGES[arrival.status] || STATUS_EMPTY_MESSAGES.NO_INFO}</span>
+          </div>
+          {onSelectRoute && (
+            <button
+              type="button"
+              onClick={() => onSelectRoute(arrival.routeId, arrival)}
+              className="text-[11px] font-semibold text-emerald-700 hover:underline shrink-0 cursor-pointer"
+            >
+              노선 보기
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">
-          {/* 첫 번째 버스 */}
+          {/* 첫 번째(가장 가까운) 버스 */}
           <div className="rounded-xl bg-emerald-50/65 border border-emerald-200/80 p-3.5 space-y-2">
             <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-1.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-semibold text-emerald-800">첫 번째 버스</span>
-                  <BusLegTags bus={arrival.firstBus} />
+                  <span className="text-xs font-semibold text-emerald-800">가장 가까운 버스</span>
+                  <BusLegTags bus={arrival.firstBus} speedKmh={firstSpeedKmh} />
                 </div>
 
                 <div className="flex items-baseline gap-2 flex-wrap">
@@ -204,14 +276,18 @@ export function ArrivalCard({
                   </span>
                 </div>
 
-                <p className="text-xs text-slate-600">
-                  {arrival.firstBus.stopsAway !== null && arrival.firstBus.stopsAway !== undefined
-                    ? `${arrival.firstBus.stopsAway}전 정류장`
-                    : '접근 중'}
-                  {arrival.firstBus.currentStationName
-                    ? ` · ${arrival.firstBus.currentStationName}`
-                    : ''}
-                </p>
+                {/* 현재 위치 강조 표시 */}
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 border border-emerald-200/80 text-xs font-semibold text-slate-800">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <span>
+                    {arrival.firstBus.stopsAway !== null && arrival.firstBus.stopsAway !== undefined
+                      ? `${arrival.firstBus.stopsAway}정거장 전`
+                      : '접근 중'}
+                    {arrival.firstBus.currentStationName
+                      ? ` · ${arrival.firstBus.currentStationName} 부근`
+                      : ''}
+                  </span>
+                </div>
               </div>
 
               {firstCrowding && (
@@ -254,7 +330,7 @@ export function ArrivalCard({
                   <span className="text-xs text-slate-500">
                     (
                     {arrival.secondBus.stopsAway !== null && arrival.secondBus.stopsAway !== undefined
-                      ? `${arrival.secondBus.stopsAway}전 정류장`
+                      ? `${arrival.secondBus.stopsAway}정거장 전`
                       : '운행 중'}
                     {arrival.secondBus.currentStationName
                       ? ` · ${arrival.secondBus.currentStationName}`
@@ -262,7 +338,7 @@ export function ArrivalCard({
                     )
                   </span>
                 </div>
-                <BusLegTags bus={arrival.secondBus} />
+                <BusLegTags bus={arrival.secondBus} speedKmh={secondSpeedKmh} />
               </div>
 
               {secondCrowding && (

@@ -14,10 +14,13 @@ import {
   normalizeRoutePolyline,
   normalizeRouteSearchList,
 } from './_lib/normalizers.js';
+import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
+
+const MAX_SEARCH_CANDIDATES = 25;
 
 /**
  * Core handler logic for /api/gbis-route (supports DI for unit testing).
- * - ?keyword=<query> -> mode: "search"
+ * - ?keyword=<query> -> mode: "search" (filtered to 17 Seongnam carriers + Seongnam stops)
  * - ?routeId=<id>    -> mode: "detail"
  */
 export async function executeGbisRoute(event, deps = {}) {
@@ -100,9 +103,32 @@ export async function executeGbisRoute(event, deps = {}) {
       ...deps,
     });
 
-    const routes = searchRes.empty
-      ? []
-      : normalizeRouteSearchList(searchRes.items, keyword);
+    if (searchRes.empty || searchRes.items.length === 0) {
+      return jsonResponse(
+        200,
+        okEnvelope(
+          {
+            mode: 'search',
+            routes: [],
+          },
+          fetchedAt
+        )
+      );
+    }
+
+    const normalizedCandidates = normalizeRouteSearchList(searchRes.items, keyword).slice(
+      0,
+      MAX_SEARCH_CANDIDATES
+    );
+
+    const eligibleEntries = await filterEligibleSeongnamRoutes(normalizedCandidates, deps, {
+      concurrency: 5,
+    });
+
+    const routes = eligibleEntries.map((entry) => ({
+      ...entry.candidate,
+      companyName: entry.companyName || entry.routeBundle?.routeInfo?.companyName || '',
+    }));
 
     return jsonResponse(
       200,

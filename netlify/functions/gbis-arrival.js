@@ -1,5 +1,6 @@
 import {
   RESPONSE_HEADERS,
+  ROUTE_META_CACHE_TTL_MS,
   errorEnvelope,
   fetchGbisOperation,
   handleEndpointError,
@@ -12,11 +13,97 @@ import {
   getRouteMetadataBundle,
   normalizeArrivals,
 } from './_lib/normalizers.js';
+import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
+
+/**
+ * Fetches all routes passing through a station using GBIS v2 getBusStationViaRouteListv2
+ * (with fallback to getBusStationRouteListv2 and non-fatal degradation if unavailable).
+ */
+async function fetchStationViaRoutes(stationId, deps) {
+  try {
+    return await fetchGbisOperation({
+      servicePath: 'busstationservice/v2',
+      operation: 'getBusStationViaRouteListv2',
+      params: { stationId },
+      listKey: 'busRouteList',
+      cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
+      ...deps,
+    });
+  } catch (err) {
+    if (err?.code === 'MISSING_API_KEY') {
+      throw err;
+    }
+    try {
+      return await fetchGbisOperation({
+        servicePath: 'busstationservice/v2',
+        operation: 'getBusStationRouteListv2',
+        params: { stationId },
+        listKey: 'busRouteList',
+        cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
+        ...deps,
+      });
+    } catch {
+      return { empty: true, items: [] };
+    }
+  }
+}
+
+function mergeArrivalAndViaRoutes(arrivalItems = [], viaItems = []) {
+  const merged = new Map();
+
+  for (const viaItem of viaItems) {
+    const rId = cleanStr(viaItem?.routeId);
+    if (!rId) continue;
+    merged.set(rId, {
+      routeId: rId,
+      regionName: cleanStr(viaItem.regionName),
+      viaItem,
+      arrivalItem: null,
+    });
+  }
+
+  for (const arrivalItem of arrivalItems) {
+    const rId = cleanStr(arrivalItem?.routeId);
+    if (!rId) continue;
+    const existing = merged.get(rId);
+    if (existing) {
+      existing.arrivalItem = arrivalItem;
+      if (!existing.regionName) {
+        existing.regionName = cleanStr(arrivalItem.regionName);
+      }
+    } else {
+      merged.set(rId, {
+        routeId: rId,
+        regionName: cleanStr(arrivalItem.regionName),
+        viaItem: null,
+        arrivalItem,
+      });
+    }
+  }
+
+  return Array.from(merged.values());
+}
+
+function sortNormalizedArrivals(arrivals = []) {
+  return [...arrivals].sort((a, b) => {
+    const aHasBus = a.firstBus !== null;
+    const bHasBus = b.firstBus !== null;
+    if (aHasBus !== bHasBus) return aHasBus ? -1 : 1;
+
+    if (aHasBus && bHasBus) {
+      const aEta = a.firstBus.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
+      const bEta = b.firstBus.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
+      if (aEta !== bEta) return aEta - bEta;
+    }
+
+    return a.routeName.localeCompare(b.routeName, 'ko', { numeric: true });
+  });
+}
 
 /**
  * Core handler logic for /api/gbis-arrival (supports DI for unit testing).
  * - ?stationId=<id> (required)
- * - ?routeId=<id> (optional filter)
+ * - ?routeId=<id> (optional filter, preserves backward compatibility)
  * - ?stationName=<hint> & ?mobileNo=<hint> (optional metadata hints)
  */
 export async function executeGbisArrival(event, deps = {}) {
@@ -56,43 +143,85 @@ export async function executeGbisArrival(event, deps = {}) {
   }
 
   try {
-    const arrivalPromise = fetchGbisOperation({
-      servicePath: 'busarrivalservice/v2',
-      operation: 'getBusArrivalListv2',
-      params: { stationId },
-      listKey: 'busArrivalList',
-      cacheTtlMs: 0,
-      ...deps,
-    });
+    // Route-scoped backward-compatible mode
+    if (routeId) {
+      const [arrivalRes, routeBundle] = await Promise.all([
+        fetchGbisOperation({
+          servicePath: 'busarrivalservice/v2',
+          operation: 'getBusArrivalListv2',
+          params: { stationId },
+          listKey: 'busArrivalList',
+          cacheTtlMs: 0,
+          ...deps,
+        }),
+        getRouteMetadataBundle(routeId, deps).catch(() => null),
+      ]);
 
-    const routeBundlePromise = routeId
-      ? getRouteMetadataBundle(routeId, deps).catch(() => null)
-      : Promise.resolve(null);
+      if (arrivalRes.empty || arrivalRes.items.length === 0) {
+        return jsonResponse(200, okEnvelope([], fetchedAt));
+      }
 
-    const [arrivalRes, routeBundle] = await Promise.all([
-      arrivalPromise,
-      routeBundlePromise,
+      const filteredItems = arrivalRes.items.filter(
+        (item) => cleanStr(item.routeId) === routeId
+      );
+
+      if (filteredItems.length === 0) {
+        return jsonResponse(200, okEnvelope([], fetchedAt));
+      }
+
+      const arrivals = normalizeArrivals(filteredItems, {
+        stationId,
+        stationNameHint,
+        mobileNoHint,
+        routeBundle,
+        fetchedAt,
+      });
+
+      return jsonResponse(200, okEnvelope(arrivals, fetchedAt));
+    }
+
+    // Station-centric Canary mode: fetch live arrivals + all passing routes in parallel,
+    // filter to 17 Seongnam carriers + Seongnam stops, and enrich firstBus.position.
+    const [arrivalRes, viaRoutesRes] = await Promise.all([
+      fetchGbisOperation({
+        servicePath: 'busarrivalservice/v2',
+        operation: 'getBusArrivalListv2',
+        params: { stationId },
+        listKey: 'busArrivalList',
+        cacheTtlMs: 0,
+        ...deps,
+      }),
+      fetchStationViaRoutes(stationId, deps),
     ]);
 
-    if (arrivalRes.empty || arrivalRes.items.length === 0) {
+    const mergedCandidates = mergeArrivalAndViaRoutes(
+      arrivalRes.items,
+      viaRoutesRes.items
+    );
+
+    if (mergedCandidates.length === 0) {
       return jsonResponse(200, okEnvelope([], fetchedAt));
     }
 
-    const filteredItems = routeId
-      ? arrivalRes.items.filter((item) => cleanStr(item.routeId) === routeId)
-      : arrivalRes.items;
-
-    if (filteredItems.length === 0) {
-      return jsonResponse(200, okEnvelope([], fetchedAt));
-    }
-
-    const arrivals = normalizeArrivals(filteredItems, {
-      stationId,
-      stationNameHint,
-      mobileNoHint,
-      routeBundle,
-      fetchedAt,
+    const eligibleEntries = await filterEligibleSeongnamRoutes(mergedCandidates, deps, {
+      concurrency: 5,
     });
+
+    if (eligibleEntries.length === 0) {
+      return jsonResponse(200, okEnvelope([], fetchedAt));
+    }
+
+    const arrivals = sortNormalizedArrivals(
+      normalizeArrivals(
+        eligibleEntries.map((entry) => entry.candidate),
+        {
+          stationId,
+          stationNameHint,
+          mobileNoHint,
+          fetchedAt,
+        }
+      )
+    );
 
     return jsonResponse(200, okEnvelope(arrivals, fetchedAt));
   } catch (err) {

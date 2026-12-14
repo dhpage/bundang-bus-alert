@@ -3,6 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 const GBIS_BASE_URL = 'https://apis.data.go.kr/6410000';
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const ROUTE_META_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 200;
 
 export const RESPONSE_HEADERS = {
@@ -23,6 +24,7 @@ const responseCache = new Map(); // cacheKey -> { expiresAt, value }
 const inflightRequests = new Map(); // cacheKey -> Promise
 const stationMetaCache = new Map(); // stationId -> { stationName, mobileNo, regionName, position, updatedAtMs }
 const routeMetaCache = new Map(); // routeId -> { routeInfo, stations, stationsBySeq, stationsById, updatedAtMs }
+const cacheClearHooks = new Set();
 
 /**
  * Custom error representing structured GBIS / gateway / validation failures.
@@ -339,7 +341,18 @@ export function extractGbisPayload(parsed, listKey) {
   }
 
   const msgBody = root.msgBody && typeof root.msgBody === 'object' ? root.msgBody : {};
-  const rawList = listKey ? msgBody[listKey] : msgBody;
+  let rawList = msgBody;
+  if (Array.isArray(listKey)) {
+    rawList = undefined;
+    for (const candidateKey of listKey) {
+      if (msgBody[candidateKey] !== undefined && msgBody[candidateKey] !== null && msgBody[candidateKey] !== '') {
+        rawList = msgBody[candidateKey];
+        break;
+      }
+    }
+  } else if (listKey) {
+    rawList = msgBody[listKey];
+  }
   const items = toArray(rawList);
 
   return {
@@ -375,6 +388,12 @@ function setCachedEntry(cacheKey, value, ttlMs) {
   });
 }
 
+export function registerCacheClearHook(fn) {
+  if (typeof fn === 'function') {
+    cacheClearHooks.add(fn);
+  }
+}
+
 /**
  * Clears all in-memory warm caches (used in unit tests).
  */
@@ -383,6 +402,13 @@ export function clearGbisCache() {
   inflightRequests.clear();
   stationMetaCache.clear();
   routeMetaCache.clear();
+  for (const hook of cacheClearHooks) {
+    try {
+      hook();
+    } catch {
+      // ignore hook failures
+    }
+  }
 }
 
 export function cacheStationMeta(station) {
@@ -427,7 +453,7 @@ export function getCachedRouteMeta(routeId) {
   if (!routeId) return null;
   const entry = routeMetaCache.get(String(routeId));
   if (!entry) return null;
-  if (Date.now() - entry.updatedAtMs > DEFAULT_CACHE_TTL_MS) {
+  if (Date.now() - entry.updatedAtMs > ROUTE_META_CACHE_TTL_MS) {
     routeMetaCache.delete(String(routeId));
     return null;
   }
@@ -563,4 +589,4 @@ export async function fetchGbisOperation({
   return runFetch();
 }
 
-export { DEFAULT_CACHE_TTL_MS };
+export { DEFAULT_CACHE_TTL_MS, ROUTE_META_CACHE_TTL_MS };

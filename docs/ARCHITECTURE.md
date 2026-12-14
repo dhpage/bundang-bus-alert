@@ -102,7 +102,7 @@ GBIS 위치, TOPIS 위치, TAGO 위치 API를 단일 규격으로 통합합니�
   "updatedAt": "2026-12-14T10:07:52+09:00"
 }
 ```
-- `routeType`: `"REGULAR" | "EXPRESS" | "WIDE" | "VILLAGE" | "NIGHT" | "OTHER"`
+- `routeType`: `"REGULAR" | "EXPRESS" | "WIDE" | "VILLAGE" | "AIRPORT" | "NIGHT" | "OTHER"`
 - `crowding`: `"LOW" | "MEDIUM" | "HIGH" | "FULL" | "UNKNOWN"`
 - `remainSeats`: 광역버스 좌석제인 경우 정수(예: `18`), 입석형 시내버스는 `null`
 
@@ -146,8 +146,9 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
   "fetchedAt": "2026-12-14T10:08:00+09:00"
 }
 ```
+- `routeType`: §3.2와 동일 (`"REGULAR" | "EXPRESS" | "WIDE" | "VILLAGE" | "AIRPORT" | "NIGHT" | "OTHER"`)
 - `status`: `"RUNNING" | "WAITING_AT_GARAGE" | "ENDED" | "NO_INFO"`
-- `firstBus` / `secondBus`: 운행 차량이 없으면 `null`
+- `firstBus` / `secondBus`: 운행 차량이 없으면 `null` (`firstBus`에는 정류소 뷰 최근접 버스 지도 표시용 선택 필드 `position: { lat, lng, bearing, speedKmh }`, `currentStationSeq`, `currentStationId` 포함 가능)
 
 ---
 
@@ -174,6 +175,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 - `provider`: `"KLID" | "SEOUL_TDATA"`
 - `phaseState`: `"GREEN" | "ARROW" | "YELLOW" | "RED" | "FLASHING" | "UNKNOWN"`
 - `remainSec`: 잔여시간(초)을 제공하는 경우 실수/정수, 미제공 교차로는 `null`
+- `isSimulated` *(선택)*: 실시간 API 미제공 교차로에 대한 주기 동기화 추정 현시인 경우 `true`
 
 ---
 

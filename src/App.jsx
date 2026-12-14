@@ -1,18 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bus, MapPin, RefreshCw } from 'lucide-react';
-import { BundangMap } from './components/map/index.js';
-import { RouteSearchBar, StationArrivalPanel } from './components/bus/index.js';
+import { Bot, Bus, ChevronDown, ChevronUp, MapPin, RefreshCw } from 'lucide-react';
+import {
+  BUNDANG_CENTER,
+  BundangMap,
+  SIGNAL_MIN_ZOOM,
+} from './components/map/index.js';
+import {
+  AlertToastBanner,
+  CanaryBadge,
+  IdleMenuPanel,
+  RouteSearchBar,
+  StationArrivalPanel,
+} from './components/bus/index.js';
 import { AgentPlaceholderPanel } from './components/agent/index.js';
 import {
+  estimateBusSpeeds,
+  evaluateApproachAlert,
+} from './engine/index.js';
+import {
   DATA_STATUS,
-  DEFAULT_ROUTE_ID,
+  dispatchApproachBrowserAlert,
+  extractClosestBusesFromArrivals,
   getStatusMeta,
+  loadNearbyStations,
   loadRouteLocations,
   loadRouteOverview,
   loadStationArrivals,
+  loadTrafficSignals,
   pickDefaultStation,
+  requestBrowserNotificationPermission,
   resolveBundleStatus,
 } from './services/index.js';
+
+const MAX_CACHED_NEARBY_STATIONS = 600;
+const SIGNAL_POLL_INTERVAL_MS = 6000;
+const WATCH_BG_POLL_INTERVAL_MS = 10000;
 
 const HEADER_BADGE_CLASSES = {
   emerald: 'bg-emerald-500/20 text-emerald-50 border-emerald-300/40',
@@ -35,105 +57,423 @@ function isAbortError(error) {
     error?.message === 'ROUTE_CHANGED' ||
     error?.message === 'STATION_CHANGED' ||
     error?.message === 'MANUAL_REFRESH' ||
+    error?.message === 'VIEWPORT_CHANGED' ||
     error?.message === 'UNMOUNTED'
   );
 }
 
+function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_STATIONS) {
+  if (!Array.isArray(incomingList) || incomingList.length === 0) return prevList;
+  const map = new Map();
+  for (const st of prevList) {
+    if (st?.stationId) map.set(String(st.stationId), st);
+  }
+  for (const st of incomingList) {
+    if (st?.stationId) map.set(String(st.stationId), st);
+  }
+  const merged = Array.from(map.values());
+  if (merged.length <= maxCount) return merged;
+  return merged.slice(merged.length - maxCount);
+}
+
 export default function App() {
+  // 3-stage KakaoBus-style view mode: 'IDLE' | 'STATION' | 'ROUTE'
+  const [viewMode, setViewMode] = useState('IDLE');
+  const [nearbyStations, setNearbyStations] = useState([]);
+  const [nearbyStatus, setNearbyStatus] = useState(DATA_STATUS.LOADING);
+  const [nearbyReason, setNearbyReason] = useState(null);
+
   const [route, setRoute] = useState(null);
   const [stations, setStations] = useState([]);
   const [polyline, setPolyline] = useState([]);
   const [buses, setBuses] = useState([]);
+
   const [selectedStation, setSelectedStation] = useState(null);
+  const [originStation, setOriginStation] = useState(null);
   const [arrivals, setArrivals] = useState([]);
 
-  // Stage 2~3 expansion slots (signals / incidents overlays & ETA engine inputs)
-  const [signals] = useState([]);
+  // Intersection signals (active only when zoom >= 15) & Stage 3 incidents slot
+  const [signals, setSignals] = useState([]);
   const [incidents] = useState([]);
+  const [isSignalsZoomActive, setIsSignalsZoomActive] = useState(false);
 
-  const [overviewStatus, setOverviewStatus] = useState(DATA_STATUS.LOADING);
+  const [overviewStatus, setOverviewStatus] = useState(DATA_STATUS.LIVE);
   const [overviewReason, setOverviewReason] = useState(null);
-  const [locationsStatus, setLocationsStatus] = useState(DATA_STATUS.LOADING);
+  const [locationsStatus, setLocationsStatus] = useState(DATA_STATUS.LIVE);
   const [locationsReason, setLocationsReason] = useState(null);
-  const [arrivalsStatus, setArrivalsStatus] = useState(DATA_STATUS.LOADING);
+  const [arrivalsStatus, setArrivalsStatus] = useState(DATA_STATUS.LIVE);
   const [arrivalsReason, setArrivalsReason] = useState(null);
 
-  const [isLoadingRoute, setIsLoadingRoute] = useState(true);
+  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+
+  // Boarding approach alerts (3 -> 2 -> 1 stops away)
+  const [watchMap, setWatchMap] = useState({});
+  const [alertToasts, setAlertToasts] = useState([]);
+  const [isAgentExpanded, setIsAgentExpanded] = useState(false);
+
+  // Concurrency / race guards & speed snapshot memory
+  const viewModeRef = useRef(viewMode);
+  const routeRef = useRef(route);
+  const selectedStationRef = useRef(selectedStation);
+  const originStationRef = useRef(originStation);
+  const watchMapRef = useRef(watchMap);
+  const speedSnapshotsRef = useRef({});
+  const latestViewportRef = useRef({
+    center: { lat: BUNDANG_CENTER[1], lng: BUNDANG_CENTER[0] },
+    zoom: 14.4,
+    bounds: null,
+  });
 
   const routeSeqRef = useRef(0);
   const locationSeqRef = useRef(0);
   const arrivalSeqRef = useRef(0);
+  const nearbySeqRef = useRef(0);
+  const signalSeqRef = useRef(0);
+
   const routeAbortRef = useRef(null);
   const locationAbortRef = useRef(null);
   const arrivalAbortRef = useRef(null);
+  const nearbyAbortRef = useRef(null);
+  const signalAbortRef = useRef(null);
   const refreshInFlightRef = useRef(false);
 
-  const activeRouteIdRef = useRef(DEFAULT_ROUTE_ID);
-  const selectedStationRef = useRef(null);
-
-  activeRouteIdRef.current = route?.routeId || DEFAULT_ROUTE_ID;
+  viewModeRef.current = viewMode;
+  routeRef.current = route;
   selectedStationRef.current = selectedStation;
+  originStationRef.current = originStation;
+  watchMapRef.current = watchMap;
 
-  const fetchArrivalsForStation = useCallback(async (station, targetRouteId) => {
-    if (!station?.stationId) {
-      setArrivals([]);
-      setArrivalsStatus(DATA_STATUS.NO_BUSES);
-      setArrivalsReason('조회할 정류소가 선택되지 않았습니다.');
-      return;
-    }
+  const evaluateWatchesAgainstArrivals = useCallback((arrivalsList, stationIdHint = null) => {
+    if (!Array.isArray(arrivalsList) || arrivalsList.length === 0) return;
 
-    if (arrivalAbortRef.current) {
-      arrivalAbortRef.current.abort(new Error('STATION_CHANGED'));
-    }
+    const currentWatches = watchMapRef.current;
+    const watchKeys = Object.keys(currentWatches);
+    if (watchKeys.length === 0) return;
 
-    const controller = new AbortController();
-    arrivalAbortRef.current = controller;
-    const seq = ++arrivalSeqRef.current;
+    const updatedWatches = { ...currentWatches };
+    const newToasts = [];
+    let hasWatchChange = false;
 
-    setIsRefreshing(true);
-    setArrivalsStatus((prev) => (prev === DATA_STATUS.LOADING ? prev : DATA_STATUS.LOADING));
+    for (const key of watchKeys) {
+      const watchEntry = updatedWatches[key];
+      if (!watchEntry || watchEntry.completed) continue;
 
-    try {
-      const result = await loadStationArrivals(
-        {
-          stationId: station.stationId,
-          routeId: targetRouteId,
-          stationName: station.stationName,
-          mobileNo: station.mobileNo,
-        },
-        { signal: controller.signal }
+      const matchedArrival = arrivalsList.find(
+        (arr) =>
+          arr &&
+          String(arr.routeId) === String(watchEntry.routeId) &&
+          (!stationIdHint || String(arr.stationId || stationIdHint) === String(watchEntry.stationId))
       );
 
-      if (seq !== arrivalSeqRef.current || controller.signal.aborted) return;
+      if (!matchedArrival) continue;
 
-      setArrivals(result.arrivals);
-      setArrivalsStatus(result.status);
-      setArrivalsReason(result.reason);
-      setLastUpdatedAt(result.fetchedAt || new Date().toISOString());
-    } catch (error) {
-      if (isAbortError(error)) return;
-    } finally {
-      if (seq === arrivalSeqRef.current) {
-        setIsRefreshing(false);
+      const evalResult = evaluateApproachAlert({
+        arrival: matchedArrival,
+        watchEntry,
+      });
+
+      if (evalResult.nextWatchEntry) {
+        const prev = watchEntry;
+        const next = evalResult.nextWatchEntry;
+        if (
+          prev.lastNotifiedStops !== next.lastNotifiedStops ||
+          prev.completed !== next.completed ||
+          prev.vehicleNo !== next.vehicleNo
+        ) {
+          updatedWatches[key] = next;
+          hasWatchChange = true;
+        }
       }
+
+      if (evalResult.shouldNotify) {
+        const { toast } = dispatchApproachBrowserAlert(evalResult, {
+          routeId: matchedArrival.routeId || watchEntry.routeId,
+          routeName: matchedArrival.routeName || watchEntry.routeName,
+          routeType: matchedArrival.routeType || watchEntry.routeType,
+          stationId: matchedArrival.stationId || watchEntry.stationId,
+          stationName: matchedArrival.stationName || watchEntry.stationName,
+        });
+        newToasts.push(toast);
+      }
+    }
+
+    if (hasWatchChange) {
+      watchMapRef.current = updatedWatches;
+      setWatchMap(updatedWatches);
+    }
+
+    if (newToasts.length > 0) {
+      setAlertToasts((prev) => [...newToasts, ...prev].slice(0, 4));
     }
   }, []);
 
-  const loadRouteBundle = useCallback(
-    async (targetRouteId = DEFAULT_ROUTE_ID) => {
-      const normalizedId = String(targetRouteId || DEFAULT_ROUTE_ID).trim();
+  const fetchArrivalsForStation = useCallback(
+    async (station, targetRouteId = null, { updateClosestBuses = false } = {}) => {
+      if (!station?.stationId) {
+        setArrivals([]);
+        setArrivalsStatus(DATA_STATUS.NO_BUSES);
+        setArrivalsReason('조회할 정류소가 선택되지 않았습니다.');
+        return;
+      }
 
-      if (routeAbortRef.current) {
-        routeAbortRef.current.abort(new Error('ROUTE_CHANGED'));
-      }
-      if (locationAbortRef.current) {
-        locationAbortRef.current.abort(new Error('ROUTE_CHANGED'));
-      }
       if (arrivalAbortRef.current) {
-        arrivalAbortRef.current.abort(new Error('ROUTE_CHANGED'));
+        arrivalAbortRef.current.abort(new Error('STATION_CHANGED'));
       }
+
+      const controller = new AbortController();
+      arrivalAbortRef.current = controller;
+      const seq = ++arrivalSeqRef.current;
+
+      setIsRefreshing(true);
+      setArrivalsStatus(DATA_STATUS.LOADING);
+
+      try {
+        const result = await loadStationArrivals(
+          {
+            stationId: station.stationId,
+            routeId: targetRouteId,
+            stationName: station.stationName,
+            mobileNo: station.stationNo || station.mobileNo || '',
+          },
+          { signal: controller.signal }
+        );
+
+        if (seq !== arrivalSeqRef.current || controller.signal.aborted) return;
+
+        setArrivals(result.arrivals);
+        setArrivalsStatus(result.status);
+        setArrivalsReason(result.reason);
+        setLastUpdatedAt(result.fetchedAt || new Date().toISOString());
+
+        if (updateClosestBuses && viewModeRef.current === 'STATION') {
+          const rawClosest = extractClosestBusesFromArrivals(result.arrivals);
+          const { buses: speedEnriched, nextSnapshots } = estimateBusSpeeds({
+            buses: rawClosest,
+            prevSnapshots: speedSnapshotsRef.current,
+            nowIso: result.fetchedAt,
+          });
+          speedSnapshotsRef.current = nextSnapshots;
+          setBuses(speedEnriched);
+          setLocationsStatus(result.status);
+          setLocationsReason(result.reason);
+        }
+
+        evaluateWatchesAgainstArrivals(result.arrivals, station.stationId);
+      } catch (error) {
+        if (isAbortError(error)) return;
+      } finally {
+        if (seq === arrivalSeqRef.current) {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [evaluateWatchesAgainstArrivals]
+  );
+
+  // Initial mount: stay strictly in IDLE mode and seed nearby Bundang stations
+  useEffect(() => {
+    const controller = new AbortController();
+    nearbyAbortRef.current = controller;
+    const seq = ++nearbySeqRef.current;
+
+    loadNearbyStations(
+      { lat: BUNDANG_CENTER[1], lng: BUNDANG_CENTER[0] },
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (seq !== nearbySeqRef.current || controller.signal.aborted) return;
+        setNearbyStations((prev) => mergeStationCache(prev, res.stations));
+        setNearbyStatus(res.status);
+        setNearbyReason(res.reason);
+        setLastUpdatedAt(res.fetchedAt || new Date().toISOString());
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+      });
+
+    return () => {
+      controller.abort(new Error('UNMOUNTED'));
+      routeAbortRef.current?.abort(new Error('UNMOUNTED'));
+      locationAbortRef.current?.abort(new Error('UNMOUNTED'));
+      arrivalAbortRef.current?.abort(new Error('UNMOUNTED'));
+      signalAbortRef.current?.abort(new Error('UNMOUNTED'));
+    };
+  }, []);
+
+  // Viewport handler from BundangMap: accumulates nearby stations + fetches signals when zoom >= 15
+  const handleViewportChange = useCallback((viewport) => {
+    if (!viewport?.center) return;
+    latestViewportRef.current = viewport;
+    const { center, zoom, bounds } = viewport;
+
+    if (nearbyAbortRef.current) {
+      nearbyAbortRef.current.abort(new Error('VIEWPORT_CHANGED'));
+    }
+    const nearbyController = new AbortController();
+    nearbyAbortRef.current = nearbyController;
+    const nearbySeq = ++nearbySeqRef.current;
+
+    loadNearbyStations(
+      { lat: center.lat, lng: center.lng, bounds },
+      { signal: nearbyController.signal }
+    )
+      .then((res) => {
+        if (nearbySeq !== nearbySeqRef.current || nearbyController.signal.aborted) return;
+        setNearbyStations((prev) => mergeStationCache(prev, res.stations));
+        setNearbyStatus(res.status);
+        setNearbyReason(res.reason);
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+      });
+
+    if (Number(zoom) >= SIGNAL_MIN_ZOOM) {
+      setIsSignalsZoomActive(true);
+      if (signalAbortRef.current) {
+        signalAbortRef.current.abort(new Error('VIEWPORT_CHANGED'));
+      }
+      const sigController = new AbortController();
+      signalAbortRef.current = sigController;
+      const sigSeq = ++signalSeqRef.current;
+
+      loadTrafficSignals(
+        { lat: center.lat, lng: center.lng, zoom, bounds },
+        { signal: sigController.signal }
+      )
+        .then((res) => {
+          if (sigSeq !== signalSeqRef.current || sigController.signal.aborted) return;
+          setSignals(res.signals || []);
+        })
+        .catch((err) => {
+          if (isAbortError(err)) return;
+        });
+    } else {
+      setIsSignalsZoomActive(false);
+      if (signalAbortRef.current) {
+        signalAbortRef.current.abort(new Error('VIEWPORT_CHANGED'));
+      }
+      setSignals([]);
+    }
+  }, []);
+
+  // Poll traffic signals every 6 seconds while zoom >= 15
+  useEffect(() => {
+    if (!isSignalsZoomActive) return undefined;
+
+    const timerId = setInterval(() => {
+      const vp = latestViewportRef.current;
+      if (!vp?.center || Number(vp.zoom) < SIGNAL_MIN_ZOOM) return;
+
+      const sigController = new AbortController();
+      signalAbortRef.current?.abort(new Error('VIEWPORT_CHANGED'));
+      signalAbortRef.current = sigController;
+      const sigSeq = ++signalSeqRef.current;
+
+      loadTrafficSignals(
+        { lat: vp.center.lat, lng: vp.center.lng, zoom: vp.zoom, bounds: vp.bounds },
+        { signal: sigController.signal }
+      )
+        .then((res) => {
+          if (sigSeq !== signalSeqRef.current || sigController.signal.aborted) return;
+          setSignals(res.signals || []);
+        })
+        .catch((err) => {
+          if (isAbortError(err)) return;
+        });
+    }, SIGNAL_POLL_INTERVAL_MS);
+
+    return () => clearInterval(timerId);
+  }, [isSignalsZoomActive]);
+
+  // Background 10s approach alert watcher across all active watches regardless of current viewMode
+  const activeWatchList = useMemo(
+    () => Object.values(watchMap).filter((w) => w && !w.completed),
+    [watchMap]
+  );
+
+  useEffect(() => {
+    if (activeWatchList.length === 0) return undefined;
+
+    const timerId = setInterval(async () => {
+      const watchesByStation = new Map();
+      for (const w of Object.values(watchMapRef.current)) {
+        if (!w || w.completed || !w.stationId) continue;
+        if (!watchesByStation.has(w.stationId)) {
+          watchesByStation.set(w.stationId, w);
+        }
+      }
+
+      for (const [stationId, sampleWatch] of watchesByStation.entries()) {
+        try {
+          const res = await loadStationArrivals({
+            stationId,
+            stationName: sampleWatch.stationName,
+            mobileNo: sampleWatch.mobileNo || '',
+          });
+          evaluateWatchesAgainstArrivals(res.arrivals, stationId);
+        } catch {
+          // Non-fatal background check; retries next cycle
+        }
+      }
+    }, WATCH_BG_POLL_INTERVAL_MS);
+
+    return () => clearInterval(timerId);
+  }, [activeWatchList.length, evaluateWatchesAgainstArrivals]);
+
+  // Enter STATION mode (from map pin click or search dropdown)
+  const enterStationMode = useCallback(
+    (station) => {
+      if (!station?.stationId) return;
+
+      routeAbortRef.current?.abort(new Error('STATION_CHANGED'));
+      locationAbortRef.current?.abort(new Error('STATION_CHANGED'));
+
+      setViewMode('STATION');
+      viewModeRef.current = 'STATION';
+
+      setRoute(null);
+      routeRef.current = null;
+      setStations([]);
+      setPolyline([]);
+      setBuses([]);
+      setIsLoadingRoute(false);
+
+      setSelectedStation(station);
+      selectedStationRef.current = station;
+      setOriginStation(station);
+      originStationRef.current = station;
+
+      if (
+        Number.isFinite(Number(station.position?.lat)) &&
+        Number.isFinite(Number(station.position?.lng))
+      ) {
+        setNearbyStations((prev) => mergeStationCache(prev, [station]));
+      }
+
+      setOverviewStatus(DATA_STATUS.LIVE);
+      setOverviewReason(null);
+
+      fetchArrivalsForStation(station, null, { updateClosestBuses: true });
+    },
+    [fetchArrivalsForStation]
+  );
+
+  // Enter ROUTE mode (from clicking route badge/card in STATION mode or searching route)
+  const loadRouteBundle = useCallback(
+    async (targetRouteId) => {
+      const normalizedId = String(targetRouteId || '').trim();
+      if (!normalizedId) return;
+
+      const rememberedOrigin =
+        viewModeRef.current === 'STATION'
+          ? selectedStationRef.current
+          : originStationRef.current;
+
+      routeAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
+      locationAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
+      arrivalAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
 
       const controller = new AbortController();
       routeAbortRef.current = controller;
@@ -141,6 +481,11 @@ export default function App() {
       const routeSeq = ++routeSeqRef.current;
       const locationSeq = ++locationSeqRef.current;
       arrivalSeqRef.current += 1;
+
+      setViewMode('ROUTE');
+      viewModeRef.current = 'ROUTE';
+      setOriginStation(rememberedOrigin || null);
+      originStationRef.current = rememberedOrigin || null;
 
       setIsLoadingRoute(true);
       setIsRefreshing(true);
@@ -159,30 +504,45 @@ export default function App() {
         const resolvedRoute = overviewRes.route;
         const resolvedRouteId = resolvedRoute?.routeId || normalizedId;
         const resolvedStations = overviewRes.stations || [];
-        const defaultStation =
-          overviewRes.defaultStation || pickDefaultStation(resolvedStations);
 
-        activeRouteIdRef.current = resolvedRouteId;
-        selectedStationRef.current = defaultStation;
+        const matchedOriginOnRoute = rememberedOrigin?.stationId
+          ? resolvedStations.find((s) => s.stationId === rememberedOrigin.stationId)
+          : null;
+        const targetStation =
+          matchedOriginOnRoute ||
+          overviewRes.defaultStation ||
+          pickDefaultStation(resolvedStations);
 
         setRoute(resolvedRoute);
+        routeRef.current = resolvedRoute;
         setStations(resolvedStations);
         setPolyline(overviewRes.polyline || []);
         setOverviewStatus(overviewRes.status);
         setOverviewReason(overviewRes.reason);
 
         if (locationSeq === locationSeqRef.current) {
-          setBuses(locationsRes.buses || []);
+          const { buses: speedEnriched, nextSnapshots } = estimateBusSpeeds({
+            buses: locationsRes.buses || [],
+            prevSnapshots: speedSnapshotsRef.current,
+            nowIso: locationsRes.fetchedAt,
+          });
+          speedSnapshotsRef.current = nextSnapshots;
+          setBuses(speedEnriched);
           setLocationsStatus(locationsRes.status);
           setLocationsReason(locationsRes.reason);
         }
 
-        setSelectedStation(defaultStation);
-        setLastUpdatedAt(locationsRes.fetchedAt || overviewRes.fetchedAt || new Date().toISOString());
+        setSelectedStation(targetStation || null);
+        selectedStationRef.current = targetStation || null;
+        setLastUpdatedAt(
+          locationsRes.fetchedAt || overviewRes.fetchedAt || new Date().toISOString()
+        );
         setIsLoadingRoute(false);
 
-        if (defaultStation?.stationId) {
-          await fetchArrivalsForStation(defaultStation, resolvedRouteId);
+        if (targetStation?.stationId) {
+          await fetchArrivalsForStation(targetStation, resolvedRouteId, {
+            updateClosestBuses: false,
+          });
         } else {
           setArrivals([]);
           setArrivalsStatus(DATA_STATUS.NO_BUSES);
@@ -200,16 +560,6 @@ export default function App() {
     [fetchArrivalsForStation]
   );
 
-  useEffect(() => {
-    loadRouteBundle(DEFAULT_ROUTE_ID);
-
-    return () => {
-      routeAbortRef.current?.abort(new Error('UNMOUNTED'));
-      locationAbortRef.current?.abort(new Error('UNMOUNTED'));
-      arrivalAbortRef.current?.abort(new Error('UNMOUNTED'));
-    };
-  }, [loadRouteBundle]);
-
   const handleSelectRoute = useCallback(
     (nextRouteId) => {
       if (!nextRouteId) return;
@@ -219,126 +569,292 @@ export default function App() {
   );
 
   const handleSelectStation = useCallback(
-    (station) => {
+    (station, source = 'map') => {
       if (!station?.stationId) return;
-      setSelectedStation(station);
-      selectedStationRef.current = station;
-      fetchArrivalsForStation(station, activeRouteIdRef.current);
+      if (source === 'route-stop' && viewModeRef.current === 'ROUTE' && routeRef.current?.routeId) {
+        setSelectedStation(station);
+        selectedStationRef.current = station;
+        fetchArrivalsForStation(station, routeRef.current.routeId, {
+          updateClosestBuses: false,
+        });
+        return;
+      }
+      enterStationMode(station);
     },
-    [fetchArrivalsForStation]
+    [enterStationMode, fetchArrivalsForStation]
   );
+
+  const handleBackToStation = useCallback(() => {
+    const backStop = originStationRef.current || selectedStationRef.current;
+    if (backStop?.stationId) {
+      enterStationMode(backStop);
+    }
+  }, [enterStationMode]);
+
+  const handleClearSelection = useCallback(() => {
+    routeAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
+    locationAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
+    arrivalAbortRef.current?.abort(new Error('STATION_CHANGED'));
+
+    setViewMode('IDLE');
+    viewModeRef.current = 'IDLE';
+    setRoute(null);
+    routeRef.current = null;
+    setStations([]);
+    setPolyline([]);
+    setBuses([]);
+    setSelectedStation(null);
+    selectedStationRef.current = null;
+    setOriginStation(null);
+    originStationRef.current = null;
+    setArrivals([]);
+    setIsLoadingRoute(false);
+    setIsRefreshing(false);
+  }, []);
 
   const handleRefresh = useCallback(async () => {
     if (refreshInFlightRef.current || isLoadingRoute) return;
 
-    const currentRouteId = activeRouteIdRef.current;
+    const currentMode = viewModeRef.current;
     const currentStation = selectedStationRef.current;
-    if (!currentRouteId) return;
+    const currentRoute = routeRef.current;
+
+    if (currentMode === 'IDLE') return;
 
     refreshInFlightRef.current = true;
     setIsRefreshing(true);
 
-    const routeSeqAtStart = routeSeqRef.current;
-    const locationSeqAtStart = ++locationSeqRef.current;
-    const arrivalSeqAtStart = ++arrivalSeqRef.current;
-
-    if (locationAbortRef.current && locationAbortRef.current !== routeAbortRef.current) {
-      locationAbortRef.current.abort(new Error('MANUAL_REFRESH'));
-    }
-    if (arrivalAbortRef.current) {
-      arrivalAbortRef.current.abort(new Error('MANUAL_REFRESH'));
-    }
-    const locController = new AbortController();
-    const arrController = new AbortController();
-    locationAbortRef.current = locController;
-    arrivalAbortRef.current = arrController;
-
     try {
-      const locationPromise = loadRouteLocations(currentRouteId, {
-        signal: locController.signal,
-      }).catch((err) => {
-        if (isAbortError(err)) return null;
-        throw err;
-      });
-      const arrivalPromise = currentStation?.stationId
-        ? loadStationArrivals(
-            {
-              stationId: currentStation.stationId,
-              routeId: currentRouteId,
-              stationName: currentStation.stationName,
-              mobileNo: currentStation.mobileNo,
-            },
-            { signal: arrController.signal }
-          ).catch((err) => {
-            if (isAbortError(err)) return null;
-            throw err;
-          })
-        : Promise.resolve(null);
+      if (currentMode === 'STATION' && currentStation?.stationId) {
+        const arrController = new AbortController();
+        arrivalAbortRef.current?.abort(new Error('MANUAL_REFRESH'));
+        arrivalAbortRef.current = arrController;
+        const arrSeq = ++arrivalSeqRef.current;
 
-      const [locationsRes, arrivalsRes] = await Promise.all([
-        locationPromise,
-        arrivalPromise,
-      ]);
+        const arrivalsRes = await loadStationArrivals(
+          {
+            stationId: currentStation.stationId,
+            routeId: null,
+            stationName: currentStation.stationName,
+            mobileNo: currentStation.stationNo || currentStation.mobileNo || '',
+          },
+          { signal: arrController.signal }
+        );
 
-      if (
-        locationsRes &&
-        !locController.signal.aborted &&
-        routeSeqAtStart === routeSeqRef.current &&
-        locationSeqAtStart === locationSeqRef.current
-      ) {
-        setBuses(locationsRes.buses || []);
-        setLocationsStatus(locationsRes.status);
-        setLocationsReason(locationsRes.reason);
-      }
+        if (arrSeq !== arrivalSeqRef.current || arrController.signal.aborted) return;
 
-      if (
-        arrivalsRes &&
-        !arrController.signal.aborted &&
-        arrivalSeqAtStart === arrivalSeqRef.current
-      ) {
         setArrivals(arrivalsRes.arrivals || []);
         setArrivalsStatus(arrivalsRes.status);
         setArrivalsReason(arrivalsRes.reason);
+
+        const rawClosest = extractClosestBusesFromArrivals(arrivalsRes.arrivals || []);
+        const { buses: speedEnriched, nextSnapshots } = estimateBusSpeeds({
+          buses: rawClosest,
+          prevSnapshots: speedSnapshotsRef.current,
+          nowIso: arrivalsRes.fetchedAt,
+        });
+        speedSnapshotsRef.current = nextSnapshots;
+        setBuses(speedEnriched);
+        setLocationsStatus(arrivalsRes.status);
+        setLocationsReason(arrivalsRes.reason);
+        setLastUpdatedAt(arrivalsRes.fetchedAt || new Date().toISOString());
+
+        evaluateWatchesAgainstArrivals(arrivalsRes.arrivals || [], currentStation.stationId);
+        return;
       }
 
-      if (locationsRes || arrivalsRes) {
-        setLastUpdatedAt(
-          arrivalsRes?.fetchedAt || locationsRes?.fetchedAt || new Date().toISOString()
-        );
+      if (currentMode === 'ROUTE' && currentRoute?.routeId) {
+        const routeSeqAtStart = routeSeqRef.current;
+        const locationSeqAtStart = ++locationSeqRef.current;
+        const arrivalSeqAtStart = ++arrivalSeqRef.current;
+
+        if (locationAbortRef.current && locationAbortRef.current !== routeAbortRef.current) {
+          locationAbortRef.current.abort(new Error('MANUAL_REFRESH'));
+        }
+        arrivalAbortRef.current?.abort(new Error('MANUAL_REFRESH'));
+
+        const locController = new AbortController();
+        const arrController = new AbortController();
+        locationAbortRef.current = locController;
+        arrivalAbortRef.current = arrController;
+
+        const [locationsRes, arrivalsRes] = await Promise.all([
+          loadRouteLocations(currentRoute.routeId, { signal: locController.signal }).catch(
+            (err) => {
+              if (isAbortError(err)) return null;
+              throw err;
+            }
+          ),
+          currentStation?.stationId
+            ? loadStationArrivals(
+                {
+                  stationId: currentStation.stationId,
+                  routeId: currentRoute.routeId,
+                  stationName: currentStation.stationName,
+                  mobileNo: currentStation.stationNo || currentStation.mobileNo || '',
+                },
+                { signal: arrController.signal }
+              ).catch((err) => {
+                if (isAbortError(err)) return null;
+                throw err;
+              })
+            : Promise.resolve(null),
+        ]);
+
+        if (
+          locationsRes &&
+          !locController.signal.aborted &&
+          routeSeqAtStart === routeSeqRef.current &&
+          locationSeqAtStart === locationSeqRef.current
+        ) {
+          const { buses: speedEnriched, nextSnapshots } = estimateBusSpeeds({
+            buses: locationsRes.buses || [],
+            prevSnapshots: speedSnapshotsRef.current,
+            nowIso: locationsRes.fetchedAt,
+          });
+          speedSnapshotsRef.current = nextSnapshots;
+          setBuses(speedEnriched);
+          setLocationsStatus(locationsRes.status);
+          setLocationsReason(locationsRes.reason);
+        }
+
+        if (
+          arrivalsRes &&
+          !arrController.signal.aborted &&
+          arrivalSeqAtStart === arrivalSeqRef.current
+        ) {
+          setArrivals(arrivalsRes.arrivals || []);
+          setArrivalsStatus(arrivalsRes.status);
+          setArrivalsReason(arrivalsRes.reason);
+          evaluateWatchesAgainstArrivals(arrivalsRes.arrivals || [], currentStation?.stationId);
+        }
+
+        if (locationsRes || arrivalsRes) {
+          setLastUpdatedAt(
+            arrivalsRes?.fetchedAt || locationsRes?.fetchedAt || new Date().toISOString()
+          );
+        }
       }
     } catch (error) {
       if (isAbortError(error)) return;
     } finally {
       refreshInFlightRef.current = false;
-      if (arrivalSeqAtStart === arrivalSeqRef.current) {
-        setIsRefreshing(false);
-      }
+      setIsRefreshing(false);
     }
-  }, [isLoadingRoute]);
+  }, [isLoadingRoute, evaluateWatchesAgainstArrivals]);
 
-  const bundleStatus = useMemo(
-    () =>
-      resolveBundleStatus({
-        overviewStatus,
-        locationsStatus,
-        arrivalsStatus,
-      }),
-    [overviewStatus, locationsStatus, arrivalsStatus]
+  const handleToggleWatch = useCallback(
+    (arrival) => {
+      if (!arrival?.stationId || !arrival?.routeId) return;
+      const key = `${arrival.stationId}:${arrival.routeId}`;
+      const existing = watchMapRef.current[key];
+
+      if (existing && !existing.completed) {
+        const next = { ...watchMapRef.current };
+        delete next[key];
+        watchMapRef.current = next;
+        setWatchMap(next);
+        return;
+      }
+
+      requestBrowserNotificationPermission().catch(() => {});
+
+      const newWatch = {
+        stationId: arrival.stationId,
+        stationName: arrival.stationName || selectedStationRef.current?.stationName || '선택 정류소',
+        mobileNo: arrival.mobileNo || selectedStationRef.current?.mobileNo || '',
+        position: selectedStationRef.current?.position || null,
+        routeId: arrival.routeId,
+        routeName: arrival.routeName || '',
+        routeType: arrival.routeType || 'REGULAR',
+        vehicleNo: arrival.firstBus?.vehicleNo || null,
+        lastNotifiedStops: Infinity,
+        completed: false,
+      };
+
+      const nextMap = {
+        ...watchMapRef.current,
+        [key]: newWatch,
+      };
+      watchMapRef.current = nextMap;
+      setWatchMap(nextMap);
+
+      evaluateWatchesAgainstArrivals([arrival], arrival.stationId);
+    },
+    [evaluateWatchesAgainstArrivals]
   );
+
+  const handleRemoveWatch = useCallback((watch) => {
+    if (!watch?.stationId || !watch?.routeId) return;
+    const key = `${watch.stationId}:${watch.routeId}`;
+    const next = { ...watchMapRef.current };
+    delete next[key];
+    watchMapRef.current = next;
+    setWatchMap(next);
+  }, []);
+
+  const handleSelectWatchedStation = useCallback(
+    (watch) => {
+      if (!watch?.stationId) return;
+      const matched =
+        nearbyStations.find((s) => s.stationId === watch.stationId) || {
+          stationId: watch.stationId,
+          stationName: watch.stationName,
+          mobileNo: watch.mobileNo || '',
+          position: watch.position || null,
+        };
+      enterStationMode(matched);
+    },
+    [nearbyStations, enterStationMode]
+  );
+
+  const handleSelectAlertToast = useCallback(
+    (alert) => {
+      if (!alert?.stationId) return;
+      const matched =
+        nearbyStations.find((s) => s.stationId === alert.stationId) || {
+          stationId: alert.stationId,
+          stationName: alert.stationName,
+          mobileNo: '',
+        };
+      enterStationMode(matched);
+    },
+    [nearbyStations, enterStationMode]
+  );
+
+  const bundleStatus = useMemo(() => {
+    if (viewMode === 'IDLE') {
+      return nearbyStatus;
+    }
+    if (viewMode === 'STATION') {
+      return arrivalsStatus;
+    }
+    return resolveBundleStatus({
+      overviewStatus,
+      locationsStatus,
+      arrivalsStatus,
+    });
+  }, [viewMode, nearbyStatus, overviewStatus, locationsStatus, arrivalsStatus]);
 
   const bundleMeta = useMemo(
     () =>
       getStatusMeta(
         bundleStatus,
-        overviewReason || locationsReason || arrivalsReason || null
+        (viewMode === 'IDLE'
+          ? nearbyReason
+          : overviewReason || locationsReason || arrivalsReason) || null
       ),
-    [bundleStatus, overviewReason, locationsReason, arrivalsReason]
+    [bundleStatus, viewMode, nearbyReason, overviewReason, locationsReason, arrivalsReason]
   );
 
   const panelStatus =
-    overviewStatus === DATA_STATUS.FALLBACK ? DATA_STATUS.FALLBACK : arrivalsStatus;
+    viewMode === 'ROUTE' && overviewStatus === DATA_STATUS.FALLBACK
+      ? DATA_STATUS.FALLBACK
+      : arrivalsStatus;
   const panelReason =
-    overviewStatus === DATA_STATUS.FALLBACK ? overviewReason : arrivalsReason;
+    viewMode === 'ROUTE' && overviewStatus === DATA_STATUS.FALLBACK
+      ? overviewReason
+      : arrivalsReason;
 
   const headerBadgeCls =
     HEADER_BADGE_CLASSES[bundleMeta.badgeTone] || HEADER_BADGE_CLASSES.slate;
@@ -359,6 +875,7 @@ export default function App() {
                 <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
                   분당 버스 알리미
                 </h1>
+                <CanaryBadge />
                 <span
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
                   title={bundleMeta.description}
@@ -368,72 +885,110 @@ export default function App() {
                 </span>
               </div>
               <p className="text-xs text-emerald-100/90 truncate mt-0.5">
-                성남·분당 실시간 노선·도착 대시보드
+                성남시 17개 운수사 실시간 탐색 · 속력 추정 · 3→2→1정거장 접근 알림
               </p>
             </div>
           </div>
 
-          {/* 선택 노선/정류소 요약 및 수동 새로고침 */}
+          {/* 현재 모드 요약 및 새로고침 */}
           <div className="flex items-center gap-2 sm:gap-3 ml-auto">
             <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-800/60 border border-emerald-500/30 text-xs">
-              <span className="font-bold text-white px-2 py-0.5 rounded-md bg-emerald-600">
-                {route?.routeName || '380'}번
-              </span>
-              <MapPin className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
-              <span className="font-medium text-emerald-50 max-w-[180px] truncate">
-                {selectedStation?.stationName || '정류소 선택 중'}
-              </span>
-              {selectedStation?.mobileNo && (
-                <span className="font-mono text-[11px] text-emerald-200">
-                  ({selectedStation.mobileNo})
+              {viewMode === 'IDLE' ? (
+                <span className="font-medium text-emerald-100">
+                  정류장 또는 노선을 선택하세요
                 </span>
+              ) : viewMode === 'STATION' ? (
+                <>
+                  <MapPin className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
+                  <span className="font-semibold text-white max-w-[200px] truncate">
+                    {selectedStation?.stationName}
+                  </span>
+                  {selectedStation?.mobileNo && (
+                    <span className="font-mono text-[11px] text-emerald-200">
+                      ({selectedStation.mobileNo})
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="font-bold text-white px-2 py-0.5 rounded-md bg-emerald-600">
+                    {route?.routeName || '...'}번
+                  </span>
+                  <MapPin className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
+                  <span className="font-medium text-emerald-50 max-w-[180px] truncate">
+                    {selectedStation?.stationName || '정류소'}
+                  </span>
+                </>
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={isRefreshing || isLoadingRoute}
-              aria-label="전체 실시간 위치 및 도착 정보 새로고침"
-              className="h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 disabled:opacity-55 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>새로고침</span>
-            </button>
+            {viewMode !== 'IDLE' && (
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing || isLoadingRoute}
+                aria-label="실시간 위치 및 도착 정보 새로고침"
+                className="h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 disabled:opacity-55 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>새로고침</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {/* 반응형 대시보드 본문 (모바일: 검색→지도→도착→AI / PC: 좌측 지도 + 우측 3단 패널) */}
+      {/* 실시간 승차 접근 알림 토스트 배너 (3전 -> 2전 -> 1전) */}
+      {alertToasts.length > 0 && (
+        <div className="w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-3">
+          <AlertToastBanner
+            alerts={alertToasts}
+            onDismiss={(id) =>
+              setAlertToasts((prev) => prev.filter((item) => item.id !== id))
+            }
+            onDismissAll={() => setAlertToasts([])}
+            onSelectAlert={handleSelectAlertToast}
+          />
+        </div>
+      )}
+
+      {/* 반응형 3단계 대시보드 본문 */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
-          {/* 1. 노선 검색 & 정류소 빠른 선택 (모바일 1번, PC 우측 상단) */}
+          {/* 1. 노선·정류장 통합 검색바 (IDLE/STATION에서는 콤팩트, ROUTE에서는 상세 펼침) */}
           <div className="lg:col-start-8 lg:col-span-5 lg:row-start-1">
             <RouteSearchBar
+              viewMode={viewMode}
               route={route}
               stations={stations}
               buses={buses}
               selectedStationId={selectedStation?.stationId || null}
               onSelectRoute={handleSelectRoute}
               onSelectStation={handleSelectStation}
+              onBackToStation={handleBackToStation}
+              onClearSelection={handleClearSelection}
+              canReturnToStation={Boolean(originStation?.stationId)}
               dataStatus={bundleStatus}
               isLoadingRoute={isLoadingRoute}
             />
           </div>
 
-          {/* 2. 대화형 분당 지도 (모바일 2번 min-h-[360px], PC 좌측 스티키) */}
+          {/* 2. 카카오버스형 3단계 대화형 지도 */}
           <div className="lg:col-start-1 lg:col-span-7 lg:row-start-1 lg:row-span-3 lg:h-full">
             <div className="lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[calc(100dvh-7.5rem)] lg:min-h-[580px] lg:max-h-[840px]">
               <BundangMap
-                route={route}
-                stations={stations}
-                polyline={polyline}
-                buses={buses}
+                viewMode={viewMode}
+                nearbyStations={nearbyStations}
+                route={viewMode === 'ROUTE' ? route : null}
+                stations={viewMode === 'ROUTE' ? stations : []}
+                polyline={viewMode === 'ROUTE' ? polyline : []}
+                buses={viewMode === 'IDLE' ? [] : buses}
                 selectedStationId={selectedStation?.stationId || null}
-                onSelectStation={handleSelectStation}
+                onSelectStation={(st) => handleSelectStation(st, 'map')}
+                onViewportChange={handleViewportChange}
                 signals={signals}
                 incidents={incidents}
                 dataStatus={bundleStatus}
@@ -442,38 +997,83 @@ export default function App() {
             </div>
           </div>
 
-          {/* 3. 선택 정류소 실시간 도착 카드 & 15초 자동 갱신 (모바일 3번, PC 우측 중단) */}
+          {/* 3. IDLE 기본 메뉴 OR STATION/ROUTE 도착 패널 */}
           <div className="lg:col-start-8 lg:col-span-5 lg:row-start-2">
-            <StationArrivalPanel
-              selectedStation={selectedStation}
-              selectedRouteId={route?.routeId || DEFAULT_ROUTE_ID}
-              arrivals={arrivals}
-              signals={signals}
-              incidents={incidents}
-              dataStatus={panelStatus}
-              statusReason={panelReason}
-              lastUpdatedAt={lastUpdatedAt}
-              isRefreshing={isRefreshing}
-              onRefresh={handleRefresh}
-              onSelectRoute={handleSelectRoute}
-              autoRefreshIntervalSec={15}
-            />
+            {viewMode === 'IDLE' ? (
+              <IdleMenuPanel
+                watchEntries={Object.values(watchMap)}
+                onRemoveWatch={handleRemoveWatch}
+                onSelectWatchedStation={handleSelectWatchedStation}
+                nearbyStationCount={nearbyStations.length}
+              />
+            ) : (
+              <StationArrivalPanel
+                viewMode={viewMode}
+                selectedStation={selectedStation}
+                selectedRouteId={route?.routeId || null}
+                arrivals={arrivals}
+                buses={buses}
+                signals={signals}
+                incidents={incidents}
+                dataStatus={panelStatus}
+                statusReason={panelReason}
+                lastUpdatedAt={lastUpdatedAt}
+                isRefreshing={isRefreshing}
+                onRefresh={handleRefresh}
+                onSelectRoute={handleSelectRoute}
+                onBackToStation={handleBackToStation}
+                onClearSelection={handleClearSelection}
+                canReturnToStation={Boolean(originStation?.stationId)}
+                watchMap={watchMap}
+                onToggleWatch={handleToggleWatch}
+                autoRefreshIntervalSec={15}
+              />
+            )}
           </div>
 
-          {/* 4. 4단계 AI 교통 비서 예약 패널 (모바일 4번, PC 우측 하단) */}
+          {/* 4. 접을 수 있는 실험실 AI 교통 비서 예약 패널 */}
           <div className="lg:col-start-8 lg:col-span-5 lg:row-start-3">
-            <AgentPlaceholderPanel
-              selectedStation={selectedStation}
-              route={route}
-              arrivals={arrivals}
-            />
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsAgentExpanded((prev) => !prev)}
+                aria-expanded={isAgentExpanded}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bot className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-bold text-slate-800 truncate">
+                    실험실 AI 교통 비서 예약 안내
+                  </span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                    4단계 예정
+                  </span>
+                </div>
+                {isAgentExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+
+              {isAgentExpanded && (
+                <div className="border-t border-slate-100">
+                  <AgentPlaceholderPanel
+                    selectedStation={selectedStation}
+                    route={route}
+                    arrivals={arrivals}
+                    className="border-0 shadow-none rounded-none"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </main>
 
       {/* 하단 푸터 */}
       <footer className="bg-white border-t border-slate-200/80 px-4 py-3 text-center text-[11px] text-slate-400 safe-bottom">
-        동아리 최종 프로젝트 · 분당 버스 알리미 (GBIS 서버리스 프록시 · MapLibre GL JS · 순수 계산 엔진)
+        동아리 최종 프로젝트 · 분당 버스 알리미 Canary (성남 17개 운수사 · MapLibre GL JS · 순수 계산 엔진)
       </footer>
     </div>
   );

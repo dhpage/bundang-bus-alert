@@ -1,5 +1,6 @@
 import {
   DEFAULT_CACHE_TTL_MS,
+  ROUTE_META_CACHE_TTL_MS,
   cacheRouteMeta,
   cacheStationMeta,
   fetchGbisOperation,
@@ -24,9 +25,9 @@ const ROUTE_TYPE_MAP = {
   '41': { routeType: 'EXPRESS', defaultLabel: '고속형시외버스' },
   '42': { routeType: 'EXPRESS', defaultLabel: '좌석형시외버스' },
   '43': { routeType: 'REGULAR', defaultLabel: '일반형시외버스' },
-  '51': { routeType: 'OTHER', defaultLabel: '리무진공항버스' },
-  '52': { routeType: 'OTHER', defaultLabel: '좌석형공항버스' },
-  '53': { routeType: 'OTHER', defaultLabel: '일반형공항버스' },
+  '51': { routeType: 'AIRPORT', defaultLabel: '리무진공항버스' },
+  '52': { routeType: 'AIRPORT', defaultLabel: '좌석형공항버스' },
+  '53': { routeType: 'AIRPORT', defaultLabel: '일반형공항버스' },
 };
 
 const CROWDING_MAP = {
@@ -88,6 +89,9 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
     };
   }
 
+  if (labelFromApi.includes('공항')) {
+    return { routeType: 'AIRPORT', routeTypeLabel: labelFromApi };
+  }
   if (labelFromApi.includes('마을')) {
     return { routeType: 'VILLAGE', routeTypeLabel: labelFromApi };
   }
@@ -374,7 +378,7 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
       operation: 'getBusRouteInfoItemv2',
       params: { routeId: cleanId },
       listKey: 'busRouteInfoItem',
-      cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+      cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
       ...deps,
     }),
     fetchGbisOperation({
@@ -382,7 +386,7 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
       operation: 'getBusRouteStationListv2',
       params: { routeId: cleanId },
       listKey: 'busRouteStationList',
-      cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+      cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
       ...deps,
     }),
   ]);
@@ -413,6 +417,60 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
   }
 
   return bundle;
+}
+
+/**
+ * Computes forward bearing at matchedIndex along a sorted station array.
+ */
+export function computeStationBearing(stations = [], matchedIndex = -1, basePos = null) {
+  if (!hasValidPosition(basePos) || matchedIndex < 0 || matchedIndex >= stations.length) {
+    return 0;
+  }
+
+  for (let i = matchedIndex + 1; i < stations.length; i += 1) {
+    const cand = stations[i]?.position;
+    if (hasValidPosition(cand) && (cand.lat !== basePos.lat || cand.lng !== basePos.lng)) {
+      return calculateBearing(basePos, cand);
+    }
+  }
+
+  for (let i = matchedIndex - 1; i >= 0; i -= 1) {
+    const cand = stations[i]?.position;
+    if (hasValidPosition(cand) && (cand.lat !== basePos.lat || cand.lng !== basePos.lng)) {
+      return calculateBearing(cand, basePos);
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Normalizes getBusStationAroundListv2 / getBusStationListv2 items into station DTOs.
+ */
+export function normalizeStationList(rawStations = []) {
+  const seen = new Set();
+  const result = [];
+
+  for (const item of rawStations) {
+    const stationId = cleanStr(item.stationId);
+    if (!stationId || seen.has(stationId)) continue;
+    const lat = toFiniteCoord(item.y);
+    const lng = toFiniteCoord(item.x);
+    if (lat === null || lng === null) continue;
+
+    seen.add(stationId);
+    const normalized = {
+      stationId,
+      stationName: cleanStr(item.stationName),
+      mobileNo: cleanStr(item.mobileNo),
+      regionName: cleanStr(item.regionName),
+      position: { lat, lng },
+    };
+    cacheStationMeta(normalized);
+    result.push(normalized);
+  }
+
+  return result;
 }
 
 /**
@@ -449,30 +507,9 @@ export function normalizeBusLocations(
         : matchedStation?.position ?? { lat: null, lng: null };
 
     let bearing = toOptionalInt(item.bearing);
-    if (bearing === null && hasValidPosition(basePos) && matchedIndex >= 0) {
-      let targetForward = null;
-      for (let i = matchedIndex + 1; i < stations.length; i += 1) {
-        const cand = stations[i]?.position;
-        if (hasValidPosition(cand) && (cand.lat !== basePos.lat || cand.lng !== basePos.lng)) {
-          targetForward = cand;
-          break;
-        }
-      }
-      if (targetForward) {
-        bearing = calculateBearing(basePos, targetForward);
-      } else {
-        let targetBackward = null;
-        for (let i = matchedIndex - 1; i >= 0; i -= 1) {
-          const cand = stations[i]?.position;
-          if (hasValidPosition(cand) && (cand.lat !== basePos.lat || cand.lng !== basePos.lng)) {
-            targetBackward = cand;
-            break;
-          }
-        }
-        bearing = targetBackward ? calculateBearing(targetBackward, basePos) : 0;
-      }
+    if (bearing === null) {
+      bearing = computeStationBearing(stations, matchedIndex, basePos);
     }
-    if (bearing === null) bearing = 0;
 
     const rawSpeed = toOptionalInt(item.speedKmh ?? item.speed);
     const resolvedRouteName = cleanStr(item.routeName) || routeInfo?.routeName || '';
@@ -509,7 +546,11 @@ export function normalizeBusLocations(
   });
 }
 
-function normalizeArrivalBusSlot(item, suffix, stationsBySeq) {
+function normalizeArrivalBusSlot(
+  item,
+  suffix,
+  { staOrder = null, routeMeta = null, includePosition = false } = {}
+) {
   const secVal = toOptionalInt(item[`predictTimeSec${suffix}`]);
   const minVal = toOptionalInt(item[`predictTime${suffix}`]);
   const stopsAway = toOptionalInt(item[`locationNo${suffix}`]);
@@ -532,16 +573,28 @@ function normalizeArrivalBusSlot(item, suffix, stationsBySeq) {
     rawEtaSec = minVal * 60;
   }
 
-  let currentStationName = cleanStr(item[`stationNm${suffix}`] || item[`stationName${suffix}`]);
-  const staOrder = toOptionalInt(item.staOrder);
-  if (!currentStationName && staOrder !== null && stopsAway !== null && stopsAway >= 0 && stationsBySeq) {
-    const targetSeq = staOrder - stopsAway;
-    currentStationName = stationsBySeq.get(targetSeq)?.station?.stationName || '';
-  }
+  const stationsBySeq = routeMeta?.stationsBySeq ?? null;
+  const stations = routeMeta?.stations ?? [];
+  const validStopsAway = stopsAway !== null && stopsAway >= 0 ? stopsAway : null;
+  const currentStationSeq =
+    staOrder !== null && validStopsAway !== null
+      ? Math.max(1, staOrder - validStopsAway)
+      : null;
 
-  return {
+  const matchedEntry =
+    currentStationSeq !== null && stationsBySeq
+      ? stationsBySeq.get(currentStationSeq) ?? null
+      : null;
+  const matchedStation = matchedEntry?.station ?? null;
+
+  const currentStationName =
+    cleanStr(item[`stationNm${suffix}`] || item[`stationName${suffix}`]) ||
+    matchedStation?.stationName ||
+    '';
+
+  const slot = {
     rawEtaSec,
-    stopsAway: stopsAway !== null && stopsAway >= 0 ? stopsAway : null,
+    stopsAway: validStopsAway,
     currentStationName,
     vehicleNo,
     crowding: mapCrowding(item[`crowded${suffix}`]),
@@ -549,6 +602,22 @@ function normalizeArrivalBusSlot(item, suffix, stationsBySeq) {
     isLowFloor: mapIsLowFloor(item[`lowPlate${suffix}`]),
     isLastBus: mapIsLastBus(item[`endBus${suffix}`]),
   };
+
+  if (includePosition) {
+    const pos = matchedStation?.position;
+    slot.currentStationSeq = currentStationSeq;
+    slot.currentStationId = matchedStation?.stationId ?? '';
+    slot.position = hasValidPosition(pos)
+      ? {
+          lat: pos.lat,
+          lng: pos.lng,
+          bearing: computeStationBearing(stations, matchedEntry.index, pos),
+          speedKmh: null,
+        }
+      : null;
+  }
+
+  return slot;
 }
 
 function mapArrivalStatus(flag, firstBus, secondBus) {
@@ -561,7 +630,8 @@ function mapArrivalStatus(flag, firstBus, secondBus) {
 }
 
 /**
- * Normalizes getBusArrivalListv2 items into canonical NormalizedArrival[] (ARCHITECTURE.md §3.3).
+ * Normalizes getBusArrivalListv2 items (or merged arrival+viaRoute records)
+ * into canonical NormalizedArrival[] (ARCHITECTURE.md §3.3).
  */
 export function normalizeArrivals(
   rawArrivals,
@@ -575,19 +645,27 @@ export function normalizeArrivals(
 ) {
   const cachedStation = getCachedStationMeta(stationId);
 
-  return rawArrivals.map((item) => {
-    const resolvedStationId = cleanStr(item.stationId) || cleanStr(stationId);
-    const resolvedRouteId = cleanStr(item.routeId);
+  return rawArrivals.map((entry) => {
+    const item = entry && entry.arrivalItem !== undefined ? entry.arrivalItem || {} : entry || {};
+    const viaItem = entry && entry.viaItem !== undefined ? entry.viaItem : null;
+
+    const resolvedStationId =
+      cleanStr(item.stationId) || cleanStr(viaItem?.stationId) || cleanStr(stationId);
+    const resolvedRouteId = cleanStr(item.routeId) || cleanStr(viaItem?.routeId);
 
     const routeMeta =
       routeBundle && (!routeBundle.routeInfo || routeBundle.routeInfo.routeId === resolvedRouteId)
         ? routeBundle
         : getCachedRouteMeta(resolvedRouteId);
 
-    const staOrder = toOptionalInt(item.staOrder);
+    const matchedById = routeMeta?.stationsById?.get(resolvedStationId)?.station ?? null;
+    const staOrder =
+      toOptionalInt(item.staOrder ?? viaItem?.staOrder) ??
+      matchedById?.stationSeq ??
+      null;
     const matchedStationFromRoute =
       (staOrder !== null ? routeMeta?.stationsBySeq?.get(staOrder)?.station : null) ||
-      routeMeta?.stationsById?.get(resolvedStationId)?.station ||
+      matchedById ||
       null;
 
     const itemCachedStation = getCachedStationMeta(resolvedStationId) || cachedStation;
@@ -606,24 +684,38 @@ export function normalizeArrivals(
       itemCachedStation?.mobileNo ||
       '';
 
-    const routeName = cleanStr(item.routeName) || routeMeta?.routeInfo?.routeName || '';
-    const hasItemRouteType =
-      cleanStr(item.routeTypeCd) !== '' || cleanStr(item.routeTypeName) !== '';
+    const routeName =
+      cleanStr(item.routeName) ||
+      cleanStr(viaItem?.routeName) ||
+      routeMeta?.routeInfo?.routeName ||
+      '';
+
+    const rawTypeCd = item.routeTypeCd ?? viaItem?.routeTypeCd;
+    const rawTypeName = item.routeTypeName ?? viaItem?.routeTypeName;
+    const hasItemRouteType = cleanStr(rawTypeCd) !== '' || cleanStr(rawTypeName) !== '';
     const routeType = hasItemRouteType
-      ? mapRouteType(item.routeTypeCd, item.routeTypeName, routeName).routeType
+      ? mapRouteType(rawTypeCd, rawTypeName, routeName).routeType
       : routeMeta?.routeInfo?.routeType ||
         mapRouteType('', routeMeta?.routeInfo?.routeTypeLabel, routeName).routeType;
 
     const directionText =
-      formatDirectionText(item.routeDestName) ||
+      formatDirectionText(item.routeDestName || viaItem?.routeDestName) ||
       matchedStationFromRoute?.directionText ||
       formatDirectionText(routeMeta?.routeInfo?.endStationName) ||
       '';
 
-    const firstBus = normalizeArrivalBusSlot(item, '1', routeMeta?.stationsBySeq);
-    const secondBus = normalizeArrivalBusSlot(item, '2', routeMeta?.stationsBySeq);
+    const firstBus = normalizeArrivalBusSlot(item, '1', {
+      staOrder,
+      routeMeta,
+      includePosition: true,
+    });
+    const secondBus = normalizeArrivalBusSlot(item, '2', {
+      staOrder,
+      routeMeta,
+      includePosition: false,
+    });
 
-    return {
+    const normalized = {
       arrivalId: `GBIS-${resolvedStationId}-${resolvedRouteId}`,
       provider: 'GBIS',
       stationId: resolvedStationId,
@@ -638,5 +730,12 @@ export function normalizeArrivals(
       secondBus,
       fetchedAt,
     };
+
+    const companyName = cleanStr(routeMeta?.routeInfo?.companyName);
+    if (companyName) {
+      normalized.companyName = companyName;
+    }
+
+    return normalized;
   });
 }

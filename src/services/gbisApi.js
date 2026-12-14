@@ -1,7 +1,7 @@
 /**
- * Frontend serverless API client for Bundang Bus Notifier.
- * Calls ONLY `/.netlify/functions/gbis-*` endpoints and strictly distinguishes:
- *  1. LIVE: ok: true with active route/buses/arrivals
+ * Frontend serverless API client for Bundang Bus Notifier (Canary Stage 2).
+ * Calls ONLY `/.netlify/functions/*` endpoints and strictly distinguishes:
+ *  1. LIVE: ok: true with active route/buses/arrivals/stations
  *  2. NO_BUSES: ok: true with 0 operating buses or no scheduled arrival (no fake buses mixed in)
  *  3. FALLBACK: network/HTTP/non-JSON/ok: false failure -> automatic Bundang mock fallback
  */
@@ -10,11 +10,15 @@ import {
   DEFAULT_ROUTE_ID,
   DEFAULT_STATION_ID,
   getKstIsoString,
+  getMockNearbyStations,
   getMockRouteLocations,
   getMockRouteOverview,
   getMockStationArrivals,
+  getMockTrafficSignals,
   searchMockRoutes,
+  searchMockStations,
 } from './mockBundangData.js';
+import { filterSeongnamCarrierRoutes, isSeongnamStation } from './seongnamCarriers.js';
 
 export { DEFAULT_ROUTE_ID, DEFAULT_STATION_ID, DEFAULT_QUICK_ROUTES } from './mockBundangData.js';
 
@@ -89,6 +93,60 @@ export function resolveBundleStatus({ overviewStatus, locationsStatus, arrivalsS
     return DATA_STATUS.LIVE;
   }
   return DATA_STATUS.LOADING;
+}
+
+/**
+ * Extracts at most 1 closest active bus (firstBus with valid coordinates) per route
+ * from station arrival records so STATION mode displays map markers without extra API calls.
+ */
+export function extractClosestBusesFromArrivals(arrivals = []) {
+  if (!Array.isArray(arrivals) || arrivals.length === 0) return [];
+  const seenRouteIds = new Set();
+  const result = [];
+
+  for (const item of arrivals) {
+    if (!item || item.status !== 'RUNNING' || !item.firstBus) continue;
+    const first = item.firstBus;
+    const lat = Number(first.position?.lat);
+    const lng = Number(first.position?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) continue;
+
+    const routeKey = String(item.routeId || item.routeName || '');
+    if (routeKey && seenRouteIds.has(routeKey)) continue;
+    if (routeKey) seenRouteIds.add(routeKey);
+
+    const vehicleNo = first.vehicleNo || `${item.routeName || 'BUS'}-1`;
+    result.push({
+      busId: `ARR-${item.routeId}-${vehicleNo}`,
+      provider: item.provider || 'GBIS',
+      routeId: item.routeId,
+      routeName: item.routeName,
+      routeType: item.routeType || 'REGULAR',
+      vehicleNo,
+      position: {
+        lat,
+        lng,
+        bearing: Number.isFinite(Number(first.position?.bearing))
+          ? Number(first.position.bearing)
+          : 0,
+        speedKmh: Number.isFinite(Number(first.position?.speedKmh))
+          ? Number(first.position.speedKmh)
+          : null,
+      },
+      currentStationSeq: first.currentStationSeq ?? null,
+      currentStationId: first.currentStationId ?? null,
+      currentStationName: first.currentStationName || '',
+      crowding: first.crowding || 'UNKNOWN',
+      remainSeats: first.remainSeats ?? null,
+      isLowFloor: Boolean(first.isLowFloor),
+      isLastBus: Boolean(first.isLastBus),
+      stopsAway: first.stopsAway ?? null,
+      rawEtaSec: first.rawEtaSec ?? null,
+      updatedAt: item.fetchedAt || getKstIsoString(),
+    });
+  }
+
+  return result;
 }
 
 const DEFAULT_TIMEOUT_MS = 9000;
@@ -173,7 +231,7 @@ async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs 
 }
 
 /**
- * Search bus routes by route number or keyword.
+ * Search bus routes by route number or keyword (filtered to Seongnam carriers).
  */
 export async function searchBusRoutes(keyword = '', options = {}) {
   const trimmed = String(keyword || '').trim();
@@ -182,7 +240,7 @@ export async function searchBusRoutes(keyword = '', options = {}) {
       status: DATA_STATUS.LIVE,
       reason: null,
       fetchedAt: getKstIsoString(),
-      routes: searchMockRoutes(''),
+      routes: filterSeongnamCarrierRoutes(searchMockRoutes('')),
       isFallback: false,
     };
   }
@@ -194,17 +252,156 @@ export async function searchBusRoutes(keyword = '', options = {}) {
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,
       fetchedAt: getKstIsoString(),
-      routes: searchMockRoutes(trimmed),
+      routes: filterSeongnamCarrierRoutes(searchMockRoutes(trimmed)),
       isFallback: true,
     };
   }
 
-  const routes = Array.isArray(result.envelope.data?.routes) ? result.envelope.data.routes : [];
+  const rawRoutes = Array.isArray(result.envelope.data?.routes) ? result.envelope.data.routes : [];
+  const routes = rawRoutes.some((r) => r?.companyName)
+    ? filterSeongnamCarrierRoutes(rawRoutes)
+    : rawRoutes;
+
   return {
     status: DATA_STATUS.LIVE,
     reason: null,
     fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
     routes,
+    isFallback: false,
+  };
+}
+
+/**
+ * Load nearby Bundang/Seongnam bus stations for IDLE/STATION map discovery.
+ */
+export async function loadNearbyStations({ lat = 37.3852, lng = 127.1232, bounds = null } = {}, options = {}) {
+  const result = await fetchServerlessEnvelope(
+    '/.netlify/functions/gbis-station',
+    { lat, lng },
+    options
+  );
+
+  if (!result.ok) {
+    return {
+      status: DATA_STATUS.FALLBACK,
+      reason: result.reason,
+      fetchedAt: getKstIsoString(),
+      stations: getMockNearbyStations({ lat, lng, bounds }),
+      isFallback: true,
+    };
+  }
+
+  const rawStations = Array.isArray(result.envelope.data?.stations)
+    ? result.envelope.data.stations
+    : Array.isArray(result.envelope.data)
+      ? result.envelope.data
+      : [];
+
+  const filtered = rawStations.filter(isSeongnamStation);
+
+  return {
+    status: DATA_STATUS.LIVE,
+    reason: null,
+    fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
+    stations: filtered.length > 0 ? filtered : rawStations,
+    isFallback: false,
+  };
+}
+
+/**
+ * Search Seongnam bus stations by name or mobileNo.
+ */
+export async function searchStations(keyword = '', options = {}) {
+  const trimmed = String(keyword || '').trim();
+  if (!trimmed) {
+    return {
+      status: DATA_STATUS.LIVE,
+      reason: null,
+      fetchedAt: getKstIsoString(),
+      stations: [],
+      isFallback: false,
+    };
+  }
+
+  const result = await fetchServerlessEnvelope(
+    '/.netlify/functions/gbis-station',
+    { keyword: trimmed },
+    options
+  );
+
+  if (!result.ok) {
+    return {
+      status: DATA_STATUS.FALLBACK,
+      reason: result.reason,
+      fetchedAt: getKstIsoString(),
+      stations: searchMockStations(trimmed),
+      isFallback: true,
+    };
+  }
+
+  const rawStations = Array.isArray(result.envelope.data?.stations)
+    ? result.envelope.data.stations
+    : Array.isArray(result.envelope.data)
+      ? result.envelope.data
+      : [];
+
+  return {
+    status: DATA_STATUS.LIVE,
+    reason: null,
+    fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
+    stations: rawStations.filter(isSeongnamStation),
+    isFallback: false,
+  };
+}
+
+/**
+ * Load intersection traffic signals when map zoom >= 15.
+ */
+export async function loadTrafficSignals(
+  { lat = 37.3852, lng = 127.1232, zoom = 14.4, bounds = null } = {},
+  options = {}
+) {
+  if (Number(zoom) < 15) {
+    return {
+      status: DATA_STATUS.LIVE,
+      reason: null,
+      fetchedAt: getKstIsoString(),
+      signals: [],
+      isFallback: false,
+    };
+  }
+
+  const query = { lat, lng, zoom: Number(zoom).toFixed(2) };
+  if (bounds && [bounds.minLat, bounds.maxLat, bounds.minLng, bounds.maxLng].every(Number.isFinite)) {
+    query.minLat = bounds.minLat.toFixed(5);
+    query.maxLat = bounds.maxLat.toFixed(5);
+    query.minLng = bounds.minLng.toFixed(5);
+    query.maxLng = bounds.maxLng.toFixed(5);
+  }
+
+  const result = await fetchServerlessEnvelope('/.netlify/functions/traffic-signals', query, options);
+
+  if (!result.ok) {
+    return {
+      status: DATA_STATUS.FALLBACK,
+      reason: result.reason,
+      fetchedAt: getKstIsoString(),
+      signals: getMockTrafficSignals({ bounds }),
+      isFallback: true,
+    };
+  }
+
+  const signals = Array.isArray(result.envelope.data)
+    ? result.envelope.data
+    : Array.isArray(result.envelope.data?.signals)
+      ? result.envelope.data.signals
+      : [];
+
+  return {
+    status: DATA_STATUS.LIVE,
+    reason: null,
+    fetchedAt: result.envelope.fetchedAt || getKstIsoString(),
+    signals,
     isFallback: false,
   };
 }

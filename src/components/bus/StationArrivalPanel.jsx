@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Bus,
   Info,
   MapPin,
@@ -9,9 +10,11 @@ import {
   Radio,
   RefreshCw,
   Timer,
+  X,
 } from 'lucide-react';
 import { DATA_STATUS, getStatusMeta } from '../../services/index.js';
 import { ArrivalCard } from './ArrivalCard.jsx';
+import { getBusTypeTheme } from './busTheme.jsx';
 
 const STATUS_BADGE_CLASSES = {
   emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -39,9 +42,11 @@ function formatRefreshTime(timestamp) {
 }
 
 export function StationArrivalPanel({
+  viewMode = 'STATION',
   selectedStation = null,
   selectedRouteId = null,
   arrivals = [],
+  buses = [],
   signals = [],
   incidents = [],
   dataStatus = DATA_STATUS.LOADING,
@@ -50,11 +55,17 @@ export function StationArrivalPanel({
   isRefreshing = false,
   onRefresh,
   onSelectRoute,
+  onBackToStation,
+  onClearSelection,
+  canReturnToStation = false,
+  watchMap = {},
+  onToggleWatch,
   autoRefreshIntervalSec = 15,
   className = '',
 }) {
   const [secondsLeft, setSecondsLeft] = useState(autoRefreshIntervalSec);
   const [isPaused, setIsPaused] = useState(false);
+  const [routeTypeFilter, setRouteTypeFilter] = useState('ALL');
 
   const secondsLeftRef = useRef(autoRefreshIntervalSec);
   const inFlightRef = useRef(false);
@@ -72,6 +83,7 @@ export function StationArrivalPanel({
   useEffect(() => {
     secondsLeftRef.current = autoRefreshIntervalSec;
     setSecondsLeft(autoRefreshIntervalSec);
+    setRouteTypeFilter('ALL');
   }, [selectedStation?.stationId, autoRefreshIntervalSec]);
 
   useEffect(() => {
@@ -112,11 +124,33 @@ export function StationArrivalPanel({
   const badgeCls = STATUS_BADGE_CLASSES[statusMeta.badgeTone] || STATUS_BADGE_CLASSES.slate;
   const dotCls = STATUS_DOT_CLASSES[statusMeta.badgeTone] || STATUS_DOT_CLASSES.slate;
 
-  const sortedArrivals = [...(Array.isArray(arrivals) ? arrivals : [])].sort((a, b) => {
-    const aSelected = a.routeId === selectedRouteId ? 0 : 1;
-    const bSelected = b.routeId === selectedRouteId ? 0 : 1;
-    return aSelected - bSelected;
-  });
+  const sortedArrivals = useMemo(() => {
+    const list = Array.isArray(arrivals) ? arrivals : [];
+    return [...list].sort((a, b) => {
+      const aSelected = a.routeId === selectedRouteId ? 0 : 1;
+      const bSelected = b.routeId === selectedRouteId ? 0 : 1;
+      if (aSelected !== bSelected) return aSelected - bSelected;
+      const aRunning = a.firstBus ? 0 : 1;
+      const bRunning = b.firstBus ? 0 : 1;
+      if (aRunning !== bRunning) return aRunning - bRunning;
+      const aEta = a.firstBus?.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
+      const bEta = b.firstBus?.rawEtaSec ?? Number.MAX_SAFE_INTEGER;
+      return aEta - bEta;
+    });
+  }, [arrivals, selectedRouteId]);
+
+  const availableTypes = useMemo(() => {
+    const types = new Set();
+    for (const item of sortedArrivals) {
+      if (item?.routeType) types.add(item.routeType);
+    }
+    return Array.from(types);
+  }, [sortedArrivals]);
+
+  const displayedArrivals = useMemo(() => {
+    if (routeTypeFilter === 'ALL') return sortedArrivals;
+    return sortedArrivals.filter((item) => item.routeType === routeTypeFilter);
+  }, [sortedArrivals, routeTypeFilter]);
 
   const hasAnyRunningArrival = sortedArrivals.some(
     (item) => item && (item.firstBus !== null || item.secondBus !== null)
@@ -126,6 +160,39 @@ export function StationArrivalPanel({
     <section aria-labelledby="station-arrival-heading" className={`space-y-3 ${className}`}>
       {/* 선택된 정류소 & 새로고침 컨트롤 헤더 */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
+        {/* 모드 복귀/닫기 바 */}
+        {(viewMode === 'ROUTE' || onClearSelection) && (
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <span className="text-[11px] font-semibold text-slate-500">
+              {viewMode === 'ROUTE'
+                ? '노선 집중 보기 모드 · 정류소 도착 현황'
+                : '정류소 정차 성남시 노선 실시간 도착'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {viewMode === 'ROUTE' && canReturnToStation && onBackToStation && (
+                <button
+                  type="button"
+                  onClick={onBackToStation}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                  <span>정류소로 돌아가기</span>
+                </button>
+              )}
+              {onClearSelection && (
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                  <span>선택 해제</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -200,6 +267,46 @@ export function StationArrivalPanel({
           </div>
         </div>
 
+        {/* 정류소 정차 버스 유형 필터 (2종 이상일 때 표시) */}
+        {availableTypes.length > 1 && (
+          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+            <button
+              type="button"
+              onClick={() => setRouteTypeFilter('ALL')}
+              aria-pressed={routeTypeFilter === 'ALL'}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                routeTypeFilter === 'ALL'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              전체 ({sortedArrivals.length})
+            </button>
+            {availableTypes.map((typeKey) => {
+              const theme = getBusTypeTheme(typeKey);
+              const active = routeTypeFilter === typeKey;
+              return (
+                <button
+                  key={typeKey}
+                  type="button"
+                  onClick={() => setRouteTypeFilter(typeKey)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
+                    active
+                      ? theme.badgeClass
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {!active && (
+                    <span className={`w-2 h-2 rounded-full ${theme.dotClass}`} aria-hidden="true" />
+                  )}
+                  <span>{theme.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* 상태 안내 배너 (폴백 / 운행 차량 없음) */}
         {dataStatus === DATA_STATUS.FALLBACK && (
           <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2 flex items-start gap-2 text-xs text-amber-900">
@@ -243,26 +350,32 @@ export function StationArrivalPanel({
           <h3 className="text-sm font-bold text-slate-800">현재 도착 예정 버스가 없습니다</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
             공공데이터 GBIS 서버는 정상 응답했으나, 선택한 정류소에 지금 운행 중이거나 접근 중인
-            차량이 없습니다. 첫차·막차 시간대를 확인하거나 잠시 후 다시 새로고침해 보세요.
+            성남시 소속 차량이 없습니다. 잠시 후 다시 새로고침해 보세요.
           </p>
         </div>
-      ) : sortedArrivals.length === 0 ? (
+      ) : displayedArrivals.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200/90 p-5 flex items-start gap-2.5 text-xs text-slate-600">
           <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
-          <p>정류소 마커를 클릭하거나 상단 경유 정류소 목록에서 정류소를 선택하면 실시간 도착 정보를 확인할 수 있습니다.</p>
+          <p>정류소 마커를 클릭하거나 상단 통합 검색에서 노선·정류소를 선택하면 실시간 도착 정보를 확인할 수 있습니다.</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {sortedArrivals.map((arrival) => (
-            <ArrivalCard
-              key={arrival.arrivalId || `${arrival.stationId}-${arrival.routeId}`}
-              arrival={arrival}
-              signals={signals}
-              incidents={incidents}
-              isSelectedRoute={arrival.routeId === selectedRouteId}
-              onSelectRoute={onSelectRoute}
-            />
-          ))}
+          {displayedArrivals.map((arrival) => {
+            const watchKey = `${arrival.stationId}:${arrival.routeId}`;
+            return (
+              <ArrivalCard
+                key={arrival.arrivalId || watchKey}
+                arrival={arrival}
+                buses={buses}
+                signals={signals}
+                incidents={incidents}
+                isSelectedRoute={viewMode === 'ROUTE' && arrival.routeId === selectedRouteId}
+                onSelectRoute={onSelectRoute}
+                watchEntry={watchMap?.[watchKey] || null}
+                onToggleWatch={onToggleWatch}
+              />
+            );
+          })}
         </div>
       )}
     </section>

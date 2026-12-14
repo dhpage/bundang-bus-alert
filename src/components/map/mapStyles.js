@@ -1,12 +1,14 @@
 /**
- * 분당 버스 알리미 지도 스타일·색상·좌표 정규화 유틸리티
+ * 분당 버스 알리미 Canary 지도 스타일·유형별 색상·좌표 정규화 유틸리티
  *
  * 유료 API 키나 클라이언트 노출용 환경변수를 일절 사용하지 않고,
  * 무료 오픈소스 벡터 타일(CARTO / OpenFreeMap)과 내부 폴백 스타일만 정의합니다.
  */
 
-export const BUNDANG_CENTER = [127.1215, 37.3885]; // 야탑역~서현역~판교역 핵심 축
-export const BUNDANG_ZOOM = 12.6;
+export const BUNDANG_CENTER = [127.1232, 37.3852]; // 서현역~수내역 분당 중심 축
+export const BUNDANG_ZOOM = 14.4; // 초기 로드 시 주변 정류장이 바로 보이는 줌 레벨
+export const STATION_MIN_ZOOM = 13.5; // IDLE/STATION 정류소 표시 최소 줌
+export const SIGNAL_MIN_ZOOM = 15; // 교차로 신호등 표시 최소 줌
 
 export const MAP_STYLES = [
   {
@@ -100,22 +102,86 @@ export const CROWDING_META = {
   },
 };
 
+/**
+ * 카카오버스 스타일 버스 유형별 고정 색상 체계
+ * - 마을버스(VILLAGE): 노랑 (#EAB308 / #FACC15, 어두운 텍스트)
+ * - 시내버스(REGULAR): 초록 (#16A34A)
+ * - 광역·직행(WIDE / EXPRESS): 빨강 (#DC2626)
+ * - 공항버스(AIRPORT): 갈색 (#92400E)
+ */
 export const ROUTE_TYPE_META = {
-  REGULAR: { label: '일반', colorHex: '#059669', badgeClass: 'bg-emerald-600 text-white' },
-  EXPRESS: { label: '직행좌석', colorHex: '#dc2626', badgeClass: 'bg-rose-600 text-white' },
-  WIDE: { label: '광역', colorHex: '#e11d48', badgeClass: 'bg-rose-600 text-white' },
-  VILLAGE: { label: '마을', colorHex: '#16a34a', badgeClass: 'bg-green-600 text-white' },
-  NIGHT: { label: '심야', colorHex: '#4f46e5', badgeClass: 'bg-indigo-600 text-white' },
-  OTHER: { label: '버스', colorHex: '#2563eb', badgeClass: 'bg-blue-600 text-white' },
+  VILLAGE: {
+    label: '마을',
+    colorHex: '#EAB308',
+    markerBgHex: '#FACC15',
+    markerTextHex: '#0F172A',
+    markerBorderHex: '#CA8A04',
+    badgeClass: 'bg-amber-400 text-slate-950 border border-amber-500',
+    dotClass: 'bg-amber-400',
+  },
+  REGULAR: {
+    label: '시내',
+    colorHex: '#16A34A',
+    markerBgHex: '#16A34A',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#15803D',
+    badgeClass: 'bg-emerald-600 text-white',
+    dotClass: 'bg-emerald-600',
+  },
+  EXPRESS: {
+    label: '직행좌석',
+    colorHex: '#DC2626',
+    markerBgHex: '#DC2626',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#B91C1C',
+    badgeClass: 'bg-red-600 text-white',
+    dotClass: 'bg-red-600',
+  },
+  WIDE: {
+    label: '광역',
+    colorHex: '#DC2626',
+    markerBgHex: '#DC2626',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#B91C1C',
+    badgeClass: 'bg-red-600 text-white',
+    dotClass: 'bg-red-600',
+  },
+  AIRPORT: {
+    label: '공항',
+    colorHex: '#92400E',
+    markerBgHex: '#92400E',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#78350F',
+    badgeClass: 'bg-amber-900 text-white',
+    dotClass: 'bg-amber-900',
+  },
+  NIGHT: {
+    label: '심야',
+    colorHex: '#4F46E5',
+    markerBgHex: '#4F46E5',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#4338CA',
+    badgeClass: 'bg-indigo-600 text-white',
+    dotClass: 'bg-indigo-600',
+  },
+  OTHER: {
+    label: '버스',
+    colorHex: '#2563EB',
+    markerBgHex: '#2563EB',
+    markerTextHex: '#FFFFFF',
+    markerBorderHex: '#1D4ED8',
+    badgeClass: 'bg-blue-600 text-white',
+    dotClass: 'bg-blue-600',
+  },
 };
 
 export const SIGNAL_PHASE_META = {
-  GREEN: { label: '녹색', bgHex: '#16a34a', borderHex: '#bbf7d0' },
-  ARROW: { label: '직좌', bgHex: '#059669', borderHex: '#a7f3d0' },
-  YELLOW: { label: '황색', bgHex: '#eab308', borderHex: '#fef08a' },
-  RED: { label: '적색', bgHex: '#dc2626', borderHex: '#fecaca' },
-  FLASHING: { label: '점멸', bgHex: '#f97316', borderHex: '#fed7aa' },
-  UNKNOWN: { label: '미확인', bgHex: '#64748b', borderHex: '#e2e8f0' },
+  GREEN: { label: '녹색', activeBulb: 'green', bgHex: '#22C55E', borderHex: '#BBF7D0' },
+  ARROW: { label: '직좌', activeBulb: 'green', bgHex: '#22C55E', borderHex: '#BBF7D0' },
+  YELLOW: { label: '황색', activeBulb: 'yellow', bgHex: '#FACC15', borderHex: '#FEF08A' },
+  RED: { label: '적색', activeBulb: 'red', bgHex: '#EF4444', borderHex: '#FECACA' },
+  FLASHING: { label: '점멸', activeBulb: 'yellow', bgHex: '#FACC15', borderHex: '#FEF08A' },
+  UNKNOWN: { label: '미확인', activeBulb: 'none', bgHex: '#64748B', borderHex: '#E2E8F0' },
 };
 
 export const INCIDENT_SEVERITY_META = {
@@ -224,13 +290,21 @@ export function extractPlateLast4(vehicleNo) {
   return text.slice(-4);
 }
 
+export function formatSpeedLabel(speedKmh) {
+  if (typeof speedKmh !== 'number' || !Number.isFinite(speedKmh)) {
+    return null;
+  }
+  const rounded = Math.max(0, Math.round(speedKmh));
+  return rounded === 0 ? '정차' : `${rounded}km/h`;
+}
+
 export function getCrowdingMeta(crowding) {
   const key = String(crowding || 'UNKNOWN').toUpperCase();
   return CROWDING_META[key] || CROWDING_META.UNKNOWN;
 }
 
-export function getRouteTypeMeta(route) {
-  const key = String(route?.routeType || 'REGULAR').toUpperCase();
+export function getRouteTypeMeta(routeOrBus) {
+  const key = String(routeOrBus?.routeType || 'REGULAR').toUpperCase();
   return ROUTE_TYPE_META[key] || ROUTE_TYPE_META.REGULAR;
 }
 

@@ -1,0 +1,124 @@
+import {
+  DEFAULT_CACHE_TTL_MS,
+  RESPONSE_HEADERS,
+  errorEnvelope,
+  fetchGbisOperation,
+  handleEndpointError,
+  jsonResponse,
+  okEnvelope,
+  toKstIsoString,
+} from './_lib/gbisClient.js';
+import {
+  cleanStr,
+  getRouteMetadataBundle,
+  normalizeRoutePolyline,
+  normalizeRouteSearchList,
+} from './_lib/normalizers.js';
+
+/**
+ * Core handler logic for /api/gbis-route (supports DI for unit testing).
+ * - ?keyword=<query> -> mode: "search"
+ * - ?routeId=<id>    -> mode: "detail"
+ */
+export async function executeGbisRoute(event, deps = {}) {
+  const fetchedAt = toKstIsoString();
+  const method = String(event?.httpMethod || 'GET').toUpperCase();
+
+  if (method === 'OPTIONS') {
+    return {
+      statusCode: 204,
+      headers: {
+        ...RESPONSE_HEADERS,
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      },
+      body: '',
+    };
+  }
+
+  if (method !== 'GET') {
+    return jsonResponse(
+      405,
+      errorEnvelope('METHOD_NOT_ALLOWED', 'GET 요청만 지원합니다.', false, fetchedAt)
+    );
+  }
+
+  const query = event?.queryStringParameters || {};
+  const routeId = cleanStr(query.routeId);
+  const keyword = cleanStr(query.keyword);
+
+  if (!routeId && !keyword) {
+    return jsonResponse(
+      400,
+      errorEnvelope(
+        'INVALID_PARAMETER',
+        'keyword 또는 routeId 파라미터 중 하나는 필수입니다.',
+        false,
+        fetchedAt
+      )
+    );
+  }
+
+  try {
+    if (routeId) {
+      const [bundle, lineRes] = await Promise.all([
+        getRouteMetadataBundle(routeId, deps),
+        fetchGbisOperation({
+          servicePath: 'busrouteservice/v2',
+          operation: 'getBusRouteLineListv2',
+          params: { routeId },
+          listKey: 'busRouteLineList',
+          cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+          ...deps,
+        }).catch(() => ({ empty: true, items: [] })),
+      ]);
+
+      const route = bundle?.routeInfo ?? null;
+      const stations = bundle?.stations ?? [];
+      const polyline = normalizeRoutePolyline(lineRes?.items ?? [], stations);
+
+      return jsonResponse(
+        200,
+        okEnvelope(
+          {
+            mode: 'detail',
+            route,
+            stations,
+            polyline,
+          },
+          fetchedAt
+        )
+      );
+    }
+
+    const searchRes = await fetchGbisOperation({
+      servicePath: 'busrouteservice/v2',
+      operation: 'getBusRouteListv2',
+      params: { keyword },
+      listKey: 'busRouteList',
+      cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+      ...deps,
+    });
+
+    const routes = searchRes.empty
+      ? []
+      : normalizeRouteSearchList(searchRes.items, keyword);
+
+    return jsonResponse(
+      200,
+      okEnvelope(
+        {
+          mode: 'search',
+          routes,
+        },
+        fetchedAt
+      )
+    );
+  } catch (err) {
+    return handleEndpointError(err, fetchedAt);
+  }
+}
+
+export async function handler(event) {
+  return executeGbisRoute(event);
+}

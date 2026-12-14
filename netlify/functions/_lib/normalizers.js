@@ -1,5 +1,4 @@
 import {
-  DEFAULT_CACHE_TTL_MS,
   ROUTE_META_CACHE_TTL_MS,
   cacheRouteMeta,
   cacheStationMeta,
@@ -30,12 +29,20 @@ const ROUTE_TYPE_MAP = {
   '53': { routeType: 'AIRPORT', defaultLabel: '일반형공항버스' },
 };
 
+const SEATED_ROUTE_TYPES = new Set(['WIDE', 'EXPRESS', 'AIRPORT']);
+
 const CROWDING_MAP = {
   '1': 'LOW',
   '2': 'MEDIUM',
   '3': 'HIGH',
   '4': 'FULL',
 };
+
+export const NON_STOP_STATION_PATTERN = /\(\s*미정차\s*\)|미정차|\(\s*경유\s*\)/;
+
+export function isNonStopStationName(name) {
+  return NON_STOP_STATION_PATTERN.test(cleanStr(name));
+}
 
 export function cleanStr(value) {
   if (value === null || value === undefined) return '';
@@ -67,12 +74,35 @@ export function hasValidPosition(position) {
 }
 
 /**
+ * Haversine distance in meters between two WGS84 positions.
+ */
+export function haversineDistanceMeters(posA, posB) {
+  if (!hasValidPosition(posA) || !hasValidPosition(posB)) return 0;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(posB.lat - posA.lat);
+  const dLng = toRad(posB.lng - posA.lng);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(posA.lat)) * Math.cos(toRad(posB.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
  * Maps GBIS routeTypeCd / routeTypeName to canonical ARCHITECTURE.md §3.2 routeType.
+ * Airport routes (51/52/53 or '공항' label) take precedence over N-prefix night detection.
  */
 export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
   const code = cleanStr(routeTypeCd);
   const labelFromApi = cleanStr(routeTypeName);
   const nameStr = cleanStr(routeName).toUpperCase();
+
+  if (code === '51' || code === '52' || code === '53' || labelFromApi.includes('공항')) {
+    return {
+      routeType: 'AIRPORT',
+      routeTypeLabel: labelFromApi || ROUTE_TYPE_MAP[code]?.defaultLabel || '공항버스',
+    };
+  }
 
   if (labelFromApi.includes('심야') || /^N\d+/.test(nameStr)) {
     return {
@@ -89,9 +119,6 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
     };
   }
 
-  if (labelFromApi.includes('공항')) {
-    return { routeType: 'AIRPORT', routeTypeLabel: labelFromApi };
-  }
   if (labelFromApi.includes('마을')) {
     return { routeType: 'VILLAGE', routeTypeLabel: labelFromApi };
   }
@@ -106,7 +133,7 @@ export function mapRouteType(routeTypeCd, routeTypeName = '', routeName = '') {
   }
 
   return {
-    routeType: code === '' && !labelFromApi ? 'OTHER' : 'OTHER',
+    routeType: 'OTHER',
     routeTypeLabel: labelFromApi || '기타노선',
   };
 }
@@ -120,9 +147,13 @@ export function mapCrowding(crowded) {
 }
 
 /**
- * Normalizes remainSeatCnt (< 0 or empty => null, >= 0 => integer).
+ * Normalizes remainSeatCnt: only seated route types (WIDE/EXPRESS/AIRPORT) keep >= 0 integers.
+ * Standing city/village/night/other buses ALWAYS return null so 0 is never misread as full.
  */
-export function mapRemainSeats(remainSeatCnt) {
+export function mapRemainSeats(remainSeatCnt, routeType = 'REGULAR') {
+  if (!SEATED_ROUTE_TYPES.has(routeType)) {
+    return null;
+  }
   const num = toOptionalInt(remainSeatCnt);
   if (num === null || num < 0) return null;
   return num;
@@ -275,7 +306,8 @@ export function normalizeRouteInfo(rawInfo, fallbackRouteId = '') {
 
 /**
  * Normalizes route station sequence list and computes per-stop directionText around turnYn/turnSeq.
- * GBIS x = lng, y = lat.
+ * Retains all stations (including non-stop virtual nodes) so coordinate enrichment stays intact;
+ * callers returning user-visible station lists should filter with isNonStopStationName.
  */
 export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = null) {
   const sorted = [...rawStations]
@@ -307,7 +339,10 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
   const turnStation = sorted.find((s) => s.turnYn === 'Y') || null;
   const turnSeqFromRows = sorted.find((s) => s._turnSeq !== null && s._turnSeq > 0)?._turnSeq ?? null;
   const routeTurnSeq = toOptionalInt(rawInfo?.turnSeq ?? routeInfo?.turnSeq);
-  const turnSeq = turnStation?.stationSeq ?? turnSeqFromRows ?? (routeTurnSeq && routeTurnSeq > 0 ? routeTurnSeq : null);
+  const turnSeq =
+    turnStation?.stationSeq ??
+    turnSeqFromRows ??
+    (routeTurnSeq && routeTurnSeq > 0 ? routeTurnSeq : null);
 
   const rawEndName = cleanStr(routeInfo?.endStationName);
   const rawStartName = cleanStr(routeInfo?.startStationName);
@@ -334,7 +369,9 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
       directionText,
     };
 
-    cacheStationMeta(normalized);
+    if (!isNonStopStationName(normalized.stationName)) {
+      cacheStationMeta(normalized);
+    }
     return normalized;
   });
 }
@@ -364,6 +401,7 @@ export function normalizeRoutePolyline(rawLineItems = [], stations = []) {
 
 /**
  * Fetches and caches route info + stations together for enrichment across endpoints.
+ * Keeps all stations in stationsBySeq for bus position lookup, plus visibleStations excluding (미정차)/(경유).
  */
 export async function getRouteMetadataBundle(routeId, deps = {}) {
   const cleanId = cleanStr(routeId);
@@ -393,26 +431,36 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
 
   const rawInfo = infoRes.items[0];
   const routeInfo = normalizeRouteInfo(rawInfo, cleanId);
-  const stations = normalizeRouteStations(stationsRes.items, routeInfo, rawInfo);
+  const allStations = normalizeRouteStations(stationsRes.items, routeInfo, rawInfo);
+  const visibleStations = allStations.filter((s) => !isNonStopStationName(s.stationName));
 
   const stationsBySeq = new Map();
   const stationsById = new Map();
-  for (let i = 0; i < stations.length; i += 1) {
-    const st = stations[i];
+  for (let i = 0; i < allStations.length; i += 1) {
+    const st = allStations[i];
     stationsBySeq.set(st.stationSeq, { station: st, index: i });
     if (!stationsById.has(st.stationId)) {
       stationsById.set(st.stationId, { station: st, index: i });
     }
   }
 
+  const turnStation = allStations.find((s) => s.turnYn === 'Y') || null;
+  const turnSeq =
+    turnStation?.stationSeq ??
+    toOptionalInt(rawInfo?.turnSeq) ??
+    null;
+
   const bundle = {
     routeInfo,
-    stations,
+    stations: allStations,
+    visibleStations,
     stationsBySeq,
     stationsById,
+    turnSeq,
+    turnStationName: cleanStr(turnStation?.stationName),
   };
 
-  if (routeInfo || stations.length > 0) {
+  if (routeInfo || allStations.length > 0) {
     cacheRouteMeta(cleanId, bundle);
   }
 
@@ -445,7 +493,8 @@ export function computeStationBearing(stations = [], matchedIndex = -1, basePos 
 }
 
 /**
- * Normalizes getBusStationAroundListv2 / getBusStationListv2 items into station DTOs.
+ * Normalizes getBusStationAroundListv2 / getBusStationListv2 items into station DTOs,
+ * filtering out (미정차), 미정차, and (경유) virtual stops.
  */
 export function normalizeStationList(rawStations = []) {
   const seen = new Set();
@@ -453,7 +502,9 @@ export function normalizeStationList(rawStations = []) {
 
   for (const item of rawStations) {
     const stationId = cleanStr(item.stationId);
-    if (!stationId || seen.has(stationId)) continue;
+    const stationName = cleanStr(item.stationName);
+    if (!stationId || seen.has(stationId) || isNonStopStationName(stationName)) continue;
+
     const lat = toFiniteCoord(item.y);
     const lng = toFiniteCoord(item.x);
     if (lat === null || lng === null) continue;
@@ -461,7 +512,7 @@ export function normalizeStationList(rawStations = []) {
     seen.add(stationId);
     const normalized = {
       stationId,
-      stationName: cleanStr(item.stationName),
+      stationName,
       mobileNo: cleanStr(item.mobileNo),
       regionName: cleanStr(item.regionName),
       position: { lat, lng },
@@ -538,7 +589,7 @@ export function normalizeBusLocations(
       currentStationName:
         cleanStr(item.stationName || item.stationNm) || matchedStation?.stationName || '',
       crowding: mapCrowding(item.crowded),
-      remainSeats: mapRemainSeats(item.remainSeatCnt),
+      remainSeats: mapRemainSeats(item.remainSeatCnt, routeType),
       isLowFloor: mapIsLowFloor(item.lowPlate),
       isLastBus: mapIsLastBus(item.endBus),
       updatedAt,
@@ -546,10 +597,49 @@ export function normalizeBusLocations(
   });
 }
 
+/**
+ * Estimates initial moving speed (km/h) along stationsBySeq from currentStationSeq to staOrder.
+ * Returns integer in [10, 75] when valid, otherwise null.
+ */
+function estimateApproachSpeedKmh({ currentStationSeq, staOrder, rawEtaSec, stationsBySeq }) {
+  if (
+    !stationsBySeq ||
+    currentStationSeq === null ||
+    staOrder === null ||
+    !Number.isFinite(rawEtaSec) ||
+    rawEtaSec <= 0 ||
+    currentStationSeq >= staOrder
+  ) {
+    return null;
+  }
+
+  let totalStraightMeters = 0;
+  let prevPos = stationsBySeq.get(currentStationSeq)?.station?.position ?? null;
+
+  for (let seq = currentStationSeq + 1; seq <= staOrder; seq += 1) {
+    const nextPos = stationsBySeq.get(seq)?.station?.position ?? null;
+    if (hasValidPosition(prevPos) && hasValidPosition(nextPos)) {
+      totalStraightMeters += haversineDistanceMeters(prevPos, nextPos);
+    }
+    if (hasValidPosition(nextPos)) {
+      prevPos = nextPos;
+    }
+  }
+
+  if (totalStraightMeters <= 0) return null;
+  const roadMeters = totalStraightMeters * 1.18;
+  const kmh = (roadMeters / rawEtaSec) * 3.6;
+
+  if (!Number.isFinite(kmh) || kmh < 10 || kmh > 75) {
+    return null;
+  }
+  return Math.round(kmh);
+}
+
 function normalizeArrivalBusSlot(
   item,
   suffix,
-  { staOrder = null, routeMeta = null, includePosition = false } = {}
+  { staOrder = null, routeMeta = null, routeType = 'REGULAR', includePosition = false } = {}
 ) {
   const secVal = toOptionalInt(item[`predictTimeSec${suffix}`]);
   const minVal = toOptionalInt(item[`predictTime${suffix}`]);
@@ -598,7 +688,7 @@ function normalizeArrivalBusSlot(
     currentStationName,
     vehicleNo,
     crowding: mapCrowding(item[`crowded${suffix}`]),
-    remainSeats: mapRemainSeats(item[`remainSeatCnt${suffix}`]),
+    remainSeats: mapRemainSeats(item[`remainSeatCnt${suffix}`], routeType),
     isLowFloor: mapIsLowFloor(item[`lowPlate${suffix}`]),
     isLastBus: mapIsLastBus(item[`endBus${suffix}`]),
   };
@@ -612,7 +702,12 @@ function normalizeArrivalBusSlot(
           lat: pos.lat,
           lng: pos.lng,
           bearing: computeStationBearing(stations, matchedEntry.index, pos),
-          speedKmh: null,
+          speedKmh: estimateApproachSpeedKmh({
+            currentStationSeq,
+            staOrder,
+            rawEtaSec,
+            stationsBySeq,
+          }),
         }
       : null;
   }
@@ -631,7 +726,7 @@ function mapArrivalStatus(flag, firstBus, secondBus) {
 
 /**
  * Normalizes getBusArrivalListv2 items (or merged arrival+viaRoute records)
- * into canonical NormalizedArrival[] (ARCHITECTURE.md §3.3).
+ * into canonical NormalizedArrival[] (ARCHITECTURE.md §3.3), including timetable schedule metadata.
  */
 export function normalizeArrivals(
   rawArrivals,
@@ -707,13 +802,45 @@ export function normalizeArrivals(
     const firstBus = normalizeArrivalBusSlot(item, '1', {
       staOrder,
       routeMeta,
+      routeType,
       includePosition: true,
     });
     const secondBus = normalizeArrivalBusSlot(item, '2', {
       staOrder,
       routeMeta,
+      routeType,
       includePosition: false,
     });
+
+    const routeInfo = routeMeta?.routeInfo ?? null;
+    const turnSeq =
+      toOptionalInt(item.turnSeq ?? viaItem?.turnSeq) ??
+      routeMeta?.turnSeq ??
+      null;
+    const isOriginSection = Boolean(
+      staOrder !== null &&
+        (staOrder <= 3 || (turnSeq !== null && staOrder > turnSeq && staOrder <= turnSeq + 2))
+    );
+    const originStationName =
+      turnSeq !== null && staOrder !== null && staOrder > turnSeq
+        ? cleanStr(routeInfo?.endStationName) ||
+          cleanStr(routeMeta?.turnStationName) ||
+          cleanStr(routeInfo?.startStationName)
+        : cleanStr(routeInfo?.startStationName) ||
+          cleanStr(routeMeta?.stations?.[0]?.stationName);
+
+    const schedule = {
+      upFirstTime: cleanStr(routeInfo?.upFirstTime),
+      upLastTime: cleanStr(routeInfo?.upLastTime),
+      downFirstTime: cleanStr(routeInfo?.downFirstTime),
+      downLastTime: cleanStr(routeInfo?.downLastTime),
+      peekAlloc: routeInfo?.peekAlloc ?? null,
+      nPeekAlloc: routeInfo?.nPeekAlloc ?? null,
+      staOrder,
+      turnSeq,
+      isOriginSection,
+      originStationName,
+    };
 
     const normalized = {
       arrivalId: `GBIS-${resolvedStationId}-${resolvedRouteId}`,
@@ -728,10 +855,11 @@ export function normalizeArrivals(
       status: mapArrivalStatus(item.flag, firstBus, secondBus),
       firstBus,
       secondBus,
+      schedule,
       fetchedAt,
     };
 
-    const companyName = cleanStr(routeMeta?.routeInfo?.companyName);
+    const companyName = cleanStr(routeInfo?.companyName);
     if (companyName) {
       normalized.companyName = companyName;
     }

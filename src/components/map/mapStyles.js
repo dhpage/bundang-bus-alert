@@ -7,7 +7,8 @@
 
 export const BUNDANG_CENTER = [127.1232, 37.3852]; // 서현역~수내역 분당 중심 축
 export const BUNDANG_ZOOM = 14.4; // 초기 로드 시 주변 정류장이 바로 보이는 줌 레벨
-export const STATION_MIN_ZOOM = 13.5; // IDLE/STATION 정류소 표시 최소 줌
+export const STATION_MIN_ZOOM = 13.5; // 정류소 점 표시 최소 줌
+export const STATION_LABEL_MIN_ZOOM = 15.8; // 정류소 이름 라벨 표시 최소 줌 (겹침 방지)
 export const SIGNAL_MIN_ZOOM = 15; // 교차로 신호등 표시 최소 줌
 
 export const MAP_STYLES = [
@@ -282,6 +283,13 @@ export function extractRouteCoordinates(polyline, stations) {
   return stationCoords;
 }
 
+const NON_STOP_STATION_PATTERN = /\(\s*미정차\s*\)|미정차|\(\s*경유\s*\)/;
+
+export function isNonStopStation(station) {
+  const name = String(station?.stationName ?? '');
+  return NON_STOP_STATION_PATTERN.test(name);
+}
+
 export function extractPlateLast4(vehicleNo) {
   const text = String(vehicleNo ?? '').trim();
   if (!text) return '----';
@@ -291,11 +299,11 @@ export function extractPlateLast4(vehicleNo) {
 }
 
 export function formatSpeedLabel(speedKmh) {
-  if (typeof speedKmh !== 'number' || !Number.isFinite(speedKmh)) {
+  if (typeof speedKmh !== 'number' || !Number.isFinite(speedKmh) || speedKmh <= 0) {
     return null;
   }
-  const rounded = Math.max(0, Math.round(speedKmh));
-  return rounded === 0 ? '정차' : `${rounded}km/h`;
+  const rounded = Math.round(speedKmh);
+  return rounded > 0 ? `${rounded}km/h` : null;
 }
 
 export function getCrowdingMeta(crowding) {

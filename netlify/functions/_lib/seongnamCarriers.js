@@ -1,5 +1,10 @@
 import { ROUTE_META_CACHE_TTL_MS, registerCacheClearHook } from './gbisClient.js';
-import { cleanStr, getRouteMetadataBundle, hasValidPosition } from './normalizers.js';
+import {
+  cleanStr,
+  getRouteMetadataBundle,
+  hasValidPosition,
+  mapRouteType,
+} from './normalizers.js';
 
 export const SEONGNAM_CARRIERS = Object.freeze([
   '성남시내버스',
@@ -21,27 +26,27 @@ export const SEONGNAM_CARRIERS = Object.freeze([
   '진아교통',
 ]);
 
-const SEONGNAM_CARRIER_SET = new Set(SEONGNAM_CARRIERS);
-
 // 30-minute TTL cache of evaluated Seongnam carrier/route eligibility
 const eligibilityCache = new Map();
 
 /**
- * Strips corporate markers ((주), ㈜, 주식회사) and whitespace for comparison.
+ * Strips corporate markers ((주), ㈜, 주식회사, (합), 합자회사, (유), 유한회사, 합명회사)
+ * and whitespace for flexible carrier matching (e.g. '성남-성남교통', '시외-경기고속').
  */
 export function normalizeCarrierName(name) {
   return cleanStr(name)
-    .replace(/\(주\)|㈜|주식회사/g, '')
+    .replace(/\(주\)|㈜|주식회사|\(합\)|합자회사|\(유\)|유한회사|합명회사/g, '')
     .replace(/\s+/g, '');
 }
 
 /**
- * Checks whether companyName belongs to the 17 authorized Seongnam carriers.
+ * Checks whether companyName belongs to the 17 authorized Seongnam carriers
+ * using substring matching on normalized carrier names.
  */
 export function isAllowedSeongnamCarrier(companyName) {
   const normalized = normalizeCarrierName(companyName);
   if (!normalized) return false;
-  return SEONGNAM_CARRIER_SET.has(normalized);
+  return SEONGNAM_CARRIERS.some((token) => normalized.includes(token));
 }
 
 /**
@@ -117,13 +122,34 @@ export async function runWithConcurrency(items, limit = 5, worker) {
   return results;
 }
 
+function resolveCandidateRouteType(candidate, routeInfo) {
+  if (routeInfo?.routeType) return routeInfo.routeType;
+  if (candidate?.routeType) return candidate.routeType;
+  const src = candidate?.viaItem || candidate?.arrivalItem || candidate;
+  const rawCd = src?.routeTypeCd;
+  const rawLabel = src?.routeTypeName;
+  const rawName = src?.routeName;
+  if (cleanStr(rawCd) !== '' || cleanStr(rawLabel) !== '') {
+    return mapRouteType(rawCd, rawLabel, rawName).routeType;
+  }
+  return 'OTHER';
+}
+
 /**
  * Evaluates a single candidate route against the 17 Seongnam carriers + Seongnam stop rule.
- * Uses 30-minute TTL caching and safely falls back to regionName.includes('성남') on error.
+ * Village (VILLAGE) & Airport (AIRPORT) routes passing Seongnam stops are always permitted
+ * regardless of carrier license naming (e.g. 공항리무진 or empty companyName).
+ * When allowEmptyRegionFallback is true (e.g. querying arrivals on a confirmed Seongnam stop),
+ * missing regionName/companyName on lookup failure does not drop the route.
  */
-export async function evaluateSeongnamRouteEligibility(candidate, deps = {}) {
+export async function evaluateSeongnamRouteEligibility(
+  candidate,
+  deps = {},
+  { allowEmptyRegionFallback = false } = {}
+) {
   const routeId = cleanStr(candidate?.routeId);
   const fallbackRegion = cleanStr(candidate?.regionName);
+  const preType = resolveCandidateRouteType(candidate, null);
 
   if (!routeId) {
     return {
@@ -144,17 +170,21 @@ export async function evaluateSeongnamRouteEligibility(candidate, deps = {}) {
     const routeInfo = bundle?.routeInfo ?? null;
     const stations = bundle?.stations ?? [];
     const companyName = cleanStr(routeInfo?.companyName);
+    const resolvedType = resolveCandidateRouteType(candidate, routeInfo);
+    const passesSeongnam = doesRoutePassSeongnam(
+      stations,
+      routeInfo?.regionName || fallbackRegion
+    );
 
     let isEligible = false;
-    if (companyName) {
-      const carrierOk = isAllowedSeongnamCarrier(companyName);
-      const stopOk = doesRoutePassSeongnam(
-        stations,
-        routeInfo?.regionName || fallbackRegion
-      );
-      isEligible = carrierOk && stopOk;
-    } else {
+    if (resolvedType === 'VILLAGE' || resolvedType === 'AIRPORT') {
+      isEligible = passesSeongnam;
+    } else if (companyName) {
+      isEligible = isAllowedSeongnamCarrier(companyName) && passesSeongnam;
+    } else if (fallbackRegion || cleanStr(routeInfo?.regionName)) {
       isEligible = cleanStr(routeInfo?.regionName || fallbackRegion).includes('성남');
+    } else {
+      isEligible = allowEmptyRegionFallback;
     }
 
     const evaluation = {
@@ -173,8 +203,15 @@ export async function evaluateSeongnamRouteEligibility(candidate, deps = {}) {
 
     return evaluation;
   } catch {
+    const fallbackEligible =
+      preType === 'VILLAGE' || preType === 'AIRPORT'
+        ? fallbackRegion === '' ? allowEmptyRegionFallback : fallbackRegion.includes('성남')
+        : fallbackRegion
+          ? fallbackRegion.includes('성남')
+          : allowEmptyRegionFallback;
+
     return {
-      isEligible: fallbackRegion.includes('성남'),
+      isEligible: fallbackEligible,
       companyName: '',
       routeBundle: null,
       usedFallback: true,
@@ -188,10 +225,12 @@ export async function evaluateSeongnamRouteEligibility(candidate, deps = {}) {
 export async function filterEligibleSeongnamRoutes(
   candidates = [],
   deps = {},
-  { concurrency = 5 } = {}
+  { concurrency = 5, allowEmptyRegionFallback = false } = {}
 ) {
   const evaluated = await runWithConcurrency(candidates, concurrency, async (candidate) => {
-    const evaluation = await evaluateSeongnamRouteEligibility(candidate, deps);
+    const evaluation = await evaluateSeongnamRouteEligibility(candidate, deps, {
+      allowEmptyRegionFallback,
+    });
     return {
       candidate,
       ...evaluation,

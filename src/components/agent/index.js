@@ -1,1 +1,1 @@
-export { AgentPlaceholderPanel } from './AgentPlaceholderPanel.jsx';
+export { AiAssistantPanel, AgentPlaceholderPanel } from './AiAssistantPanel.jsx';

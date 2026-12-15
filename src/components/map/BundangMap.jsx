@@ -52,6 +52,15 @@ import {
   isYatap3DownboundException,
   normalizeUserLocation,
 } from './mapStyles.js';
+import {
+  ROUTE_OVERLAY_SOURCE_ID,
+  clearRouteOverlayMarkers,
+  extractRoutePlanStops,
+  fitRoutePlanBounds,
+  getRoutePlanKey,
+  syncRouteOverlayLayers,
+  syncRouteOverlayMarkers,
+} from './routeOverlay.js';
 
 const ROUTE_SOURCE_ID = 'bundang-route-source';
 const ROUTE_CASING_LAYER_ID = 'bundang-route-casing';
@@ -540,9 +549,14 @@ export function BundangMap({
   incidents = [],
   dataStatus = 'LOADING',
   className = '',
+  activeRoutePlan = null,
+  isRouteFinderActive = undefined,
 }) {
   const safeViewMode =
     viewMode === 'ROUTE' ? 'ROUTE' : viewMode === 'STATION' ? 'STATION' : 'IDLE';
+  const hasValidRoutePlan = Boolean(activeRoutePlan?.legs?.length);
+  const showRoutePlanOverlay =
+    hasValidRoutePlan && (isRouteFinderActive === undefined || Boolean(isRouteFinderActive));
   const rawStations = useMemo(() => (Array.isArray(stations) ? stations : []), [stations]);
   const safeNearbyStations = useMemo(
     () =>
@@ -639,6 +653,7 @@ export function BundangMap({
   const busMarkersRef = useRef(new Map());
   const signalMarkersRef = useRef([]);
   const incidentMarkersRef = useRef([]);
+  const routeOverlayMarkersRef = useRef([]);
 
   const onSelectStationRef = useRef(onSelectStation);
   onSelectStationRef.current = onSelectStation;
@@ -670,7 +685,15 @@ export function BundangMap({
   routeColorRef.current = routeTypeMeta.colorHex;
 
   const lastFittedRouteKeyRef = useRef('');
+  const lastFittedRoutePlanKeyRef = useRef('');
   const prevPannedStationRef = useRef(getSelectionKey(selectedStationId, selectedStationSeq));
+
+  const activeRoutePlanRef = useRef(activeRoutePlan);
+  activeRoutePlanRef.current = activeRoutePlan;
+  const showRoutePlanOverlayRef = useRef(showRoutePlanOverlay);
+  showRoutePlanOverlayRef.current = showRoutePlanOverlay;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
@@ -847,6 +870,18 @@ export function BundangMap({
     } catch {
       // 스타일 전환 과도기에는 다음 style.load에서 다시 동기화됨
     }
+  }, []);
+
+  const syncRoutePlanOverlayLayers = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReadyRef.current) return;
+    const currentStyle = MAP_STYLES.find((s) => s.id === activeStyleIdRef.current);
+    syncRouteOverlayLayers(map, activeRoutePlanRef.current, {
+      active: showRoutePlanOverlayRef.current,
+      theme: themeRef.current,
+      isLightMinimal: currentStyle?.isLightMinimal,
+      usingMinimalFallback: usingMinimalFallbackRef.current,
+    });
   }, []);
 
   const syncNearbyStationsLayer = useCallback(() => {
@@ -1135,6 +1170,12 @@ export function BundangMap({
   }, [applyGeoPosition, effectiveUserLocation, mapInitError, moveMapToUserLocation, reportGeoError, startGeoWatch]);
 
   const handleFitRoute = useCallback(() => {
+    if (showRoutePlanOverlayRef.current && activeRoutePlanRef.current) {
+      fitRoutePlanBounds(mapRef.current, maplibregl, activeRoutePlanRef.current, {
+        containerEl: mapContainerRef.current,
+      });
+      return;
+    }
     if (viewModeRef.current === 'ROUTE' && routeCoordsRef.current.length > 0) {
       fitToCoordinates(routeCoordsRef.current);
       return;
@@ -1256,6 +1297,7 @@ export function BundangMap({
     isStyleReadyRef.current = false;
     styleErrorCountRef.current = 0;
     lastFittedRouteKeyRef.current = '';
+    lastFittedRoutePlanKeyRef.current = '';
     setCurrentZoom(BUNDANG_ZOOM);
     setMapInitError(null);
 
@@ -1295,7 +1337,15 @@ export function BundangMap({
         isStyleReadyRef.current = true;
         styleErrorCountRef.current = 0;
         syncRouteLayers();
+        syncRoutePlanOverlayLayers();
         syncNearbyStationsLayer();
+      });
+
+      map.on('styledata', () => {
+        if (isDisposed || !isStyleReadyRef.current) return;
+        if (showRoutePlanOverlayRef.current && !map.getSource(ROUTE_OVERLAY_SOURCE_ID)) {
+          syncRoutePlanOverlayLayers();
+        }
       });
 
       map.on('load', () => {
@@ -1338,6 +1388,7 @@ export function BundangMap({
           evt?.isSourceLoaded &&
           evt?.sourceId &&
           evt.sourceId !== ROUTE_SOURCE_ID &&
+          evt.sourceId !== ROUTE_OVERLAY_SOURCE_ID &&
           evt.sourceId !== NEARBY_STATIONS_SOURCE_ID
         ) {
           styleErrorCountRef.current = 0;
@@ -1403,6 +1454,7 @@ export function BundangMap({
         if (
           evt?.sourceId &&
           evt.sourceId !== ROUTE_SOURCE_ID &&
+          evt.sourceId !== ROUTE_OVERLAY_SOURCE_ID &&
           evt.sourceId !== NEARBY_STATIONS_SOURCE_ID
         ) {
           const status = Number(evt?.error?.status);
@@ -1446,6 +1498,7 @@ export function BundangMap({
           viewportDebounceRef.current = null;
         }
         lastFittedRouteKeyRef.current = '';
+        lastFittedRoutePlanKeyRef.current = '';
 
         if (resizeObserver) {
           try {
@@ -1517,6 +1570,8 @@ export function BundangMap({
         });
         incidentMarkersRef.current = [];
 
+        routeOverlayMarkersRef.current = clearRouteOverlayMarkers(routeOverlayMarkersRef.current);
+
         isStyleReadyRef.current = false;
         mapRef.current = null;
         if (map) {
@@ -1539,6 +1594,7 @@ export function BundangMap({
     retryCount,
     syncNearbyStationsLayer,
     syncRouteLayers,
+    syncRoutePlanOverlayLayers,
   ]);
 
   // 2. 노선 폴리라인 및 주변 정류장 GeoJSON 레이어 동기화
@@ -1596,6 +1652,64 @@ export function BundangMap({
       }
     }
   }, [safeViewMode, route?.routeId, routeCoords, fitToCoordinates]);
+
+  // 3B. 경로 찾기(RouteFinder) GeoJSON 레이어 · 마커 · 자동 fitBounds 동기화 및 종료 시 복원
+  useEffect(() => {
+    syncRoutePlanOverlayLayers();
+  }, [
+    showRoutePlanOverlay,
+    activeRoutePlan,
+    theme,
+    activeStyleId,
+    usingMinimalFallback,
+    syncRoutePlanOverlayLayers,
+  ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) {
+      routeOverlayMarkersRef.current = clearRouteOverlayMarkers(routeOverlayMarkersRef.current);
+      return;
+    }
+
+    routeOverlayMarkersRef.current = syncRouteOverlayMarkers(
+      map,
+      maplibregl,
+      activeRoutePlan,
+      routeOverlayMarkersRef.current,
+      {
+        active: showRoutePlanOverlay,
+        theme,
+      }
+    );
+
+    return () => {
+      routeOverlayMarkersRef.current = clearRouteOverlayMarkers(routeOverlayMarkersRef.current);
+    };
+  }, [showRoutePlanOverlay, activeRoutePlan, theme, retryCount]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !showRoutePlanOverlay || !activeRoutePlan) {
+      lastFittedRoutePlanKeyRef.current = '';
+      return;
+    }
+
+    const planKey = getRoutePlanKey(activeRoutePlan);
+    if (!planKey) {
+      lastFittedRoutePlanKeyRef.current = '';
+      return;
+    }
+
+    if (lastFittedRoutePlanKeyRef.current !== planKey) {
+      const fitted = fitRoutePlanBounds(map, maplibregl, activeRoutePlan, {
+        containerEl: mapContainerRef.current,
+      });
+      if (fitted) {
+        lastFittedRoutePlanKeyRef.current = planKey;
+      }
+    }
+  }, [showRoutePlanOverlay, activeRoutePlan, retryCount]);
 
   // 4A. STATION 모드: 선택된 정류소 1개만 강조 핀/라벨 DOM 마커로 렌더링 + 외부 변경 시 패닝
   useEffect(() => {
@@ -2456,6 +2570,35 @@ export function BundangMap({
 
           {locationNotice && <p role="status" className="text-xs text-slate-700">{locationNotice}</p>}
 
+          {showRoutePlanOverlay && activeRoutePlan && (
+            <div className="bundang-map-fallback-card rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-emerald-700">
+                  {activeRoutePlan.type === 'TRANSFER' ? '1회 환승 경로' : '직통 경로'}
+                </span>
+                <span className="text-xs font-bold text-slate-800 truncate">
+                  {activeRoutePlan.origin?.name || '출발지'} → {activeRoutePlan.destination?.name || '도착지'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {extractRoutePlanStops(activeRoutePlan).map((stop) => (
+                  <span
+                    key={stop.key}
+                    data-route-marker={stop.role}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border border-slate-200 bg-slate-50 text-slate-800"
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: stop.colorHex }}
+                      aria-hidden="true"
+                    />
+                    <span>{stop.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           {safeViewMode !== 'IDLE' && (
             <div className="bundang-map-fallback-card rounded-xl bg-white border border-slate-200 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -2604,7 +2747,16 @@ export function BundangMap({
             </span>
 
             <div className="bundang-map-status-text flex items-center gap-1.5 text-xs font-bold text-slate-800 truncate">
-              {safeViewMode === 'ROUTE' && route?.routeName ? (
+              {showRoutePlanOverlay && activeRoutePlan ? (
+                <>
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold leading-none bg-emerald-600 text-white shrink-0">
+                    {activeRoutePlan.type === 'TRANSFER' ? '환승' : '직통'}
+                  </span>
+                  <span className="text-slate-700 font-bold text-[11px] truncate max-w-[170px] sm:max-w-[260px]">
+                    {activeRoutePlan.origin?.name || '출발'} → {activeRoutePlan.destination?.name || '도착'}
+                  </span>
+                </>
+              ) : safeViewMode === 'ROUTE' && route?.routeName ? (
                 <>
                   <span
                     className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold leading-none ${routeTypeMeta.badgeClass}`}
@@ -2707,17 +2859,19 @@ export function BundangMap({
             </div>
 
             <div className="flex items-center gap-1.5">
-              {safeViewMode === 'ROUTE' && routeCoords.length > 0 ? (
+              {showRoutePlanOverlay || (safeViewMode === 'ROUTE' && routeCoords.length > 0) ? (
                 <>
                   <button
                     type="button"
                     onClick={handleFitRoute}
-                    title="노선 전체 경로로 맞추기"
-                    aria-label="노선 전체 보기"
+                    title={showRoutePlanOverlay ? '추천 경로 전체로 맞추기' : '노선 전체 경로로 맞추기'}
+                    aria-label={showRoutePlanOverlay ? '경로 전체 보기' : '노선 전체 보기'}
                     className="bundang-map-compact-btn bundang-map-action-btn min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-emerald-700 shadow-sm transition cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    <span className="bundang-map-action-label">노선 전체 보기</span>
+                    <span className="bundang-map-action-label">
+                      {showRoutePlanOverlay ? '경로 전체 보기' : '노선 전체 보기'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2963,11 +3117,15 @@ export function BundangMap({
             <div className="flex items-center gap-1.5 font-bold text-slate-800">
               <Bus className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>
-                {safeViewMode === 'IDLE'
-                  ? `정류장 ${safeNearbyStations.length}곳`
-                  : dataStatus === 'NO_BUSES'
-                    ? '운행 차량 없음'
-                    : `표시 버스 ${validBusCount}대`}
+                {showRoutePlanOverlay
+                  ? activeRoutePlan?.type === 'TRANSFER'
+                    ? '1회 환승 경로'
+                    : '직통 추천 경로'
+                  : safeViewMode === 'IDLE'
+                    ? `정류장 ${safeNearbyStations.length}곳`
+                    : dataStatus === 'NO_BUSES'
+                      ? '운행 차량 없음'
+                      : `표시 버스 ${validBusCount}대`}
               </span>
             </div>
 
@@ -2988,7 +3146,26 @@ export function BundangMap({
 
           {legendExpanded && (
             <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 space-y-1.5">
-              {safeViewMode === 'ROUTE' ? (
+              {showRoutePlanOverlay ? (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white" aria-hidden="true" />
+                    <span>출발</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-orange-500 border border-white" aria-hidden="true" />
+                    <span>환승</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 border border-white" aria-hidden="true" />
+                    <span>도착</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <span className="w-3.5 border-t-2 border-dashed border-sky-600" aria-hidden="true" />
+                    <span>도보</span>
+                  </span>
+                </div>
+              ) : safeViewMode === 'ROUTE' ? (
                 <>
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     {['LOW', 'MEDIUM', 'HIGH', 'FULL'].map((levelKey) => {

@@ -16,3 +16,16 @@ export {
   isYatap3DownboundException,
   normalizeUserLocation,
 } from './mapStyles.js';
+export {
+  ROUTE_MARKER_COLORS,
+  ROUTE_OVERLAY_BUS_CASING_LAYER_ID,
+  ROUTE_OVERLAY_BUS_LINE_LAYER_ID,
+  ROUTE_OVERLAY_LAYER_IDS,
+  ROUTE_OVERLAY_SOURCE_ID,
+  ROUTE_OVERLAY_WALK_CASING_LAYER_ID,
+  ROUTE_OVERLAY_WALK_LINE_LAYER_ID,
+  buildRoutePlanGeoJson,
+  computeRoutePlanBounds,
+  extractRoutePlanStops,
+  getRouteOverlayPaintStyle,
+} from './routeOverlay.js';

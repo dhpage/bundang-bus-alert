@@ -1,10 +1,14 @@
 import {
+  Bot,
+  CarTaxiFront,
   CheckCircle2,
   Clock,
   Megaphone,
   Navigation,
+  Route,
   Search,
   ShieldCheck,
+  Star,
   SunMoon,
   Tablet,
   TrafficCone,
@@ -24,10 +28,51 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
-        {/* v4.1 Dev Update */}
+        {/* v4.2 Dev Wave 2 Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
           <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
             새 소식
+          </div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
+              v4.2 Dev
+            </span>
+            <h3 className="text-base font-bold text-slate-900">
+              v4.2 (Wave 2 · 경로 찾기 &amp; AI 교통 비서)
+            </h3>
+          </div>
+          <ul className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <Route className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>출발·도착 경로 찾기 &amp; 지도 표시:</strong> 출발지와 도착지를 고르면 직통·1회 환승 버스 경로를 찾고 도보·버스·환승 지점을 지도에 색상별로 한눈에 그려줍니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CarTaxiFront className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>예상 택시비 vs 버스비 비교:</strong> 성남시 중형택시 기준 요금(심야 할증 포함)과 경기도 버스 교통카드 요금(성인·청소년, 환승 할인 반영)을 비교해 절약 금액과 시간 차이를 보여줍니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Star className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>자주 가는 경로 즐겨찾기:</strong> 출근길·통학길처럼 자주 이용하는 출발지→도착지 경로를 저장해 두었다가 원클릭으로 다시 탐색할 수 있습니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Bot className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>4단계 대화형 AI 교통 비서:</strong> 궁금한 구간이나 가장 빨리 오는 버스를 자연어로 물어보면 실시간 도착·경로 데이터를 바탕으로 즉시 실행 가능한 버튼과 함께 안내합니다.
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        {/* v4.1 Dev Update */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            이전 소식
           </div>
           <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">

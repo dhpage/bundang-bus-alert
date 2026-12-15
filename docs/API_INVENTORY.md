@@ -17,7 +17,8 @@
 | `ADMIN_PASSWORD` | 자체 관리자 인증 (`/admin`) | **내부 2개** | 운영 중 | 피드백 관리자 로그인 SHA-256 비교 및 HMAC 세션 토큰 서명용 (서버 전용) |
 | `SEOUL_TDATA_API_KEY` | 서울 T-Data (교통빅데이터플랫폼) | **1개** | 승인 완료 | V2X 실시간 신호 상태·잔여시간 |
 | `GYEONGGI_TRAFFIC_API_KEY` | 경기도 교통정보 (신청 예정) | **1개** | 신청 예정 | 경기도 도로 소통·돌발정보 |
-| `GEMINI_API_KEY` *(예약)* | AI 모델 API (추후 내장 비서용) | - | 추후 연동 | `netlify/functions/agent.js` 전용 |
+| `GEMINI_API_KEY` | Google Gemini REST API (`gemini-2.5-flash`) | **내부 1개** | **Wave 2 연동 (선택)** | `netlify/functions/ai-assistant.js` 서버 전용 (미설정 시 스마트 로컬 규칙 기반 AI 분석으로 자동 폴백) |
+| `VITE_API_BASE_URL` *(공개 도메인 전용)* | Capacitor 네이티브 앱 전환 대비 | **클라이언트 공통** | **Wave 2 도입 (선택)** | 비밀 키가 아닌 공개 서버 도메인(예: `https://bundang-bus-alert.netlify.app`). 웹 기본값은 빈 문자열(`""`, 상대 경로 사용) |
 
 ---
 
@@ -41,6 +42,8 @@
 | `gbis-station` | `keyword` 검색 또는 `lat`·`lng` 주변 조회. `data.stations[]`의 ID·이름·번호·위치에 `nextStationName`, `directionLabel`을 포함합니다. |
 | `gbis-route` | 노선 상세의 경유 정류장마다 원본 순번, 다음 실제 정차장, 방면, `isOrigin`과 `isTerminal`을 제공합니다. |
 | `gbis-arrival` | `stationId`와 선택적인 `routeId`, `stationSeq`로 조회합니다. `data[]`의 다음 정차장과 방면은 해당 노선의 방문 기준입니다. 시간표에도 유효한 첫 정차 순번과 시점 여부를 반영합니다. |
+| `route-plan` *(v4.2 Wave 2)* | 출발지·도착지(정류장 ID·이름·좌표)와 정렬 기준(`FASTEST` / `MIN_TRANSFER` / `LOWEST_FARE`)을 받아 GBIS 실시간 도착 보강 및 성남·분당 핵심 노선 그래프 폴백으로 **직통 및 1회 환승 경로(`candidates[]`)**와 성남시 중형택시 요금 비교(`taxiComparison`)를 `StandardEnvelope`로 반환합니다. |
+| `ai-assistant` *(v4.2 Wave 2)* | 자연어 교통 질문(`query`)과 현재 앱 컨텍스트(선택 정류장, 실시간 도착, 탐색 경로·택시비 비교)를 받아 구조화된 브리핑(`answerKo`, `highlights`)과 즉시 실행 액션(`PLAN_ROUTE`, `SELECT_STATION`, `SELECT_ROUTE`, `PAN_MAP`)을 반환합니다. `GEMINI_API_KEY` 설정 시 Gemini 공식 REST API를 호출하며, 미설정·호출 실패 시 실제 데이터 기반 로컬 스마트 브리핑(`LOCAL_SMART`)으로 자동 폴백합니다. |
 
 GBIS 검색·주변 원본에는 방향 필드가 없을 수 있습니다. 원본 필드가 있으면 `'차고지대기(미정차)'`, `'배차대기'`, `'가상정류소(경유)'` 등 비정상·미정차 문구를 공용 정제 헬퍼(`directionLabels.js`)로 제거한 뒤 우선 사용하고, 없으면 정류장별 경유 노선의 행선지 빈도로 대표 방면을 두 곳까지 표시합니다. 경유 노선이 3개 이하이고 신뢰할 수 있는 모든 방문이 같은 다음 정류장을 가리킬 때만 경유 목록에서 `nextStationName`을 보완합니다. 도착 응답(`gbis-arrival`)과 노선 경유 목록(`gbis-route`)에도 동일한 비정상 방면 정제가 적용됩니다. 미확인 필드는 빈 문자열입니다. 방면은 노선별 다음 정차장과 다를 수 있습니다.
 
@@ -119,6 +122,9 @@ SEOUL_TDATA_API_KEY=
 # [신청 예정] 경기도 도로 소통·돌발정보 API 키
 GYEONGGI_TRAFFIC_API_KEY=
 
-# [추후 연동] 앱 내장 AI 교통 비서 (netlify/functions/agent.js 전용)
+# [선택 - 4단계 AI 교통 비서] Google Gemini API 키 (netlify/functions/ai-assistant.js 서버 전용 · 미설정 시 스마트 로컬 분석 자동 폴백)
 GEMINI_API_KEY=
+
+# [선택 - Capacitor 앱 전환 대비 공개 서버 도메인] 비밀 키가 아닌 공개 도메인만 허용 (웹 기본값: 빈 문자열 "")
+VITE_API_BASE_URL=
 ```

@@ -3,6 +3,8 @@
  * 프론트엔드 피드백 및 관리자 API 클라이언트 (봉투 펼치기 및 에러 규격 준수)
  */
 
+import { buildFunctionUrl } from './apiBase.js';
+
 const ADMIN_TOKEN_STORAGE_KEY = 'bundang_bus_admin_token_v4';
 const FEEDBACK_CLIENT_ID_KEY = 'bundang_bus_feedback_client_id_v4';
 let temporaryClientId = null;
@@ -55,7 +57,7 @@ export function clearStoredAdminToken() {
 
 export async function fetchFeedbackRoom({ clientId, markRead = true, signal } = {}) {
   const cid = clientId || getOrCreateFeedbackClientId();
-  const url = `/.netlify/functions/feedback-room?clientId=${encodeURIComponent(cid)}&markRead=${markRead}`;
+  const url = buildFunctionUrl('feedback-room', { clientId: cid, markRead });
   const res = await fetch(url, { signal });
   const parsed = await res.json().catch(() => ({}));
 
@@ -79,7 +81,7 @@ export async function fetchFeedbackRoom({ clientId, markRead = true, signal } = 
 
 export async function sendFeedbackMessage({ clientId, senderName = '', isAnonymous = false, text }) {
   const cid = clientId || getOrCreateFeedbackClientId();
-  const res = await fetch('/.netlify/functions/feedback-room', {
+  const res = await fetch(buildFunctionUrl('feedback-room'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clientId: cid, senderName, isAnonymous, text }),
@@ -112,7 +114,7 @@ export async function sendFeedbackTyping({ clientId, isTyping, role = 'user', ad
     headers['Authorization'] = `Bearer ${t}`;
   }
   try {
-    const res = await fetch('/.netlify/functions/feedback-typing', {
+    const res = await fetch(buildFunctionUrl('feedback-typing'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ clientId: cid, role, isTyping }),
@@ -126,7 +128,7 @@ export async function sendFeedbackTyping({ clientId, isTyping, role = 'user', ad
 }
 
 export async function adminLogin(password) {
-  const res = await fetch('/.netlify/functions/feedback-admin', {
+  const res = await fetch(buildFunctionUrl('feedback-admin'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'login', password }),
@@ -152,7 +154,7 @@ export async function verifyAdminSession(token) {
   const t = token || getStoredAdminToken();
   if (!t) return false;
   try {
-    const res = await fetch('/.netlify/functions/feedback-admin', {
+    const res = await fetch(buildFunctionUrl('feedback-admin'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -173,7 +175,7 @@ export function adminLogout() {
 
 export async function fetchAdminRooms({ token, signal } = {}) {
   const t = token || getStoredAdminToken();
-  const res = await fetch('/.netlify/functions/feedback-admin', {
+  const res = await fetch(buildFunctionUrl('feedback-admin'), {
     method: 'GET',
     headers: {
       'Authorization': `Bearer ${t}`,
@@ -201,7 +203,7 @@ export async function fetchAdminRooms({ token, signal } = {}) {
 
 export async function fetchAdminRoomDetail({ token, clientId, markRead = true, signal } = {}) {
   const t = token || getStoredAdminToken();
-  const url = `/.netlify/functions/feedback-admin?clientId=${encodeURIComponent(clientId)}&markRead=${markRead}`;
+  const url = buildFunctionUrl('feedback-admin', { clientId, markRead });
   const res = await fetch(url, {
     method: 'GET',
     headers: {
@@ -230,7 +232,7 @@ export async function fetchAdminRoomDetail({ token, clientId, markRead = true, s
 
 export async function sendAdminReply({ token, clientId, text }) {
   const t = token || getStoredAdminToken();
-  const res = await fetch('/.netlify/functions/feedback-admin', {
+  const res = await fetch(buildFunctionUrl('feedback-admin'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -253,7 +255,7 @@ export async function sendAdminReply({ token, clientId, text }) {
 
 export async function setAdminRoomBlock({ token, clientId, blocked }) {
   const t = token || getStoredAdminToken();
-  const res = await fetch('/.netlify/functions/feedback-admin', {
+  const res = await fetch(buildFunctionUrl('feedback-admin'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

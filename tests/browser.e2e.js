@@ -9,26 +9,30 @@ import { normalizeArrivals, normalizeRouteStations } from '../netlify/functions/
 import { createMemoryFeedbackStore } from '../netlify/functions/_lib/feedbackStore.js';
 import { executeFeedbackRoom } from '../netlify/functions/feedback-room.js';
 import { executeFeedbackTyping, executeFeedbackAdmin } from '../netlify/functions/feedback-typing.js';
+import { executeRoutePlan } from '../netlify/functions/route-plan.js';
+import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 
 const endpoints = {
   'feedback-room': executeFeedbackRoom,
   'feedback-typing': executeFeedbackTyping,
   'feedback-admin': executeFeedbackAdmin,
+  'route-plan': (event) => executeRoutePlan(event, { apiKey: '' }),
+  'ai-assistant': (event) => executeAiAssistant(event, { geminiApiKey: '' }),
 };
 
 test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 정적 리소스를 사용한다', async () => {
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.1.0');
+  assert.equal(pkg.version, '4.2.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.1 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.1 Dev/);
+    assert.match(html, /<title>.*v4\.2 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.2 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -44,7 +48,7 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
     for (const path of assets) {
       assert.ok(worker.includes(path));
       const content = await read(path.slice(1));
-      assert.doesNotMatch(content, /VITE_[A-Z_]*(?:KEY|TOKEN|PASSWORD)|ADMIN_PASSWORD|DATA_GO_KR_API_KEY/);
+      assert.doesNotMatch(content, /VITE_[A-Z_]*(?:KEY|TOKEN|PASSWORD)|ADMIN_PASSWORD|DATA_GO_KR_API_KEY|SEOUL_TDATA_API_KEY|GEMINI_API_KEY/);
     }
   }
 });
@@ -192,6 +196,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.2 Dev', { exact: true }));
     await visible(user.getByText('v4.1 (Dev 승격)'));
     await tab(user, '설정');
     const theme = async (page, name) => {
@@ -323,6 +328,96 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       assert.ok(bottom.y + bottom.height <= height - 64, '하단 고정 배지 여백 부족 ' + width);
       if (width === 390) assert.ok(bottom.y + bottom.height <= (await user.locator('nav:visible').boundingBox()).y);
     }
+    await user.setViewportSize({ width: 390, height: 844 });
+  });
+  await t.test('Wave 2 경로 찾기·지도 오버레이·택시비 비교·경로 즐겨찾기·4단계 AI 교통 비서 검증', async () => {
+    for (const [width, height] of [[390, 844], [820, 1180], [1024, 768], [1366, 850]]) {
+      await user.setViewportSize({ width, height });
+      await fits(user);
+    }
+    await user.setViewportSize({ width: 1366, height: 850 });
+    await user.getByLabel('경로 찾기 모드 열기').first().click();
+    const routeSection = user.getByRole('region', { name: '경로 찾기 및 택시비 비교' });
+    await visible(routeSection);
+
+    // 출발지·도착지 설정 (검색 드롭다운 선택)
+    const originInput = routeSection.getByLabel('출발지 정류장 또는 장소 검색');
+    await originInput.fill('야탑역');
+    await routeSection
+      .getByRole('region', { name: '출발지 정류장 검색 결과' })
+      .getByRole('button')
+      .filter({ hasText: '야탑역.종합버스터미널' })
+      .first()
+      .click();
+
+    const destInput = routeSection.getByLabel('도착지 정류장 또는 장소 검색');
+    await destInput.fill('미금역');
+    await routeSection
+      .getByRole('region', { name: '도착지 정류장 검색 결과' })
+      .getByRole('button')
+      .filter({ hasText: '미금역.청솔마을' })
+      .first()
+      .click();
+
+    const candidateList = routeSection.getByRole('list', { name: '추천 경로 목록' });
+    await visible(candidateList);
+    await visible(candidateList.getByText(/택시 약/));
+    await visible(candidateList.getByText(/절약/));
+
+    // 지도 위 경로 오버레이 마커 렌더링 확인
+    await visible(user.locator('[data-route-marker="origin"]'));
+    await visible(user.locator('[data-route-marker="destination"]'));
+
+    // 정렬 전환 및 출발↔도착 스왑 확인
+    await routeSection.getByRole('tab', { name: '최소 환승' }).click();
+    await routeSection.getByRole('tab', { name: '최저 요금' }).click();
+    await routeSection.getByLabel('출발지와 도착지 바꾸기').click();
+    assert.match(await originInput.inputValue(), /미금역/);
+    assert.match(await destInput.inputValue(), /야탑역/);
+    await visible(candidateList);
+
+    // 경로 즐겨찾기 저장 및 localStorage 영속성 확인
+    const saveBtn = routeSection.getByLabel('현재 경로 즐겨찾기');
+    await saveBtn.click();
+    assert.equal(await saveBtn.getAttribute('aria-pressed'), 'true');
+    const savedRaw = await user.evaluate(() => localStorage.getItem('bundang-bus:favorites:route-plans:v1'));
+    assert.ok(savedRaw && JSON.parse(savedRaw).length === 1);
+
+    // 경로 찾기 닫기 시 지도 경로 마커 복원 확인
+    await routeSection.getByLabel('경로 찾기 닫기').click();
+    assert.equal(await user.locator('[data-route-marker]').count(), 0);
+
+    // 새로고침 후 기존 즐겨찾기 패널에서 저장된 경로 원클릭 재탐색 확인
+    await user.reload();
+    await user.getByRole('button', { name: '즐겨찾기 열기' }).first().click();
+    const favRouteBtn = user.getByRole('region', { name: '즐겨찾기' }).getByRole('button').filter({ hasText: /미금역.*야탑역/ }).first();
+    await visible(favRouteBtn);
+    await favRouteBtn.click();
+    await visible(user.getByRole('region', { name: '경로 찾기 및 택시비 비교' }));
+    await visible(user.locator('[data-route-marker="origin"]'));
+    await user.getByLabel('경로 찾기 닫기').click();
+
+    // 4단계 AI 교통 비서 활성화·스마트 로컬 분석 모드·액션 버튼 동작 확인
+    await user.getByRole('button', { name: /AI 교통 비서.*4단계 활성/ }).click();
+    const aiPanel = user.locator('section[aria-labelledby="ai-assistant-panel-title"]');
+    await visible(aiPanel);
+    await visible(aiPanel.getByText('스마트 로컬 분석 모드'));
+    await aiPanel.getByLabel('AI 교통 비서 질문 입력').fill('야탑역에서 판교역 제일 빨리 가는 법 알려줘');
+    await aiPanel.getByLabel('AI 질문 전송').click();
+    const planActionBtn = aiPanel.getByRole('button', { name: /야탑역.*판교역.*경로 찾기/ }).first();
+    await visible(planActionBtn);
+    await planActionBtn.click();
+    await visible(user.getByRole('region', { name: '경로 찾기 및 택시비 비교' }));
+    await visible(user.locator('[data-route-marker="origin"]'));
+
+    // 모바일(390px)·태블릿(820px)·다크모드 가독성 및 가로 넘침 0건 확인
+    await user.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    for (const [width, height] of [[390, 844], [820, 1180], [1024, 768], [1366, 850]]) {
+      await user.setViewportSize({ width, height });
+      await fits(user);
+    }
+    await user.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await user.getByLabel('경로 찾기 닫기').click();
     await user.setViewportSize({ width: 390, height: 844 });
   });
   await t.test('첫 작성·연속 전송·관리자 인증과 읽음·양방향 입력·차단 및 해제', async () => {

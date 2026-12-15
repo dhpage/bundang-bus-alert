@@ -568,3 +568,19 @@
   .bundang-map-root .bundang-map-legend { font-size: 13px; max-width: 300px; padding: 0.5rem 0.75rem; }
   .bundang-map-root .bundang-map-legend [class*='text-[10px]'] { font-size: 12px; }
 }
+
+/* 경로 찾기 오버레이 마커 라벨 라이트/다크 대비 보강 (캔버스 invert 필터 외부) */
+.bundang-map-root .bundang-route-marker-label {
+  background-color: rgba(255, 255, 255, 0.97);
+  color: #0f172a;
+}
+
+:is(.bundang-map-root[data-theme='dark'], [data-theme='dark'] .bundang-map-root) .bundang-route-marker-label {
+  background-color: rgba(15, 23, 42, 0.96) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.68);
+}
+
+:is(.bundang-map-root[data-theme='dark'], [data-theme='dark'] .bundang-map-root) .bundang-route-marker-pin {
+  border-color: #f8fafc !important;
+}

@@ -99,3 +99,16 @@ export {
   sendAdminReply,
   setAdminRoomBlock,
 } from './feedbackApi.js';
+
+export {
+  getApiBaseUrl,
+  buildFunctionUrl,
+} from './apiBase.js';
+
+export {
+  planTransitRoute,
+} from './routeFinderApi.js';
+
+export {
+  askAiTrafficAssistant,
+} from './aiAssistantApi.js';

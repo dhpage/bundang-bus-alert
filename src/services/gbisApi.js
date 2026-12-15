@@ -7,6 +7,7 @@
  */
 
 import { getValidRawEtaSec } from '../engine/eta.js';
+import { buildFunctionUrl } from './apiBase.js';
 import {
   DEFAULT_ROUTE_ID,
   DEFAULT_STATION_ID,
@@ -180,15 +181,14 @@ export function extractClosestBusesFromArrivals(arrivals = []) {
 
 const DEFAULT_TIMEOUT_MS = 9000;
 
-async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  const params = new URLSearchParams();
+async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, baseUrl } = {}) {
+  const cleanQuery = {};
   for (const [key, val] of Object.entries(queryObj)) {
     if (val !== null && val !== undefined && String(val).trim() !== '') {
-      params.set(key, String(val).trim());
+      cleanQuery[key] = String(val).trim();
     }
   }
-  const queryStr = params.toString();
-  const url = queryStr ? `${path}?${queryStr}` : path;
+  const url = buildFunctionUrl(path, cleanQuery, { baseUrl });
 
   const timeoutController = new AbortController();
   const timerId = setTimeout(() => timeoutController.abort(new Error('REQUEST_TIMEOUT')), timeoutMs);
@@ -274,7 +274,7 @@ export async function searchBusRoutes(keyword = '', options = {}) {
     };
   }
 
-  const result = await fetchServerlessEnvelope('/.netlify/functions/gbis-route', { keyword: trimmed }, options);
+  const result = await fetchServerlessEnvelope('gbis-route', { keyword: trimmed }, options);
 
   if (!result.ok) {
     return {
@@ -305,7 +305,7 @@ export async function searchBusRoutes(keyword = '', options = {}) {
  */
 export async function loadNearbyStations({ lat = 37.3852, lng = 127.1232, bounds = null } = {}, options = {}) {
   const result = await fetchServerlessEnvelope(
-    '/.netlify/functions/gbis-station',
+    'gbis-station',
     { lat, lng },
     options
   );
@@ -354,7 +354,7 @@ export async function searchStations(keyword = '', options = {}) {
   }
 
   const result = await fetchServerlessEnvelope(
-    '/.netlify/functions/gbis-station',
+    'gbis-station',
     { keyword: trimmed },
     options
   );
@@ -409,7 +409,7 @@ export async function loadTrafficSignals(
     query.maxLng = bounds.maxLng.toFixed(5);
   }
 
-  const result = await fetchServerlessEnvelope('/.netlify/functions/traffic-signals', query, options);
+  const result = await fetchServerlessEnvelope('traffic-signals', query, options);
 
   if (!result.ok) {
     return {
@@ -442,7 +442,7 @@ export async function loadTrafficSignals(
 export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}) {
   const targetRouteId = String(routeId || DEFAULT_ROUTE_ID).trim();
   const result = await fetchServerlessEnvelope(
-    '/.netlify/functions/gbis-route',
+    'gbis-route',
     { routeId: targetRouteId },
     options
   );
@@ -491,7 +491,7 @@ export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}
 export async function loadRouteLocations(routeId = DEFAULT_ROUTE_ID, options = {}) {
   const targetRouteId = String(routeId || DEFAULT_ROUTE_ID).trim();
   const result = await fetchServerlessEnvelope(
-    '/.netlify/functions/gbis-location',
+    'gbis-location',
     { routeId: targetRouteId },
     options
   );
@@ -550,7 +550,7 @@ export async function loadStationArrivals(
   if (stationName) query.stationName = stationName;
   if (mobileNo) query.mobileNo = mobileNo;
 
-  const result = await fetchServerlessEnvelope('/.netlify/functions/gbis-arrival', query, options);
+  const result = await fetchServerlessEnvelope('gbis-arrival', query, options);
 
   if (!result.ok) {
     const mockArrivals = getMockStationArrivals({ stationId, routeId, stationSeq, stationName, mobileNo });

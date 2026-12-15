@@ -95,7 +95,7 @@ export function SettingsView({ mode = 'system', theme = null, onModeChange }) {
           <p className="text-xs text-slate-500 mt-0.5">화면 테마와 이용 환경을 맞춤 설정하세요.</p>
         </div>
         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-          v4.1 Dev
+          v4.2 Dev
         </span>
       </div>
 

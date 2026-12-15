@@ -228,6 +228,8 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 | `speed.js` | `estimateBusSpeeds` | 차량 목록과 이전 위치 스냅샷, 관측 시각, 선택적 구간 거리 | 속도 및 출처가 담긴 `buses`, 다음 관측에 쓸 `nextSnapshots` |
 | `crowding.js` | `evaluateCrowdingScore({ crowding, remainSeats, routeType })` | 혼잡도 등급, 잔여좌석, 노선유형 | `{ comfortScore, level, labelKo, recommendationKo }` |
 | `transfer.js` | `evaluateTransferOption({ legA, legB, walkSec })` | 하차 노선 보정 ETA, 환승 노선 보정 ETA, 도보 이동 시간(초) | `{ transferScore, bufferSec, feasibility: "SAFE" \| "TIGHT" \| "RISKY", summaryKo }` |
+| `taxiFare.js` *(v4.2)* | `estimateTaxiFare`, `calculateBusTripFare`, `compareTaxiAndBus` | 직선/도로 거리, 주간·심야(`23:00~04:00`) 시각, 버스 구간(`legs`) 및 소요 시간 | 성남시(경기도) 중형택시 예상 요금(`4,800원` 기본·`1.6km`·`131m/30초` 병산·우회계수 `1.32`·심야 `30%`), 수도권 통합환승 할인 반영 성인/청소년 버스비 및 절약액 |
+| `routeFinder.js` *(v4.2)* | `findTransitRoutes`, `sortRouteCandidates` | 출발·도착지, 노선·정류장 카탈로그, 실시간 도착 맵, 정렬 조건 | 직통(`DIRECT`) 및 1회 환승(`TRANSFER`) 경로 후보, 도보·대기·탑승 시간, 구간 좌표, 택시비 비교 객체 |
 
 ### 4.1 경로와 예측값의 해석
 
@@ -339,3 +341,16 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 2. `npx netlify dev`로 Functions와 Vite를 함께 실행하고 `http://localhost:8888/`와 `http://localhost:8888/admin`을 엽니다. 사용자 피드백을 보내고 다른 브라우저에서 관리자로 로그인해 답장, 읽음, 작성 중 표시, 차단과 해제를 확인합니다.
 3. `npm test`로 기존 버스 회귀·저장소 검사와 Wave 1 단위 검사를 실행합니다. `npm run build` 후 `npm run test:e2e`로 두 진입점과 390·820·1024·1180·1366px 화면, 테마, 검색, 시점 시간표와 신호 마커의 줌별 투영을 검증합니다. Windows에서는 Edge, 그 외 환경에서는 Chrome을 사용하며 `BROWSER_CHANNEL`로 변경할 수 있습니다. 별도 브라우저 프로필과 임시 비밀번호를 사용하고 외부 지도와 버스 API 요청은 테스트 데이터로 대체합니다.
 4. 설치와 오프라인 진입은 프로덕션 빌드로 검사합니다. 로컬에서는 `npm run preview`로 정적 파일을 확인하고, 스마트폰에서는 HTTPS 배포 주소의 `/`와 `/admin`을 각각 브라우저에서 열어 설치합니다. 두 아이콘의 이름과 시작 화면이 구분되는지 확인합니다.
+
+## 10. Wave 2 · v4.2 Dev (경로 찾기 · 택시비 비교 · 경로 즐겨찾기 · 4단계 AI 비서 · Capacitor 준비)
+
+- **버전 및 이중 PWA 유지**: `package.json` 및 `package-lock.json` 버전은 `4.2.0`이며, 앱·관리자 화면·두 HTML 제목·두 매니페스트 설명은 `v4.2 Dev`로 통일합니다.
+- **Capacitor 앱 전환 대비 API Base URL (`src/services/apiBase.js`)**: 모든 `src/services/*` 서버리스 호출이 `buildFunctionUrl(path, queryParams)`를 거치도록 단일화했습니다. 웹 배포 기본값(`VITE_API_BASE_URL=""`)은 기존과 동일한 상대 경로(`/.netlify/functions/*`)를 사용하며, 추후 Capacitor 하이브리드 앱 빌드 시 공개 도메인(`VITE_API_BASE_URL=https://...`)만 주입하면 코드 수정 없이 원격 Functions와 연결됩니다. 비밀 API 키는 여전히 `VITE_` 접두사 노출 0건을 유지합니다.
+- **경로 찾기 엔진·서버·지도 시각화 (`routeFinder.js`, `route-plan.js`, `RouteFinderPanel.jsx`, `routeOverlay.js`)**:
+  - 직통 및 1회 환승(동일 정류장·350m 이내 도보 환승) 후보를 계산하고 최단 시간·최소 환승·최저 요금 순 정렬과 출발↔도착 스왑, 내 위치 출발 설정, 오탈자·방면 검색을 지원합니다.
+  - 추천 경로 선택 시 `BundangMap` 위의 `routeOverlay.js`가 출발지(초록)·승하차·환승(주황)·도착지(빨강) 마커와 도보 점선 / 노선 색상 실선을 렌더링하고 `fitBounds`로 전체 경로를 맞추며, 닫기 시 기존 실시간 버스 지도로 즉시 복원합니다.
+- **성남시(경기도) 택시비 vs 버스비 비교 (`taxiFare.js`)**: 기본요금 4,800원(1.6km), 거리·시간 병산, 도로 우회 계수(1.32), 심야 할증(23:00~04:00, 30%) 기준 예상 택시비와 수도권 통합환승 할인이 적용된 버스 요금(성인/청소년) 절약 금액 및 시간 차이를 경로 카드마다 직관적으로 안내합니다.
+- **경로 즐겨찾기 (`useRouteFavorites.js` & `FavoritesPanel.jsx`)**: 자주 찾는 출발지→도착지 쌍을 `localStorage`(`bundang-bus:favorites:route-plans:v1`)에 영구 저장·삭제하고, 경로 찾기 화면과 기존 즐겨찾기 화면 양쪽에서 원클릭으로 재탐색합니다.
+- **4단계 대화형 AI 교통 비서 활성화 (`netlify/functions/ai-assistant.js` & `src/components/agent/AiAssistantPanel.jsx`)**:
+  - 기존 4단계 예정 플레이스홀더를 실제 대화형 AI 교통 비서로 전환했습니다.
+  - 서버 `process.env.GEMINI_API_KEY`가 설정되면 Gemini 공식 REST API(`gemini-2.5-flash`)로 근거 기반 브리핑을 생성하고, 키 미설정 또는 호출 실패 시에는 실제 도착·경로·택시비 데이터에 근거한 스마트 로컬 분석 모드(`LOCAL_SMART`)로 자동 폴백합니다. 응답 카드의 액션 버튼 클릭으로 경로 찾기 실행, 정류장/노선 열기, 지도 이동이 즉시 수행됩니다.

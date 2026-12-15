@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useRouteFavorites } from './useRouteFavorites.js';
 
 const STATIONS_KEY = 'bundang-bus:favorites:stations:v1';
 const ROUTES_KEY = 'bundang-bus:favorites:routes:v1';
@@ -52,6 +53,19 @@ export function useFavorites() {
   const toggleFavoriteRoute = useCallback((route) => update(setRoutes, ROUTES_KEY, 'routeId', route, 'toggle'), [update]);
   const isFavoriteStation = useCallback((id) => favoriteStations.some((item) => sameId(item.stationId, id)), [favoriteStations]);
   const isFavoriteRoute = useCallback((id) => favoriteRoutes.some((item) => sameId(item.routeId, id)), [favoriteRoutes]);
+  const routeFavorites = useRouteFavorites();
 
-  return { favoriteStations, favoriteRoutes, isFavoriteStation, isFavoriteRoute, addFavoriteStation, removeFavoriteStation, toggleFavoriteStation, addFavoriteRoute, removeFavoriteRoute, toggleFavoriteRoute };
+  return {
+    favoriteStations,
+    favoriteRoutes,
+    isFavoriteStation,
+    isFavoriteRoute,
+    addFavoriteStation,
+    removeFavoriteStation,
+    toggleFavoriteStation,
+    addFavoriteRoute,
+    removeFavoriteRoute,
+    toggleFavoriteRoute,
+    ...routeFavorites,
+  };
 }

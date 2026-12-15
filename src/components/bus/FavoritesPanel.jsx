@@ -1,8 +1,19 @@
 import { useEffect, useRef } from 'react';
-import { ArrowLeft, Bus, MapPin, Star, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bus, MapPin, Route, Star, Trash2 } from 'lucide-react';
 import { getBusTypeTheme } from './busTheme.jsx';
 
-export function FavoritesPanel({ favoriteStations = [], favoriteRoutes = [], onSelectStation, onSelectRoute, onRemoveStation, onRemoveRoute, onClose }) {
+export function FavoritesPanel({
+  favoriteStations = [],
+  favoriteRoutes = [],
+  favoriteRoutePlans = [],
+  onSelectStation,
+  onSelectRoute,
+  onSelectRoutePlan,
+  onRemoveStation,
+  onRemoveRoute,
+  onRemoveRoutePlan,
+  onClose,
+}) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4 space-y-4" aria-label="즐겨찾기">
       <div className="flex items-center justify-between gap-2">
@@ -35,6 +46,47 @@ export function FavoritesPanel({ favoriteStations = [], favoriteRoutes = [], onS
               </button>
               <button type="button" onClick={() => onRemoveRoute?.(route.routeId)} aria-label={`${route.routeName || route.routeId} 노선 즐겨찾기 삭제`} className="p-2 text-slate-400 hover:text-rose-600 cursor-pointer"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>
             </li>)}
+          </ul>
+        )}
+      </div>
+      <div className="space-y-2">
+        <h3 className="text-xs font-bold text-slate-600">자주 찾는 경로 ({favoriteRoutePlans.length})</h3>
+        {favoriteRoutePlans.length === 0 ? <p className="text-xs text-slate-500">저장한 경로가 없습니다.</p> : (
+          <ul className="divide-y divide-slate-100">
+            {favoriteRoutePlans.map((plan) => {
+              const originLabel = plan.origin?.stationName || '출발지';
+              const destLabel = plan.destination?.stationName || '도착지';
+              return (
+                <li key={plan.id} className="flex items-center gap-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectRoutePlan?.(plan)}
+                    className="flex flex-1 min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-emerald-50 cursor-pointer"
+                  >
+                    <Route className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1 flex-wrap text-sm font-semibold text-slate-900 break-words">
+                        <span>{originLabel}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                        <span>{destLabel}</span>
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {plan.sortBy === 'MIN_TRANSFER' ? '최소 환승' : plan.sortBy === 'LOWEST_FARE' ? '최저 요금' : '최단 시간'}
+                        {plan.passengerType === 'YOUTH' ? ' · 청소년 요금' : ''}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveRoutePlan?.(plan.id)}
+                    aria-label={`${originLabel}에서 ${destLabel} 경로 즐겨찾기 삭제`}
+                    className="p-2 text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

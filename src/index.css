@@ -154,7 +154,7 @@ body {
 [data-theme="dark"] :is(.bg-white, [class~="bg-white/95"], [class~="bg-white/90"], [class~="bg-white/80"]) {
   background-color: var(--surface);
 }
-[data-theme="dark"] :is(.bg-slate-50, .bg-slate-100, [class~="bg-slate-50/70"], [class~="bg-slate-100/80"], .bg-slate-200, [class~="bg-slate-200/70"], [class~="bg-slate-200/60"]) {
+[data-theme="dark"] :is(.bg-slate-50, .bg-slate-100, [class~="bg-slate-50/50"], [class~="bg-slate-50/70"], [class~="bg-slate-100/80"], .bg-slate-200, [class~="bg-slate-200/70"], [class~="bg-slate-200/60"]) {
   background-color: var(--surface-elevated);
 }
 [data-theme="dark"] :is(.text-slate-900, .text-slate-950, .text-slate-800, .text-slate-700) {
@@ -166,7 +166,7 @@ body {
 [data-theme="dark"] :is(.border-slate-100, .border-slate-200, .border-slate-300, [class~="border-slate-200/90"], [class~="border-slate-200/80"], .divide-slate-100 > :not(:last-child), .divide-slate-200 > :not(:last-child)) {
   border-color: var(--border-color);
 }
-[data-theme="dark"] :is(.bg-emerald-50, .bg-emerald-100, [class~="bg-emerald-50/65"], [class~="bg-emerald-50/70"], [class~="bg-emerald-50/80"]) {
+[data-theme="dark"] :is(.bg-emerald-50, .bg-emerald-100, [class~="bg-emerald-50/40"], [class~="bg-emerald-50/50"], [class~="bg-emerald-50/65"], [class~="bg-emerald-50/70"], [class~="bg-emerald-50/80"]) {
   background-color: #064e3b;
   color: #d1fae5;
 }
@@ -198,7 +198,7 @@ body {
 [data-theme="dark"] :is(.text-rose-900, .text-rose-800, .text-rose-700, .text-rose-600, .text-red-700) {
   color: #fda4af;
 }
-[data-theme="dark"] :is(.text-sky-900, .text-sky-700, .text-indigo-900, .text-indigo-800, .text-violet-700) {
+[data-theme="dark"] :is(.text-sky-900, .text-sky-800, .text-sky-700, .text-indigo-900, .text-indigo-800, .text-indigo-700, .text-violet-700) {
   color: #bae6fd;
 }
 [data-theme="dark"] :is(.border-emerald-200, .border-emerald-300, .border-emerald-400, [class~="border-emerald-200/80"], [class~="border-emerald-200/50"]) {

@@ -318,7 +318,7 @@ export function AdminApp() {
               <Shield className="w-7 h-7" />
             </div>
             <h1 className="text-xl font-black text-[var(--text-primary)] tracking-tight">분당 버스 알리미 관리자</h1>
-            <p className="text-xs font-bold text-emerald-700 mt-1">v4.1 Dev</p>
+            <p className="text-xs font-bold text-emerald-700 mt-1">v4.2 Dev</p>
             <p className="text-xs text-[var(--text-muted)] mt-1">관리자 비밀번호를 입력해 주세요.</p>
           </div>
 
@@ -367,7 +367,7 @@ export function AdminApp() {
             관리
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.1 Dev</h1>
+            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.2 Dev</h1>
             <p className="text-[11px] text-[var(--text-muted)]">피드백 대화 관리</p>
           </div>
         </div>

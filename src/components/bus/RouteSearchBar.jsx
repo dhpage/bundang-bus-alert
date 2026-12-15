@@ -8,6 +8,7 @@ import {
   Loader2,
   MapPin,
   Navigation,
+  Route,
   Search,
   Star,
   X,
@@ -56,6 +57,7 @@ export function RouteSearchBar({
   selectedStationSeq = null,
   selectedStation = null,
   onOpenFavorites,
+  onOpenRouteFinder = null,
   isStationFavorite = false,
   isRouteFavorite = false,
   onToggleStationFavorite,
@@ -624,8 +626,19 @@ export function RouteSearchBar({
         )}
       </div>
 
-      {(onOpenFavorites || (selectedStation && onToggleStationFavorite) || (route && onToggleRouteFavorite)) && (
+      {(onOpenRouteFinder || onOpenFavorites || (selectedStation && onToggleStationFavorite) || (route && onToggleRouteFavorite)) && (
         <div className="bus-search-favorites flex flex-wrap items-center gap-1.5">
+          {onOpenRouteFinder && (
+            <button
+              type="button"
+              onClick={onOpenRouteFinder}
+              aria-label="경로 찾기 모드 열기"
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+            >
+              <Route className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>경로 찾기</span>
+            </button>
+          )}
           {onOpenFavorites && <button type="button" onClick={onOpenFavorites} className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 cursor-pointer"><Star className="w-3.5 h-3.5" aria-hidden="true" />즐겨찾기 열기</button>}
           {selectedStation && onToggleStationFavorite && <button type="button" onClick={onToggleStationFavorite} aria-pressed={isStationFavorite} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${isStationFavorite ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-600'}`}>정류장 {isStationFavorite ? '저장됨' : '저장'}</button>}
           {route && onToggleRouteFavorite && <button type="button" onClick={onToggleRouteFavorite} aria-pressed={isRouteFavorite} className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${isRouteFavorite ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-600'}`}>노선 {isRouteFavorite ? '저장됨' : '저장'}</button>}

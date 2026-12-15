@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getValidRawEtaSec } from '../../engine/eta.js';
+import { getArrivalWatchKey } from '../../engine/notification.js';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -16,7 +17,7 @@ import {
 import { DATA_STATUS, getStatusMeta } from '../../services/index.js';
 import { getStationGuidance } from '../../services/stationGuidance.js';
 import { ArrivalCard } from './ArrivalCard.jsx';
-import { getBusTypeTheme } from './busTheme.jsx';
+import { formatStationDirection, getBusTypeTheme, sanitizeDirectionLabel } from './busTheme.jsx';
 
 const STATUS_BADGE_CLASSES = {
   emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -138,6 +139,28 @@ export function StationArrivalPanel({
 
   const sortedArrivals = useMemo(() => {
     let list = Array.isArray(arrivals) ? arrivals : [];
+    const isSelectedOrigin = selectedStation?.isOrigin === true || selectedStation?.schedule?.isOrigin === true;
+    const selectedSeq = selectedStation?.stationSeq;
+    if (viewMode === 'ROUTE' && isSelectedOrigin && selectedRoute?.routeId &&
+        selectedStation?.stationId && selectedSeq != null && selectedSeq !== '') {
+      list = list.map((arrival) => {
+        const order = arrival.staOrder ?? arrival.schedule?.staOrder;
+        if (arrival.isLinkedArrival || arrival.linkedStation || arrival.firstBus || arrival.secondBus ||
+            String(arrival.routeId) !== String(selectedRoute.routeId) ||
+            String(arrival.stationId) !== String(selectedStation.stationId) ||
+            order == null || order === '' || Number(order) !== Number(selectedSeq)) return arrival;
+        const schedule = { ...selectedRoute, ...selectedStation.schedule };
+        for (const [key, value] of Object.entries(arrival.schedule || {})) {
+          if (value !== null && value !== undefined && value !== '') schedule[key] = value;
+        }
+        return {
+          ...arrival,
+          isOrigin: true,
+          schedule: { ...schedule, staOrder: order, isOrigin: true,
+            firstStationSeq: selectedSeq, originStationName: schedule.originStationName || selectedStation.stationName },
+        };
+      });
+    }
     // A successful empty response can still show the selected route's schedule;
     // it must not invent a live arrival or an endpoint flag.
     if (list.length === 0 && dataStatus === DATA_STATUS.NO_BUSES && !isRefreshing &&
@@ -145,16 +168,19 @@ export function StationArrivalPanel({
       list = [{
         arrivalId: `empty-${selectedStation.stationId}-${selectedRoute.routeId}-${selectedStation.stationSeq ?? ''}`,
         stationId: selectedStation.stationId,
+        staOrder: selectedStation.stationSeq,
         stationName: selectedStation.stationName,
         mobileNo: selectedStation.mobileNo,
         routeId: selectedRoute.routeId,
         routeName: selectedRoute.routeName,
         routeType: selectedRoute.routeType,
-        directionText: selectedStation.directionText,
-        isOrigin: selectedStation.isOrigin === true,
+        directionText: sanitizeDirectionLabel(selectedStation.directionText),
+        nextStationName: sanitizeDirectionLabel(selectedStation.nextStationName),
+        directionLabel: sanitizeDirectionLabel(selectedStation.directionLabel),
+        isOrigin: isSelectedOrigin,
         isTerminal: selectedStation.isTerminal === true,
         status: 'NO_INFO', firstBus: null, secondBus: null,
-        schedule: { ...selectedRoute, isOrigin: selectedStation.isOrigin === true },
+        schedule: { ...selectedRoute, isOrigin: isSelectedOrigin },
         fetchedAt: lastUpdatedAt,
       }];
     }
@@ -188,7 +214,7 @@ export function StationArrivalPanel({
   );
 
   return (
-    <section aria-labelledby="station-arrival-heading" className={`space-y-3 ${className}`}>
+    <section aria-labelledby="station-arrival-heading" className={`bus-arrival-panel space-y-3 ${className}`}>
       {/* 선택된 정류소 & 새로고침 컨트롤 헤더 */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4 space-y-2 sm:space-y-3">
         {/* 모드 복귀/닫기 바 */}
@@ -248,13 +274,19 @@ export function StationArrivalPanel({
                   {selectedStation.mobileNo}
                 </span>
               )}
-              {viewMode === 'ROUTE' && selectedStation?.isOrigin === true && <span className="text-[10px] font-bold text-emerald-700">시점</span>}
-              {viewMode === 'ROUTE' && selectedStation?.isTerminal === true && <span className="text-[10px] font-bold text-violet-700">종점</span>}
+              {viewMode === 'ROUTE' && (selectedStation?.isOrigin === true || selectedStation?.schedule?.isOrigin === true) && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  시점
+                </span>
+              )}
+              {viewMode === 'ROUTE' && selectedStation?.isTerminal === true && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">
+                  종점
+                </span>
+              )}
             </div>
 
-            {selectedStation?.directionText && (
-              <p className="text-xs text-slate-500 pl-5.5">{selectedStation.directionText}</p>
-            )}
+            <p className="text-xs text-slate-500 pl-5.5">{formatStationDirection(selectedStation)}</p>
 
             {/* Special Station Guidance Banner */}
             {stationGuidance && (
@@ -433,10 +465,10 @@ export function StationArrivalPanel({
       ) : (
         <div className="space-y-3">
           {displayedArrivals.map((arrival) => {
-            const watchKey = `${arrival.stationId}:${arrival.routeId}`;
+            const watchKey = getArrivalWatchKey(arrival);
             return (
               <ArrivalCard
-                key={`${arrival.arrivalId || watchKey}:${arrival.staOrder ?? selectedStation?.stationSeq ?? ''}`}
+                key={watchKey}
                 arrival={arrival}
                 buses={buses}
                 signals={signals}

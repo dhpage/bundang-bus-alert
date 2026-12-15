@@ -1,5 +1,6 @@
 import {
   DEFAULT_CACHE_TTL_MS,
+  ROUTE_META_CACHE_TTL_MS,
   RESPONSE_HEADERS,
   errorEnvelope,
   fetchGbisOperation,
@@ -8,8 +9,68 @@ import {
   okEnvelope,
   toKstIsoString,
 } from './_lib/gbisClient.js';
-import { cleanStr, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
+import { cleanStr, getRouteMetadataBundle, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
 import { isSeongnamStation } from './_lib/seongnamCarriers.js';
+import { representativeDirectionLabel, sanitizeNextStationName } from '../../src/services/directionLabels.js';
+
+// Limit optional enrichment so a broad nearby search cannot trigger unbounded GBIS calls.
+async function enrichStationDirections(stations, deps) {
+  const targets = stations.filter((station) => !station.directionLabel || !station.nextStationName).slice(0, 12);
+  const detailCandidates = [];
+  let expired = false;
+  async function processVia(station) {
+    try {
+      const fetchVia = (operation) => fetchGbisOperation({
+        servicePath: 'busstationservice/v2', operation, params: { stationId: station.stationId },
+        listKey: ['busRouteList', 'busStationViaRouteList'], cacheTtlMs: ROUTE_META_CACHE_TTL_MS, ...deps,
+      });
+      const via = await fetchVia('getBusStationViaRouteListv2')
+        .catch(() => expired ? { items: [] } : fetchVia('getBusStationRouteListv2'));
+      if (expired) return;
+      station.directionLabel ||= representativeDirectionLabel(via.items.map((item) => item.routeDestName));
+      const routeIds = [...new Set(via.items.map((item) => cleanStr(item.routeId)).filter(Boolean))];
+      if (routeIds.length && routeIds.length <= 3) detailCandidates.push({ station, routeIds });
+    } catch {
+      // Direction is optional; leave unknown values empty on upstream failure.
+    }
+  }
+  async function processDetail({ station, routeIds }) {
+    try {
+      const bundles = await Promise.all(routeIds.map((id) => getRouteMetadataBundle(id, deps).catch(() => null)));
+      if (expired || bundles.some((bundle) => !bundle)) return;
+      if (bundles.some((bundle) => !(bundle.stations || []).some((stop) => stop.stationId === station.stationId))) return;
+      const visits = bundles.flatMap((bundle) => (bundle.stations || []).filter((stop) => stop.stationId === station.stationId));
+      if (!visits.length || visits.some((stop) => !stop.hasReliableStationSequence)) return;
+      const names = [...new Set(visits.map((stop) => sanitizeNextStationName(stop.nextStationName)).filter(Boolean))];
+      // A terminal or repeated visit with no next stop makes the direction ambiguous.
+      if (names.length === 1 && visits.every((stop) => sanitizeNextStationName(stop.nextStationName))) {
+        station.nextStationName ||= names[0];
+      }
+      station.directionLabel ||= representativeDirectionLabel(visits.map((stop) => stop.nextStationName));
+    } catch {
+      // Direction is optional; leave unknown values empty on upstream failure.
+    }
+  }
+  async function runBounded(items, concurrency, fn) {
+    let cursor = 0;
+    async function worker() {
+      while (!expired && cursor < items.length) await fn(items[cursor++]);
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  }
+  const work = (async () => {
+    await runBounded(targets, 9, processVia);
+    if (!expired) await runBounded(detailCandidates.slice(0, 4), 2, processDetail);
+  })();
+  let timer;
+  try {
+    await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, 1800); })]);
+  } finally {
+    expired = true;
+    clearTimeout(timer);
+  }
+  return stations.map((station) => ({ ...station }));
+}
 
 function parseOptionalCoord(value) {
   const str = cleanStr(value);
@@ -101,11 +162,12 @@ export async function executeGbisStation(event, deps = {}) {
         ...deps,
       });
 
-      const stations = aroundRes.empty
+      let stations = aroundRes.empty
         ? []
         : normalizeStationList(aroundRes.items).filter(
             (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
           );
+      stations = await enrichStationDirections(stations, deps);
 
       return jsonResponse(
         200,
@@ -134,7 +196,7 @@ export async function executeGbisStation(event, deps = {}) {
           (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
         );
 
-    const stations = sortStationSearchResults(filtered, keyword);
+    const stations = await enrichStationDirections(sortStationSearchResults(filtered, keyword), deps);
 
     return jsonResponse(
       200,

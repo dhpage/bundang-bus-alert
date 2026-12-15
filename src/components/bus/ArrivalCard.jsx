@@ -17,7 +17,7 @@ import {
   estimateTimetableDispatch,
   evaluateCrowdingScore,
 } from '../../engine/index.js';
-import { getBusTypeTheme } from './busTheme.jsx';
+import { getBusTypeTheme, sanitizeDirectionLabel } from './busTheme.jsx';
 
 const SEATED_ROUTE_TYPES = new Set(['WIDE', 'EXPRESS', 'AIRPORT']);
 
@@ -204,12 +204,12 @@ export function ArrivalCard({
       })
     : null;
 
+  const isOriginStop = arrival.isOrigin === true || arrival.schedule?.isOrigin === true;
   const timetable = estimateTimetableDispatch({
-    schedule: { ...(arrival.schedule || {}), isOrigin: arrival.isOrigin === true },
+    schedule: { ...(arrival.schedule || {}), isOrigin: isOriginStop },
     status: arrival.status,
     nowIso: arrival.fetchedAt || new Date().toISOString(),
   });
-  const isOriginStop = arrival.isOrigin === true;
   const isTerminalStop = arrival.isTerminal === true;
   const theme = getBusTypeTheme(arrival.routeType);
   const hasFirstBus = Boolean(arrival.firstBus && firstEta.adjustedEtaSec !== null);
@@ -224,10 +224,22 @@ export function ArrivalCard({
   const primaryCrowding = hasFirstBus ? firstCrowding : secondCrowding;
   const isWatching = Boolean(watchEntry && !watchEntry.completed);
   const isLinked = arrival?.isLinkedArrival === true || Boolean(arrival?.linkedStation);
+  const headingDirection = sanitizeDirectionLabel(arrival.directionText);
+  const nextStop = sanitizeDirectionLabel(arrival.nextStationName).replace(/\s*방면\s*$/, '').trim();
+  const representativeDirection = sanitizeDirectionLabel(arrival.directionLabel);
+  const directionKey = (value) => value.replace(/\s*방면\s*$/, '').replace(/\s+/g, '');
+  const extraDirections = [];
+  if (nextStop && directionKey(nextStop) !== directionKey(headingDirection)) {
+    extraDirections.push(`다음 정류장: ${nextStop}`);
+  }
+  if (representativeDirection && directionKey(representativeDirection) !== directionKey(headingDirection) &&
+      directionKey(representativeDirection) !== directionKey(nextStop)) {
+    extraDirections.push(representativeDirection.endsWith('방면') ? representativeDirection : `${representativeDirection} 방면`);
+  }
 
   return (
     <article
-      className={`bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-3 transition ${
+      className={`arrival-card bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-3 transition ${
         isSelectedRoute
           ? 'border-emerald-400 ring-1 ring-emerald-500/20'
           : 'border-slate-200/90 hover:border-slate-300'
@@ -273,7 +285,7 @@ export function ArrivalCard({
                   onSelectRoute ? 'hover:text-emerald-700 cursor-pointer' : 'cursor-default'
                 }`}
               >
-                <span className="break-words [overflow-wrap:anywhere]">{arrival.directionText || `${arrival.stationName} 경유`}</span>
+                <span className="break-words [overflow-wrap:anywhere]">{headingDirection || `${arrival.stationName} 경유`}</span>
                 {onSelectRoute && (
                   <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                 )}
@@ -294,6 +306,9 @@ export function ArrivalCard({
                 {arrival.companyName ? ` · ${arrival.companyName}` : ''}
               </span>
             </p>
+            {extraDirections.length > 0 && (
+              <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">{extraDirections.join(' · ')}</p>
+            )}
           </div>
         </div>
 

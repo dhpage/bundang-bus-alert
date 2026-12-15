@@ -1,5 +1,5 @@
 /**
- * Frontend serverless API client for Bundang Bus Notifier (Canary Stage 2).
+ * Frontend serverless API client for Bundang Bus Notifier (Dev Stage 2).
  * Calls ONLY `/.netlify/functions/*` endpoints and strictly distinguishes:
  *  1. LIVE: ok: true with active route/buses/arrivals/stations
  *  2. NO_BUSES: ok: true with 0 operating buses or no scheduled arrival (no fake buses mixed in)
@@ -24,11 +24,14 @@ import { filterSeongnamCarrierRoutes, isSeongnamStation } from './seongnamCarrie
 export { DEFAULT_ROUTE_ID, DEFAULT_STATION_ID, DEFAULT_QUICK_ROUTES } from './mockBundangData.js';
 
 export const NON_STOP_STATION_PATTERN =
-  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
+  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상\s*(?:정류[소장]|경유)/i;
 
 export function isNonStopStation(stationOrName) {
   if (stationOrName && typeof stationOrName === 'object' && stationOrName.isNonStopException === true) {
     return false;
+  }
+  if (stationOrName && typeof stationOrName === 'object' && stationOrName.isNonStop === true) {
+    return true;
   }
   const name =
     typeof stationOrName === 'string'

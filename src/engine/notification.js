@@ -7,6 +7,11 @@
 const MIN_ALERT_STOPS = 1;
 const MAX_ALERT_STOPS = 3;
 
+/** Identifies a route's particular visit to a station. */
+export function getArrivalWatchKey(arrival = {}) {
+  return `${arrival.stationId}:${arrival.routeId}:${arrival.staOrder ?? arrival.schedule?.staOrder ?? ''}`;
+}
+
 function toPositiveInt(value) {
   if (value === null || value === undefined || value === '') return null;
   const num = Number(value);

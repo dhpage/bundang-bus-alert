@@ -1,9 +1,19 @@
-import { CheckCircle2, Megaphone, Zap, ShieldCheck } from 'lucide-react';
-import { APP_VERSION_LABEL } from '../bus/busTheme.jsx';
+import {
+  CheckCircle2,
+  Clock,
+  Megaphone,
+  Navigation,
+  Search,
+  ShieldCheck,
+  SunMoon,
+  Tablet,
+  TrafficCone,
+  Zap,
+} from 'lucide-react';
 
 export function NoticesView() {
   return (
-    <div className="max-w-3xl mx-auto p-4 md:p-8 space-y-6 overflow-y-auto h-full bg-slate-50">
+    <div className="max-w-3xl mx-auto p-4 md:p-8 pb-20 md:pb-8 space-y-6 overflow-y-auto h-full bg-[var(--surface-muted)]">
       <div className="text-center space-y-2 py-4">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
           <Megaphone className="w-3.5 h-3.5 text-emerald-700" />
@@ -14,14 +24,65 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
-        {/* v4.0 Update */}
+        {/* v4.1 Dev Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
           <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
             새 소식
           </div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
+              v4.1 Dev
+            </span>
+            <h3 className="text-base font-bold text-slate-900">v4.1 (Dev 승격)</h3>
+          </div>
+          <ul className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <SunMoon className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>라이트 · 다크 · 시스템 모드:</strong> 설정에서 밝은 화면·어두운 화면을 고르거나 기기 설정에 자동으로 맞출 수 있으며, 지도와 관리자 화면도 함께 바뀝니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Navigation className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>다음 정류장 · 방면 한눈에 확인:</strong> 정류장 검색 결과, 상단 도착 안내, 지도에서 다음 정류장과 방면을 함께 보여줘 맞은편 정류장 혼동을 줄였습니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Search className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>자연어 · 오탈자 검색 추천:</strong> &ldquo;야탑역 가는 버스&rdquo;, &ldquo;서현역 근처 정류장&rdquo;처럼 문장으로 검색하거나 오타(&ldquo;야탑여&rdquo; 등)를 입력해도 알맞은 후보를 추천합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>첫 정차장 시점 시간표 안내:</strong> 노선 시작 구간에 무정차 정류장이 있는 경우 실제 첫 정차 정류장을 시점으로 안내하고 시간표 기준 출발 시각을 자동으로 표시합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <TrafficCone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>교차로 신호등 위치 정밀 보정:</strong> 분당 주요 교차로 114곳의 신호등 위치를 실제 도로 교차점에 맞춰 보정하고, 추정 신호 여부를 함께 안내합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Tablet className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>태블릿 · 모바일 화면 개선:</strong> 태블릿과 모바일 화면의 글자 크기, 버튼 터치 영역, 하단 여백을 넉넉하게 개선해 카드가 가려지지 않도록 다듬었습니다.
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        {/* v4.0 Update */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            이전 소식
+          </div>
           <div className="flex items-center gap-2 mb-3">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
-              {APP_VERSION_LABEL}
+              v4.0
             </span>
             <h3 className="text-base font-bold text-slate-900">정류장 안내와 피드백 기능 추가</h3>
           </div>

@@ -1,5 +1,7 @@
+import { sanitizeDirectionText, sanitizeNextStationName } from '../../services/directionLabels.js';
+
 /**
- * 분당 버스 알리미 Canary 지도 스타일·유형별 색상·좌표 정규화 유틸리티
+ * 분당 버스 알리미 Dev 지도 스타일·유형별 색상·좌표 정규화 유틸리티
  *
  * 유료 API 키나 클라이언트 노출용 환경변수를 일절 사용하지 않고,
  * 무료 오픈소스 벡터 타일(CARTO / OpenFreeMap)과 내부 폴백 스타일만 정의합니다.
@@ -325,7 +327,7 @@ export function isNonStopStation(station) {
   if (!station || typeof station !== 'object') return false;
   if (isYatap3DownboundException(station)) return false;
   const name = String(station.stationName ?? station.name ?? '');
-  return NON_STOP_STATION_PATTERN.test(name);
+  return station.isNonStop === true || NON_STOP_STATION_PATTERN.test(name);
 }
 
 export function getDisplayStationName(station, fallback = '정류소') {
@@ -344,6 +346,27 @@ export function getDisplayStationName(station, fallback = '정류소') {
     return baseName.replace(/\s*미정차/g, ' (미정차)').trim();
   }
   return `${baseName} (미정차)`;
+}
+
+function normalizeDirectionCandidate(value, appendSuffix = false) {
+  const raw = appendSuffix ? sanitizeNextStationName(value) : sanitizeDirectionText(value);
+  if (!raw) return '';
+  const cleaned = raw.replace(/\s*방면\s*$/, '').trim();
+  if (!cleaned) return '';
+  if (appendSuffix) return `${cleaned} 방면`;
+  return /방면$/.test(raw) ? raw : cleaned;
+}
+
+export function getStationDirection(station) {
+  const nextDir = normalizeDirectionCandidate(station?.nextStationName, true);
+  if (nextDir) return nextDir;
+  const labelDir = normalizeDirectionCandidate(station?.directionLabel, false);
+  if (labelDir) return labelDir;
+  return normalizeDirectionCandidate(station?.directionText, false);
+}
+
+export function getStationDisplayLabel(station) {
+  return [getDisplayStationName(station), getStationDirection(station)].filter(Boolean).join(' · ');
 }
 
 export function extractPlateLast4(vehicleNo) {

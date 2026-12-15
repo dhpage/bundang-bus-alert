@@ -1,4 +1,11 @@
 import {
+  formatDirectionLabel,
+  isInvalidDirectionOrStopName,
+  pickSanitized,
+  sanitizeDirectionText,
+  sanitizeNextStationName,
+} from '../../../src/services/directionLabels.js';
+import {
   ROUTE_META_CACHE_TTL_MS,
   cacheRouteMeta,
   cacheStationMeta,
@@ -42,7 +49,7 @@ const CROWDING_MAP = {
 };
 
 export const NON_STOP_STATION_PATTERN =
-  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상정류소/i;
+  /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상\s*(?:정류[소장]|경유)/i;
 
 const YATAP3_CHIAN_PATTERN = /야탑\s*3\s*동?\s*치안\s*센터/i;
 // 07378 is the stop toward 테크노파크.아파트동; 07289 is the opposite stop.
@@ -144,6 +151,31 @@ function toStationSeq(value) {
   if (value === null || value === undefined || cleanStr(value) === '') return null;
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function getOriginSequence(stations = []) {
+  const { first } = getStationSequenceBounds(stations);
+  if (first === null) return null;
+  const ordered = [...stations].sort((a, b) => a.stationSeq - b.stationSeq);
+  let index = 0;
+  const isVirtualOrWaypoint = (station) =>
+    /가상\s*(?:정류[소장]|경유)|\(\s*경유\s*\)|\[\s*경유\s*\]/i.test(cleanStr(station?.stationName));
+  const isExplicitPassThrough = (station) => {
+    if (isVirtualOrWaypoint(station)) return false;
+    return station.isNonStopException === true || station.isNonStop === true ||
+      /미정차/i.test(cleanStr(station?.stationName));
+  };
+  while (index < ordered.length && isExplicitPassThrough(ordered[index])) index += 1;
+  // A virtual/waypoint node is not evidence that the next stop is an origin.
+  if (index > 0 && index < ordered.length && !isNonStopStationName(ordered[index].stationName) &&
+      !isVirtualOrWaypoint(ordered[index]) && ordered[index].isNonStop !== true) {
+    return ordered[index].stationSeq;
+  }
+  if (index === 0 && !isNonStopStationName(ordered[0].stationName) &&
+      !isVirtualOrWaypoint(ordered[0]) && ordered[0].isNonStop !== true) {
+    return first;
+  }
+  return null;
 }
 
 function getStationSequenceBounds(stations = []) {
@@ -335,9 +367,7 @@ export function calculateBearing(fromPos, toPos) {
 }
 
 export function formatDirectionText(targetName) {
-  const clean = cleanStr(targetName);
-  if (!clean) return '';
-  return clean.endsWith('방면') ? clean : `${clean} 방면`;
+  return formatDirectionLabel(targetName);
 }
 
 /**
@@ -363,7 +393,7 @@ export function normalizeRouteSearchList(rawItems, keyword = '') {
         regionName: cleanStr(item.regionName),
         districtCd: cleanStr(item.districtCd),
         startStationName: cleanStr(item.startStationName || item.stStaNm),
-        endStationName: cleanStr(item.endStationName || item.edStaNm || item.routeDestName),
+        endStationName: cleanStr(item.endStationName || item.edStaNm) || sanitizeDirectionText(item.routeDestName),
       };
     })
     .filter((item) => item.routeId !== '');
@@ -464,7 +494,15 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
         turnYn: turnYn || 'N',
         _turnSeq: turnSeqCandidate,
         _rawStationSeq: rawStationSeq,
-        _rawDirection: cleanStr(item?.directionText ?? item?.routeDestName),
+        _rawDirection: pickSanitized(
+          [item?.directionLabel, item?.directionText, item?.routeDestName, item?.directionName],
+          sanitizeDirectionText
+        ),
+        _rawDirectionRaw: cleanStr(item?.directionLabel || item?.directionText || item?.routeDestName || item?.directionName),
+        _rawNextStationName: pickSanitized(
+          [item?.nextStationName, item?.nextStationNm],
+          sanitizeNextStationName
+        ),
         _rawIsNonStop: item?.isNonStop === true,
       };
     });
@@ -485,33 +523,63 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
     turnSeqFromRows ??
     (routeTurnSeq && routeTurnSeq > 0 ? routeTurnSeq : null);
 
-  const rawEndName = cleanStr(routeInfo?.endStationName);
-  const rawStartName = cleanStr(routeInfo?.startStationName);
+  const rawEndName = sanitizeDirectionText(routeInfo?.endStationName);
+  const rawStartName = sanitizeDirectionText(routeInfo?.startStationName);
+  const visibleFallbackStops = sorted.filter(
+    (s) => !isNonStopStationName(s.stationName) && !s._rawIsNonStop && !isInvalidDirectionOrStopName(s.stationName)
+  );
+  const sanitizedTurnName =
+    turnStation && !isNonStopStationName(turnStation.stationName) && !turnStation._rawIsNonStop
+      ? sanitizeDirectionText(turnStation.stationName)
+      : '';
   const outboundTarget =
     (rawEndName && rawEndName !== rawStartName ? rawEndName : '') ||
-    cleanStr(turnStation?.stationName) ||
+    sanitizedTurnName ||
     rawEndName ||
-    cleanStr(sorted[sorted.length - 1]?.stationName) ||
+    sanitizeDirectionText(visibleFallbackStops[visibleFallbackStops.length - 1]?.stationName) ||
     '종점';
   const inboundTarget =
     rawStartName ||
-    cleanStr(sorted[0]?.stationName) ||
+    sanitizeDirectionText(visibleFallbackStops[0]?.stationName) ||
     '기점';
 
   const outboundDir = formatDirectionText(outboundTarget);
   const inboundDir = formatDirectionText(inboundTarget);
 
   const enriched = sorted.map(
-    ({ _turnSeq, _rawStationSeq, _rawDirection, _rawIsNonStop, ...station }, idx) => {
+    ({ _turnSeq, _rawStationSeq, _rawDirection, _rawDirectionRaw, _rawNextStationName, _rawIsNonStop, ...station }, idx) => {
       const computedDirection =
         turnSeq !== null && station.stationSeq > turnSeq ? inboundDir : outboundDir;
       const rawNonStop = isNonStopStationName(station.stationName) || _rawIsNonStop;
       const isException = isYatap3DownboundNonStopException(
-        { ...station, directionText: _rawDirection },
+        { ...station, directionText: _rawDirectionRaw || _rawDirection },
         { stations: hasReliableStationSequence ? sorted : [], index: idx }
       );
 
-      const finalDirection = isException ? YATAP3_DEFAULT_DIRECTION : computedDirection;
+      const next = hasReliableStationSequence
+        ? sorted.slice(idx + 1).find((candidate, offset) =>
+            !isNonStopStationName(candidate.stationName) &&
+            !candidate._rawIsNonStop &&
+            !isInvalidDirectionOrStopName(candidate.stationName) &&
+            !isYatap3DownboundNonStopException(
+              { ...candidate, directionText: candidate._rawDirectionRaw || candidate._rawDirection },
+              { stations: sorted, index: idx + offset + 1 }
+            )
+          )
+        : null;
+      const rawNextIsNonStop = hasReliableStationSequence && _rawNextStationName && sorted.slice(idx + 1).some((candidate, offset) =>
+        candidate.stationName === _rawNextStationName && (
+          candidate._rawIsNonStop || isNonStopStationName(candidate.stationName) ||
+          isYatap3DownboundNonStopException(
+            { ...candidate, directionText: candidate._rawDirectionRaw || candidate._rawDirection },
+            { stations: sorted, index: idx + offset + 1 }
+          )
+        ));
+      const nextStationName = (!rawNextIsNonStop ? _rawNextStationName : '') ||
+        sanitizeNextStationName(next?.stationName);
+      const directionLabel = isException ? YATAP3_DEFAULT_DIRECTION :
+        formatDirectionLabel(_rawDirection) || (nextStationName ? formatDirectionText(nextStationName) : '');
+      const finalDirection = isException ? YATAP3_DEFAULT_DIRECTION : formatDirectionLabel(_rawDirection) || computedDirection;
       const finalStationName = isException
         ? formatNonStopExceptionName(station.stationName)
         : station.stationName;
@@ -520,6 +588,8 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
         ...station,
         stationName: finalStationName,
         directionText: finalDirection,
+        nextStationName,
+        directionLabel,
         isNonStop: rawNonStop || isException,
         isNonStopException: isException,
         hasReliableStationSequence,
@@ -527,7 +597,8 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
     }
   );
 
-  const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(enriched);
+  const { last: lastStationSeq } = getStationSequenceBounds(enriched);
+  const firstStationSeq = getOriginSequence(enriched);
 
   return enriched.map((station, index) => {
     const isOrigin =
@@ -625,7 +696,8 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
   const routeInfo = normalizeRouteInfo(rawInfo, cleanId);
   const allStations = normalizeRouteStations(stationsRes.items, routeInfo, rawInfo);
   const visibleStations = allStations.filter((s) => !shouldExcludeNonStopStation(s));
-  const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(allStations);
+  const { last: lastStationSeq } = getStationSequenceBounds(allStations);
+  const firstStationSeq = getOriginSequence(allStations);
 
   const stationsBySeq = new Map();
   const stationsById = new Map();
@@ -715,12 +787,21 @@ export function normalizeStationList(rawStations = []) {
     const lng = toFiniteCoord(item.x ?? item.lng);
     if (lat === null || lng === null) continue;
 
-    const rawDirectionText = cleanStr(item.directionText ?? item.routeDestName);
+    const rawDirectionText = pickSanitized(
+      [item.directionLabel, item.directionText, item.routeDestName, item.directionName],
+      sanitizeDirectionText
+    );
+    const nextStationName = pickSanitized(
+      [item.nextStationName, item.nextStationNm],
+      sanitizeNextStationName
+    );
+    const directionLabel = formatDirectionLabel(rawDirectionText) ||
+      (nextStationName ? formatDirectionText(nextStationName) : '');
     const stationCandidate = {
       stationId,
       stationName: rawStationName,
       mobileNo: cleanStr(item.mobileNo),
-      directionText: rawDirectionText,
+      directionText: rawDirectionText || cleanStr(item.directionText || item.routeDestName || item.directionName),
       position: { lat, lng },
       isNonStop: isNonStopStationName(rawStationName) || item.isNonStop === true,
       isNonStopException: item.isNonStopException === true,
@@ -735,6 +816,9 @@ export function normalizeStationList(rawStations = []) {
       mobileNo: cleanStr(item.mobileNo),
       regionName: cleanStr(item.regionName),
       position: { lat, lng },
+      directionText: rawDirectionText,
+      nextStationName,
+      directionLabel: isException ? YATAP3_DEFAULT_DIRECTION : directionLabel,
     };
     if (isException) {
       normalized.isNonStop = true;
@@ -1018,7 +1102,7 @@ export function normalizeArrivals(
     const resolvedRouteId = cleanStr(item.routeId) || cleanStr(viaItem?.routeId);
 
     const routeMeta =
-      (routeBundle && (!routeBundle.routeInfo || routeBundle.routeInfo.routeId === resolvedRouteId)
+      (routeBundle && (!routeBundle.routeInfo?.routeId || routeBundle.routeInfo.routeId === resolvedRouteId)
         ? routeBundle
         : null) ||
       routeBundlesById?.get(resolvedRouteId) ||
@@ -1067,8 +1151,9 @@ export function normalizeArrivals(
         mapRouteType('', routeMeta?.routeInfo?.routeTypeLabel, routeName).routeType;
 
     const directionText =
-      formatDirectionText(item.routeDestName || viaItem?.routeDestName) ||
-      matchedStationFromRoute?.directionText ||
+      formatDirectionText(item.routeDestName) ||
+      formatDirectionText(viaItem?.routeDestName) ||
+      sanitizeDirectionText(matchedStationFromRoute?.directionText) ||
       formatDirectionText(routeMeta?.routeInfo?.endStationName) ||
       '';
 
@@ -1111,7 +1196,8 @@ export function normalizeArrivals(
     const visibleStations =
       routeMeta?.visibleStations ??
       allStations.filter((s) => !shouldExcludeNonStopStation(s));
-    const { first: firstStationSeq, last: lastStationSeq } = getStationSequenceBounds(allStations);
+    const { last: lastStationSeq } = getStationSequenceBounds(allStations);
+    const firstStationSeq = getOriginSequence(allStations);
     const totalStations =
       routeMeta?.totalStations ?? (allStations.length > 0 ? allStations.length : null);
 
@@ -1127,13 +1213,15 @@ export function normalizeArrivals(
     const isTerminal = Boolean(matchedStationFromRoute && staOrder !== null &&
       lastStationSeq !== null && staOrder === lastStationSeq);
 
+    const confirmedOrigin = allStations.find((station) => station.stationSeq === firstStationSeq);
     const originStationName = isInbound
-      ? cleanStr(routeInfo?.endStationName) ||
-        cleanStr(routeMeta?.turnStationName) ||
-        cleanStr(routeInfo?.startStationName) ||
+      ? sanitizeNextStationName(routeInfo?.endStationName) ||
+        sanitizeNextStationName(routeMeta?.turnStationName) ||
+        sanitizeNextStationName(routeInfo?.startStationName) ||
         cleanStr(visibleStations[0]?.stationName) ||
         cleanStr(allStations[0]?.stationName)
-      : cleanStr(routeInfo?.startStationName) ||
+      : sanitizeNextStationName(confirmedOrigin?.stationName) ||
+        sanitizeNextStationName(routeInfo?.startStationName) ||
         cleanStr(visibleStations[0]?.stationName) ||
         cleanStr(allStations[0]?.stationName);
 
@@ -1166,6 +1254,21 @@ export function normalizeArrivals(
       originStationName,
     };
 
+    const nextStationName = pickSanitized(
+      [
+        item.nextStationName,
+        item.nextStationNm,
+        viaItem?.nextStationName,
+        viaItem?.nextStationNm,
+        staOrder !== null ? matchedStationFromRoute?.nextStationName : '',
+      ],
+      (value) => {
+        const name = sanitizeNextStationName(value);
+        if (!name) return '';
+        const knownStops = allStations.filter((station) => station.stationName === name);
+        return knownStops.some((station) => station.isNonStop || station.isNonStopException) ? '' : name;
+      }
+    );
     const normalized = {
       arrivalId: `GBIS-${resolvedStationId}-${resolvedRouteId}`,
       provider: 'GBIS',
@@ -1176,6 +1279,20 @@ export function normalizeArrivals(
       routeName,
       routeType,
       directionText: isNonStopExceptionStation ? YATAP3_DEFAULT_DIRECTION : directionText,
+      nextStationName,
+      directionLabel: isNonStopExceptionStation ? YATAP3_DEFAULT_DIRECTION :
+        pickSanitized(
+          [
+            item.directionLabel,
+            item.directionText,
+            item.routeDestName,
+            viaItem?.directionLabel,
+            viaItem?.directionText,
+            viaItem?.routeDestName,
+            staOrder !== null ? matchedStationFromRoute?.directionLabel : '',
+          ],
+          formatDirectionLabel
+        ) || formatDirectionLabel(nextStationName),
       isNonStop: stationCandidate.isNonStop || isNonStopExceptionStation,
       isNonStopException: isNonStopExceptionStation,
       staOrder,

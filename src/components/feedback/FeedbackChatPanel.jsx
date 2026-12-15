@@ -126,7 +126,7 @@ export function FeedbackChatPanel({ isActive = true, onUnreadChange }) {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-slate-50 overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 bg-[var(--surface-muted)] overflow-hidden">
       {/* Header info */}
       <div className="bg-white px-4 py-3 border-b border-slate-200 flex items-center justify-between shadow-xs">
         <div className="flex items-center gap-2">

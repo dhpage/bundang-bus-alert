@@ -17,12 +17,17 @@ import {
   addSearchHistoryItem,
   clearSearchHistory,
   isNonStopStation,
+  loadNearbyStations,
   loadSearchHistory,
+  loadStationArrivals,
   removeSearchHistoryItem,
   searchBusRoutes,
   searchStations,
 } from '../../services/index.js';
-import { getBusTypeTheme } from './busTheme.jsx';
+import { formatStationDirection, getBusTypeTheme } from './busTheme.jsx';
+import { parseSearchQuery, suggestSearchCorrections } from '../../engine/search.js';
+import { MOCK_SEONGNAM_STATIONS, searchMockRoutes } from '../../services/mockBundangData.js';
+import { distanceMeters } from '../../hooks/useNearbyFavoritePrompt.js';
 
 const SEARCH_TABS = [
   { id: 'all', label: '통합' },
@@ -76,6 +81,9 @@ export function RouteSearchBar({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [searchNotice, setSearchNotice] = useState(null);
+  const [suggestionCandidates, setSuggestionCandidates] = useState([]);
+  const [interpretation, setInterpretation] = useState('');
+  const [alternatives, setAlternatives] = useState([]);
   const [searchHistory, setSearchHistory] = useState(() => loadSearchHistory());
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(false);
   const [isRouteStopsExpanded, setIsRouteStopsExpanded] = useState(false);
@@ -83,6 +91,7 @@ export function RouteSearchBar({
   const containerRef = useRef(null);
   const activeStationChipRef = useRef(null);
   const searchSeqRef = useRef(0);
+  const suggestionSeqRef = useRef(0);
 
   const visibleStations = useMemo(
     () => (Array.isArray(stations) ? stations.filter((s) => !isNonStopStation(s)) : []),
@@ -111,9 +120,45 @@ export function RouteSearchBar({
 
   useEffect(() => { setIsRouteStopsExpanded(false); }, [route?.routeId]);
 
-  async function handleSearchSubmit(event) {
+
+  useEffect(() => {
+    const text = keyword.trim().replace(/\s+/g, '');
+    if (text.length < 2) { setSuggestionCandidates([]); return undefined; }
+    let cancelled = false;
+    const seq = ++suggestionSeqRef.current;
+    const timer = setTimeout(async () => {
+      try {
+        const prefix = text.slice(0, Math.max(2, text.length - 1));
+        const [stationRes, routeRes] = await Promise.all([
+          (onSearchStations || searchStations)(prefix),
+          /\d/.test(prefix) ? (onSearch || searchBusRoutes)(prefix) : Promise.resolve(null),
+        ]);
+        if (!cancelled && seq === suggestionSeqRef.current) setSuggestionCandidates([...(stationRes?.stations || []), ...(routeRes?.routes || [])]);
+      } catch { if (!cancelled) setSuggestionCandidates([]); }
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [keyword, onSearch, onSearchStations]);
+  const suggestions = useMemo(() => suggestSearchCorrections(keyword, [
+    ...MOCK_SEONGNAM_STATIONS, ...searchMockRoutes(''), ...stations, ...suggestionCandidates,
+    ...searchHistory.map((item) => item.label), '야탑역', '미금역', '서현역', '판교역',
+  ]), [keyword, stations, suggestionCandidates, searchHistory]);
+
+  function invalidateSearch() {
+    ++searchSeqRef.current;
+    ++suggestionSeqRef.current;
+    setIsSearching(false);
+    setRouteResults([]);
+    setStationResults([]);
+    setSearchNotice(null);
+    setSearchError(null);
+    setInterpretation('');
+    setAlternatives([]);
+  }
+
+  async function handleSearchSubmit(event, suppliedKeyword, suppliedTab) {
     event.preventDefault();
-    const trimmed = keyword.trim();
+    const trimmed = (suppliedKeyword ?? keyword).trim();
+    const activeTab = suppliedTab || searchTab;
     if (!trimmed) {
       setRouteResults([]);
       setStationResults([]);
@@ -127,43 +172,84 @@ export function RouteSearchBar({
     setIsSearching(true);
     setSearchError(null);
     setSearchNotice(null);
+    setInterpretation('');
+    setAlternatives([]);
+    setRouteResults([]);
+    setStationResults([]);
     setIsDropdownOpen(true);
 
     try {
-      const needRoutes = searchTab === 'all' || searchTab === 'route';
-      const needStations = searchTab === 'all' || searchTab === 'station';
-
-      const [routeRes, stationRes] = await Promise.all([
-        needRoutes
-          ? onSearch
-            ? onSearch(trimmed)
-            : searchBusRoutes(trimmed)
-          : Promise.resolve(null),
-        needStations
-          ? onSearchStations
-            ? onSearchStations(trimmed)
-            : searchStations(trimmed)
-          : Promise.resolve(null),
-      ]);
-
+      const parsed = parseSearchQuery(trimmed);
+      const naturalPlace = Boolean(parsed.isNatural && parsed.place && activeTab !== 'route');
+      const findStations = onSearchStations || searchStations;
+      const findRoutes = onSearch || searchBusRoutes;
+      const stationRes = (naturalPlace || activeTab !== 'route')
+        ? await findStations(naturalPlace ? parsed.place : trimmed) : null;
       if (seq !== searchSeqRef.current) return;
-
-      const rList = Array.isArray(routeRes?.routes)
-        ? routeRes.routes
-        : Array.isArray(routeRes)
-          ? routeRes
-          : [];
-      const rawStations = Array.isArray(stationRes?.stations)
-        ? stationRes.stations
-        : Array.isArray(stationRes)
-          ? stationRes
-          : [];
+      const rawStations = Array.isArray(stationRes?.stations) ? stationRes.stations : Array.isArray(stationRes) ? stationRes : [];
       const sList = rawStations.filter((st) => !isNonStopStation(st));
-
+      let displayedStations = sList;
+      let routeRes = null;
+      let rList = [];
+      let hasFallback = !!stationRes?.isFallback;
+      let nextInterpretation = '';
+      let nextAlternatives = [];
+      if (naturalPlace && parsed.isNearby) {
+        const anchor = sList.find((station) => Number.isFinite(Number(station?.position?.lat)) && Number.isFinite(Number(station?.position?.lng)) && station?.position?.lat != null && station?.position?.lng != null);
+        if (anchor) {
+          const point = { lat: Number(anchor.position.lat), lng: Number(anchor.position.lng) };
+          const nearby = await loadNearbyStations(point);
+          if (seq !== searchSeqRef.current) return;
+          hasFallback ||= nearby.isFallback;
+          const unique = new Map();
+          for (const station of [anchor, ...(nearby.stations || [])]) {
+            const lat = Number(station?.position?.lat), lng = Number(station?.position?.lng);
+            if (!station.stationId || station?.position?.lat == null || station?.position?.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || isNonStopStation(station)) continue;
+            const distance = distanceMeters(point, { lat, lng });
+            if (distance <= 1000) unique.set(station.stationId, { ...station, searchDistanceMeters: Math.round(distance) });
+          }
+          displayedStations = [...unique.values()].sort((a, b) => a.searchDistanceMeters - b.searchDistanceMeters);
+          nextInterpretation = `“${anchor.stationName}” 기준 직선거리 1km 안의 정류장입니다. 실제 이동 거리는 다를 수 있습니다.`;
+        } else if (sList.length) {
+          nextInterpretation = '기준 정류장의 좌표가 없어 이름이 일치하는 정류장만 표시합니다. 지도에서 위치를 확인해 주세요.';
+        } else {
+          nextInterpretation = `“${parsed.place}” 기준 정류장을 찾지 못했습니다.`;
+        }
+      } else if (naturalPlace && activeTab !== 'station') {
+        const stationArrivals = await Promise.all(sList.slice(0, 8).map((station) => loadStationArrivals(station)));
+        if (seq !== searchSeqRef.current) return;
+        hasFallback ||= stationArrivals.some((result) => result.isFallback);
+        const unique = new Map();
+        for (const result of stationArrivals) for (const item of result.arrivals || []) {
+          // Linked arrivals are nearby alternatives, not routes serving this stop.
+          if (item.isLinkedArrival || item.linkedStation) continue;
+          const routeMatches = !parsed.routeNumber || String(item.routeName).toLowerCase() === parsed.routeNumber.toLowerCase();
+          const typeMatches = !parsed.routeType || item.routeType === parsed.routeType || (parsed.routeType === 'WIDE' && item.routeType === 'EXPRESS');
+          if (item.routeId && routeMatches && typeMatches) unique.set(item.routeId, item);
+        }
+        rList = [...unique.values()];
+        displayedStations = [];
+        if (rList.length) {
+          nextInterpretation = `“${parsed.place}” 정류장에 정차하는${parsed.routeNumber ? ` ${parsed.routeNumber}번` : ''}${parsed.routeType === 'WIDE' ? ' 광역' : ''} 노선입니다. 목적지 방향은 노선 상세에서 확인해 주세요.${sList.length > 8 ? ' 일치 정류장 중 앞의 8곳을 조회했습니다.' : ''}`;
+        } else {
+          nextInterpretation = sList.length ? '조건에 맞는 경유 노선을 찾지 못했습니다.' : `“${parsed.place}” 정류장을 찾지 못했습니다.`;
+          nextAlternatives.push({ label: `“${parsed.place}” 정류장 확인`, keyword: parsed.place, tab: 'station' });
+          if (parsed.routeNumber) nextAlternatives.push({ label: `${parsed.routeNumber}번 노선 확인`, keyword: parsed.routeNumber, tab: 'route' });
+          else if (parsed.routeType) nextAlternatives.push({ label: '버스 유형 없이 다시 찾기', keyword: `${parsed.place} 가는 버스`, tab: 'all' });
+        }
+      } else {
+        const routeKeyword = parsed.routeNumber || trimmed;
+        routeRes = activeTab !== 'station' && !parsed.isNearby ? await findRoutes(routeKeyword) : null;
+        rList = Array.isArray(routeRes?.routes) ? routeRes.routes : Array.isArray(routeRes) ? routeRes : [];
+        if (parsed.routeType) rList = rList.filter((item) => item.routeType === parsed.routeType || (parsed.routeType === 'WIDE' && item.routeType === 'EXPRESS'));
+      }
+      if (seq !== searchSeqRef.current) return;
+      setInterpretation(nextInterpretation);
+      setAlternatives(nextAlternatives);
       setRouteResults(rList);
-      setStationResults(sList);
+      setStationResults(displayedStations);
 
-      if (routeRes?.isFallback || stationRes?.isFallback) {
+      if (routeRes?.isFallback || hasFallback) {
         setSearchNotice('분당 모의 목록 기준 검색 결과입니다.');
       }
     } catch {
@@ -195,12 +281,9 @@ export function RouteSearchBar({
   }
 
   function handleClearSearch() {
+    invalidateSearch();
     setKeyword('');
-    setRouteResults([]);
-    setStationResults([]);
     setIsDropdownOpen(false);
-    setSearchError(null);
-    setSearchNotice(null);
   }
 
   function handleSelectHistoryItem(entry) {
@@ -275,7 +358,7 @@ export function RouteSearchBar({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSearchTab(tab.id)}
+                onClick={() => { invalidateSearch(); setIsDropdownOpen(false); setSearchTab(tab.id); }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                   active
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -330,7 +413,7 @@ export function RouteSearchBar({
             <input
               type="text"
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={(e) => { invalidateSearch(); setSuggestionCandidates([]); setKeyword(e.target.value); setIsDropdownOpen(false); }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setIsDropdownOpen(false);
               }}
@@ -364,6 +447,23 @@ export function RouteSearchBar({
           </button>
         </form>
 
+        {suggestions.length > 0 && keyword.trim() && !isDropdownOpen && (
+          <div aria-label="검색어 추천" className="flex flex-wrap gap-1.5 mt-2">
+            {suggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-2.5 py-1 transition cursor-pointer"
+                onClick={(event) => {
+                  setKeyword(suggestion);
+                  handleSearchSubmit(event, suggestion);
+                }}
+              >
+                혹시 {suggestion} 찾으시나요?
+              </button>
+            ))}
+          </div>
+        )}
         {/* 통합 검색 결과 드롭다운 */}
         {isDropdownOpen && (
           <div
@@ -371,6 +471,42 @@ export function RouteSearchBar({
             aria-label="노선 및 정류장 검색 결과"
             className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto"
           >
+            {!isSearching && suggestions.length > 0 && (
+              <div aria-label="검색어 추천" className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-slate-100">
+                {suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-2.5 py-1 transition cursor-pointer"
+                    onClick={(event) => {
+                      setKeyword(suggestion);
+                      handleSearchSubmit(event, suggestion);
+                    }}
+                  >
+                    혹시 {suggestion} 찾으시나요?
+                  </button>
+                ))}
+              </div>
+            )}
+            {alternatives.length > 0 && (
+              <div className="flex flex-wrap gap-2 px-3 py-2 border-b border-slate-100">
+                {alternatives.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-3 py-1.5 transition cursor-pointer"
+                    onClick={(event) => {
+                      setKeyword(option.keyword);
+                      setSearchTab(option.tab);
+                      handleSearchSubmit(event, option.keyword, option.tab);
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {interpretation && <p role="status" className="px-3.5 py-2 text-xs text-slate-700 bg-slate-50">{interpretation}</p>}
             {searchNotice && (
               <div className="px-3.5 py-2 text-[11px] font-medium text-amber-700 bg-amber-50 border-b border-amber-100">
                 {searchNotice}
@@ -465,7 +601,7 @@ export function RouteSearchBar({
                                     {station.stationName}
                                   </p>
                                   <p className="text-[11px] text-slate-500 truncate">
-                                    {station.mobileNo ? `정류소 번호 ${station.mobileNo}` : '정류소'}
+                                    {formatStationDirection(station)}{station.mobileNo ? ` · ${station.mobileNo}` : ''}{station.searchDistanceMeters != null ? ` · 직선거리 ${station.searchDistanceMeters}m` : ''}
                                     {station.regionName ? ` · ${station.regionName}` : ''}
                                   </p>
                                 </div>
@@ -669,6 +805,7 @@ export function RouteSearchBar({
                 </div>
               </div>
 
+              {selectedStation && <p className="text-xs font-medium text-slate-600">{formatStationDirection(selectedStation)}</p>}
               <div
                 role="list"
                 aria-label="경유 정류소 빠른 칩 목록"

@@ -10,6 +10,8 @@ export {
   USER_LOCATION_ZOOM,
   computeDeclutteredBusLayout,
   getDisplayStationName,
+  getStationDirection,
+  getStationDisplayLabel,
   isNonStopStation,
   isYatap3DownboundException,
   normalizeUserLocation,

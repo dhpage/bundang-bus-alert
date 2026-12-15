@@ -4,6 +4,7 @@ import { version } from '../package.json';
 import { useFavorites } from './hooks/useFavorites.js';
 import { distanceMeters, useNearbyFavoritePrompt } from './hooks/useNearbyFavoritePrompt.js';
 import { usePwaInstall } from './hooks/usePwaInstall.js';
+import { useTheme } from './hooks/useTheme.js';
 import {
   BUNDANG_CENTER,
   BundangMap,
@@ -11,7 +12,6 @@ import {
 } from './components/map/index.js';
 import {
   AlertToastBanner,
-  CanaryBadge,
   FavoritesPanel,
   FavoriteSuggestionDialog,
   IdleMenuPanel,
@@ -23,12 +23,14 @@ import {
   ComingSoonView,
   NoticesView,
   ResponsiveMenuBar,
+  SettingsView,
 } from './components/menu/index.js';
 import { FeedbackChatPanel } from './components/feedback/index.js';
 import { AgentPlaceholderPanel } from './components/agent/index.js';
 import {
   estimateBusSpeeds,
   evaluateApproachAlert,
+  getArrivalWatchKey,
 } from './engine/index.js';
 import {
   DATA_STATUS,
@@ -46,6 +48,7 @@ import {
   pickDefaultStation,
   requestBrowserNotificationPermission,
   resolveBundleStatus,
+  sanitizeNextStationName,
 } from './services/index.js';
 
 const MAX_CACHED_NEARBY_STATIONS = 600;
@@ -101,7 +104,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
   const { canInstall, promptInstall } = usePwaInstall();
-  const versionLabel = formatVersionLabel(version);
+  const versionLabel = `${formatVersionLabel(version)} Dev`;
+  const { mode, theme, setMode } = useTheme();
 
   // 3-stage KakaoBus-style view mode: 'IDLE' | 'STATION' | 'ROUTE'
   const [viewMode, setViewMode] = useState('IDLE');
@@ -117,6 +121,26 @@ export default function App() {
   const [selectedStation, setSelectedStation] = useState(null);
   const [originStation, setOriginStation] = useState(null);
   const [arrivals, setArrivals] = useState([]);
+
+  // A stop can serve several branches. Only display a shared onward stop
+  // when the current visit is unambiguous. The linked 8 belongs to another stop.
+  const displayedStation = useMemo(() => {
+    if (!selectedStation || sanitizeNextStationName(selectedStation.nextStationName)) {
+      return selectedStation;
+    }
+    const visits = arrivals.filter(arrival => !arrival.isLinkedArrival && !arrival.linkedStation &&
+      String(arrival.stationId) === String(selectedStation.stationId) &&
+      (viewMode !== 'ROUTE' || selectedStation.stationSeq == null ||
+        Number(arrival.staOrder) === Number(selectedStation.stationSeq)));
+    const [first] = visits;
+    if (!first) return selectedStation;
+    const nextStationName = visits.every(visit => visit.nextStationName === first.nextStationName)
+      ? sanitizeNextStationName(first.nextStationName) : '';
+    const directionLabel = selectedStation.directionLabel ||
+      (visits.every(visit => visit.directionLabel === first.directionLabel) ? first.directionLabel : '');
+    if (!nextStationName && !directionLabel) return selectedStation;
+    return { ...selectedStation, nextStationName, directionLabel };
+  }, [selectedStation, arrivals, viewMode]);
 
   // Intersection signals (active only when zoom >= 15), user location, & Stage 3 incidents slot
   const [signals, setSignals] = useState([]);
@@ -198,8 +222,7 @@ export default function App() {
       const matchedArrival = arrivalsList.find(
         (arr) =>
           arr &&
-          String(arr.routeId) === String(watchEntry.routeId) &&
-          (!stationIdHint || String(arr.stationId || stationIdHint) === String(watchEntry.stationId))
+          getArrivalWatchKey({ ...arr, stationId: arr.stationId || stationIdHint }) === key
       );
 
       if (!matchedArrival) continue;
@@ -476,18 +499,20 @@ export default function App() {
     if (activeWatchList.length === 0) return undefined;
 
     const timerId = setInterval(async () => {
-      const watchesByStation = new Map();
+      // A station-wide response may only include the first visit of a loop.
+      const queries = new Map();
       for (const w of Object.values(watchMapRef.current)) {
         if (!w || w.completed || !w.stationId) continue;
-        if (!watchesByStation.has(w.stationId)) {
-          watchesByStation.set(w.stationId, w);
-        }
+        queries.set(w.staOrder == null ? w.stationId : getArrivalWatchKey(w), w);
       }
 
-      for (const [stationId, sampleWatch] of watchesByStation.entries()) {
+      for (const sampleWatch of queries.values()) {
+        const { stationId, routeId, staOrder } = sampleWatch;
         try {
           const res = await loadStationArrivals({
             stationId,
+            routeId: staOrder == null ? null : routeId,
+            stationSeq: staOrder,
             stationName: sampleWatch.stationName,
             mobileNo: sampleWatch.mobileNo || '',
           });
@@ -503,8 +528,19 @@ export default function App() {
 
   // Enter STATION mode (from map pin click or search dropdown)
   const enterStationMode = useCallback(
-    (station) => {
-      if (!station?.stationId) return;
+    (source) => {
+      if (!source?.stationId) return;
+      // A route favourite may refer to one visit. Its onward stop and endpoints
+      // are not properties of the physical stop shared by all routes.
+      const station = source.stationSeq == null ? source : {
+        stationId: source.stationId,
+        stationName: source.stationName,
+        mobileNo: source.mobileNo,
+        position: source.position,
+        isNonStop: source.isNonStop,
+        isNonStopException: source.isNonStopException,
+        directionLabel: source.isNonStopException ? source.directionLabel : '',
+      };
       setIsFavoritesOpen(false);
 
       routeAbortRef.current?.abort(new Error('STATION_CHANGED'));
@@ -856,7 +892,7 @@ export default function App() {
   const handleToggleWatch = useCallback(
     (arrival) => {
       if (!arrival?.stationId || !arrival?.routeId) return;
-      const key = `${arrival.stationId}:${arrival.routeId}`;
+      const key = getArrivalWatchKey(arrival);
       const existing = watchMapRef.current[key];
 
       if (existing && !existing.completed) {
@@ -871,6 +907,7 @@ export default function App() {
 
       const newWatch = {
         stationId: arrival.stationId,
+        staOrder: arrival.staOrder ?? arrival.schedule?.staOrder ?? null,
         stationName: arrival.stationName || selectedStationRef.current?.stationName || '선택 정류소',
         mobileNo: arrival.mobileNo || selectedStationRef.current?.mobileNo || '',
         position: selectedStationRef.current?.position || null,
@@ -896,7 +933,7 @@ export default function App() {
 
   const handleRemoveWatch = useCallback((watch) => {
     if (!watch?.stationId || !watch?.routeId) return;
-    const key = `${watch.stationId}:${watch.routeId}`;
+    const key = getArrivalWatchKey(watch);
     const next = { ...watchMapRef.current };
     delete next[key];
     watchMapRef.current = next;
@@ -1044,7 +1081,6 @@ export default function App() {
                 <h1 className="md:hidden text-lg sm:text-xl font-extrabold tracking-tight">
                   분당 버스 알리미
                 </h1>
-                <CanaryBadge className="bus-canary" />
                 <span className="md:hidden text-[11px] font-bold text-emerald-100">{versionLabel}</span>
                 {activeTab === 'home' && <span
                   className={`bus-status inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
@@ -1157,7 +1193,10 @@ export default function App() {
               />
             </div>
           )}
-          {(activeTab === 'community' || activeTab === 'settings') && (
+          {activeTab === 'settings' && (
+            <SettingsView mode={mode} theme={theme} onModeChange={setMode} />
+          )}
+          {activeTab === 'community' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1 flex items-center justify-center">
               <ComingSoonView section={activeTab} />
             </div>
@@ -1171,9 +1210,9 @@ export default function App() {
           activeTab === 'home' ? '' : 'hidden'
         }`}
       >
-        <div className="bus-dashboard grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
+        <div className="bus-dashboard grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
           {/* 1. 노선·정류장 통합 검색바 (IDLE/STATION에서는 콤팩트, ROUTE에서는 상세 펼침) */}
-          <div className="lg:col-start-8 lg:col-span-5 lg:row-start-1">
+          <div className="min-w-0 lg:col-start-2 lg:row-start-1">
             {isFavoritesOpen ? (
               <FavoritesPanel
                 favoriteStations={favorites.favoriteStations}
@@ -1190,7 +1229,7 @@ export default function App() {
                 route={route}
                 stations={stations}
                 buses={buses}
-                selectedStation={selectedStation}
+                selectedStation={displayedStation}
                 selectedStationId={selectedStation?.stationId || null}
                 selectedStationSeq={selectedStation?.stationSeq ?? null}
                 onSelectRoute={handleSelectRoute}
@@ -1210,9 +1249,11 @@ export default function App() {
           </div>
 
           {/* 2. 카카오버스형 3단계 대화형 지도 */}
-          <div className="lg:col-start-1 lg:col-span-7 lg:row-start-1 lg:row-span-3 lg:h-full">
-            <div className="bus-map-frame lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[calc(100dvh-7.5rem)] lg:min-h-[580px] lg:max-h-[840px]">
+          <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-3 lg:h-full">
+            <div className="bus-map-frame lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[clamp(460px,calc(100dvh-9.5rem),840px)]">
               <BundangMap
+                theme={theme}
+                selectedStation={displayedStation}
                 viewMode={viewMode}
                 nearbyStations={nearbyStations}
                 route={viewMode === 'ROUTE' ? route : null}
@@ -1233,13 +1274,13 @@ export default function App() {
                 dataStatus={bundleStatus}
                 userLocation={userLocation}
                 onUserLocationChange={handleUserLocationChange}
-                className="w-full h-full min-h-[360px]"
+                className="w-full h-full min-h-0"
               />
             </div>
           </div>
 
           {/* 3. IDLE 기본 메뉴 OR STATION/ROUTE 도착 패널 */}
-          <div className="lg:col-start-8 lg:col-span-5 lg:row-start-2">
+          <div className="min-w-0 lg:col-start-2 lg:row-start-2">
             {viewMode === 'IDLE' ? (
               <IdleMenuPanel
                 watchEntries={Object.values(watchMap)}
@@ -1250,7 +1291,7 @@ export default function App() {
             ) : (
               <StationArrivalPanel
                 viewMode={viewMode}
-                selectedStation={selectedStation}
+                selectedStation={displayedStation}
                 selectedRoute={route}
                 routeGeometry={polyline}
                 selectedRouteId={route?.routeId || null}
@@ -1275,7 +1316,7 @@ export default function App() {
           </div>
 
           {/* 4. 접을 수 있는 실험실 AI 교통 비서 예약 패널 */}
-          <div className="lg:col-start-8 lg:col-span-5 lg:row-start-3">
+          <div className="min-w-0 lg:col-start-2 lg:row-start-3">
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
               <button
                 type="button"
@@ -1315,8 +1356,9 @@ export default function App() {
       </main>
 
       {/* 하단 푸터 */}
-      {activeTab !== 'feedback' && <footer className="bg-white border-t border-slate-200/80 px-4 py-3 text-center text-[11px] text-slate-500 safe-bottom">
-        동아리 최종 프로젝트 · 분당 버스 알리미 {versionLabel} (성남 17개 운수사 · MapLibre GL JS · 순수 계산 엔진 · PWA)
+      {activeTab !== 'feedback' && <footer className="bg-white border-t border-slate-200/80 px-4 pt-4 pb-[calc(4rem+env(safe-area-inset-bottom,0px))] text-center text-xs text-slate-500">
+        분당 버스 알리미 {versionLabel} · 성남 17개 운수사
+        <span className="block mt-1">교차로 위치 © <a href="https://www.openstreetmap.org/copyright" className="underline">OpenStreetMap 기여자</a> · OpenFreeMap</span>
       </footer>}
     </div>
   );

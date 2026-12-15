@@ -1,19 +1,20 @@
 import { Sparkles } from 'lucide-react';
+import { sanitizeDirectionText } from '../../services/directionLabels.js';
 
 /**
  * Unified version labels & color palette per routeType across all UI components.
  */
-export const APP_VERSION_LABEL = 'v4.0';
+export const APP_VERSION_LABEL = 'v4.1';
 
-export function formatVersionLabel(rawVersion = '4.0.0') {
-  if (!rawVersion) return 'v4.0';
+export function formatVersionLabel(rawVersion = '4.1.0') {
+  if (!rawVersion) return 'v4.1';
   const trimmed = String(rawVersion).trim();
   if (trimmed.startsWith('v')) return trimmed.split('.')[0] + (trimmed.includes('.') && trimmed.split('.').length > 1 ? '.' + trimmed.split('.')[1] : '');
   if (/^\d/.test(trimmed)) {
     const parts = trimmed.split('.');
     return parts.length >= 2 ? `v${parts[0]}.${parts[1]}` : `v${parts[0]}`;
   }
-  return 'v4.0';
+  return 'v4.1';
 }
 
 export const BUS_TYPE_THEMES = {
@@ -80,7 +81,24 @@ export function getBusTypeTheme(routeType) {
   return BUS_TYPE_THEMES[key] || BUS_TYPE_THEMES.OTHER;
 }
 
-export function CanaryBadge({ className = '', size = 'sm' }) {
+export function sanitizeDirectionLabel(value) {
+  return sanitizeDirectionText(value);
+}
+
+export function formatStationDirection(station, fallback = '도착정보') {
+  if (!station) return fallback;
+  const next = sanitizeDirectionLabel(station.nextStationName)
+    .replace(/\s*방면\s*$/, '')
+    .trim();
+  if (next) return `다음 정류장: ${next}`;
+  const dir =
+    sanitizeDirectionLabel(station.directionLabel) ||
+    sanitizeDirectionLabel(station.directionText);
+  if (dir) return dir.endsWith('방면') ? dir : `${dir} 방면`;
+  return fallback;
+}
+
+export function DevBadge({ className = '', size = 'sm' }) {
   const sizeCls =
     size === 'xs'
       ? 'px-1.5 py-0.5 text-[10px]'
@@ -89,10 +107,10 @@ export function CanaryBadge({ className = '', size = 'sm' }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-amber-400/95 via-amber-300/95 to-emerald-300/95 text-slate-950 border border-amber-400/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 v4.0 Canary 실험 기능 (정류장별 특별 안내 · 8번 버스 연동 · 피드백 채팅)"
+      title="분당 버스 알리미 v4.1 Dev"
     >
       <Sparkles className="w-3 h-3 text-amber-900 shrink-0" aria-hidden="true" />
-      <span>v4.0 Canary</span>
+      <span>v4.1 Dev</span>
     </span>
   );
 }

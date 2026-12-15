@@ -3,6 +3,8 @@
  * Protected with try/catch so SSR/Node.js, private browsing, or quota errors never crash the app.
  */
 
+import { formatDirectionLabel, sanitizeNextStationName } from './directionLabels.js';
+
 const STORAGE_KEY = 'bundang_bus_search_history_v1';
 export const MAX_SEARCH_HISTORY = 8;
 
@@ -35,6 +37,10 @@ function normalizeHistoryItem(item) {
     if (!routeId) return null;
     const routeName = String(item.routeName || '').trim();
     const label = String(item.label || (routeName ? `${routeName}번` : routeId)).trim();
+    const stationId = String(item.stationId || '').trim();
+    const rawOrder = item.staOrder ?? item.schedule?.staOrder;
+    const orderText = String(rawOrder ?? '').trim();
+    const staOrder = /^\d+$/.test(orderText) ? Number(orderText) : null;
     return {
       key: `route:${routeId}`,
       type: 'route',
@@ -48,6 +54,8 @@ function normalizeHistoryItem(item) {
       endStationName: String(item.endStationName || '').trim(),
       companyName: String(item.companyName || '').trim(),
       regionName: String(item.regionName || '').trim(),
+      ...(stationId ? { stationId } : {}),
+      ...(stationId && Number.isSafeInteger(staOrder) && staOrder > 0 ? { staOrder } : {}),
       searchedAt:
         typeof item.searchedAt === 'string' && item.searchedAt
           ? item.searchedAt
@@ -75,6 +83,8 @@ function normalizeHistoryItem(item) {
       stationName,
       mobileNo: String(item.mobileNo || '').trim(),
       regionName: String(item.regionName || '').trim(),
+      nextStationName: sanitizeNextStationName(item.nextStationName),
+      directionLabel: formatDirectionLabel(item.directionLabel),
       position,
       searchedAt:
         typeof item.searchedAt === 'string' && item.searchedAt

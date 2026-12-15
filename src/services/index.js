@@ -71,6 +71,21 @@ export {
 } from './stationGuidance.js';
 
 export {
+  INVALID_DIRECTION_PATTERN,
+  formatDirectionLabel,
+  isInvalidDirectionOrStopName,
+  pickSanitized,
+  representativeDirectionLabel,
+  sanitizeDirectionText,
+  sanitizeNextStationName,
+} from './directionLabels.js';
+
+export {
+  BUNDANG_INTERSECTIONS,
+  correctIntersectionPosition,
+} from './intersectionData.js';
+
+export {
   getOrCreateFeedbackClientId,
   getStoredAdminToken,
   adminLogout,

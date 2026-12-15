@@ -7,6 +7,14 @@
  *  - 50 Bundang/Pangyo/Seongnam intersection signals with deterministic cycle-based phases
  */
 
+import {
+  getStationGuidance,
+  LINKED_ROUTE_8_BADGE_KO,
+  LINKED_ROUTE_8_NOTICE_KO,
+  YATAP_HIGH_SCHOOL_STATION_ID,
+  MOKRYEON_SK_STATION_ID,
+} from './stationGuidance.js';
+
 export const DEFAULT_ROUTE_ID = '204000079';
 export const DEFAULT_STATION_ID = '206000155';
 
@@ -35,6 +43,9 @@ function buildPolylineFromStations(stations) {
 }
 
 export const MOCK_SEONGNAM_STATIONS = [
+  { stationId: '206000373', stationName: '야탑3치안센터 (미정차)', mobileNo: '07378', regionName: '성남시', isNonStop: true, isNonStopException: true, directionText: '테크노파크·아파트동 방면', position: { lat: 37.4051333, lng: 127.1491333 }, stationGuidance: getStationGuidance({ stationId: '206000373' }) },
+  { stationId: '206000273', stationName: '목련마을SK아파트.성남시차량등록사업소', mobileNo: '07309', regionName: '성남시', position: { lat: 37.4058667, lng: 127.1553833 }, stationGuidance: getStationGuidance({ stationId: '206000273' }) },
+  { stationId: '206000121', stationName: '야탑고교.예비군훈련장', mobileNo: '07294', regionName: '성남시', position: { lat: 37.4053167, lng: 127.1548833 }, stationGuidance: getStationGuidance({ stationId: '206000121' }) },
   { stationId: '206000155', stationName: '서현역.AK플라자', mobileNo: '07-155', regionName: '성남시', position: { lat: 37.3851, lng: 127.1235 } },
   { stationId: '206000156', stationName: '서현역.AK플라자(도촌방면)', mobileNo: '07-156', regionName: '성남시', position: { lat: 37.3854, lng: 127.124 } },
   { stationId: '206000154', stationName: '서현중학교', mobileNo: '07-154', regionName: '성남시', position: { lat: 37.388, lng: 127.1246 } },
@@ -120,7 +131,54 @@ const ROUTE_5300_STATIONS = [
   { stationId: '206000112', stationName: '야탑역.종합버스터미널', stationSeq: 5, mobileNo: '07-112', position: { lat: 37.4114, lng: 127.1287 }, regionName: '성남시', centerYn: 'N', turnYn: 'N', directionText: '인천공항 T1·T2 방면' },
 ];
 
+const ROUTE_8_STATIONS = [
+  { stationId: '206000112', stationName: '야탑역.종합버스터미널', stationSeq: 1, mobileNo: '07-112', position: { lat: 37.4114, lng: 127.1287 }, regionName: '성남시', centerYn: 'N', turnYn: 'N', directionText: '목련마을 방면' },
+  { stationId: '206000273', stationName: '목련마을SK아파트.성남시차량등록사업소', stationSeq: 2, mobileNo: '07309', position: { lat: 37.4058667, lng: 127.1553833 }, regionName: '성남시', centerYn: 'N', turnYn: 'N', directionText: '도촌동 방면' },
+  { stationId: '206000401', stationName: '도촌동9단지', stationSeq: 3, mobileNo: '07-401', position: { lat: 37.4134, lng: 127.1516 }, regionName: '성남시', centerYn: 'N', turnYn: 'Y', directionText: '회차 (야탑역 방면)' },
+];
+
 export const MOCK_ROUTE_CATALOG = {
+  '241221002': {
+    route: {
+      routeId: '241221002',
+      routeName: '8',
+      routeType: 'VILLAGE',
+      routeTypeLabel: '마을버스',
+      regionName: '성남시',
+      districtCd: '3',
+      startStationId: '206000112',
+      startStationName: '야탑역.종합버스터미널',
+      endStationId: '206000401',
+      endStationName: '도촌동9단지',
+      upFirstTime: '06:00',
+      upLastTime: '23:30',
+      downFirstTime: '06:20',
+      downLastTime: '23:50',
+      peekAlloc: 10,
+      nPeekAlloc: 15,
+      companyName: '신도양',
+    },
+    stations: ROUTE_8_STATIONS,
+    polyline: buildPolylineFromStations(ROUTE_8_STATIONS),
+    buses: [
+      {
+        busId: 'GBIS-경기81사1002',
+        provider: 'GBIS',
+        routeId: '241221002',
+        routeName: '8',
+        routeType: 'VILLAGE',
+        currentStationId: '206000112',
+        currentStationName: '야탑역.종합버스터미널',
+        currentStationSeq: 1,
+        remainSeats: 20,
+        isLowFloor: false,
+        isLastBus: false,
+        crowding: 'LOW',
+        vehicleNo: '경기81사1002',
+        position: { lat: 37.4058667, lng: 127.1553833 },
+      },
+    ],
+  },
   '204000079': {
     route: {
       routeId: '204000079',
@@ -769,9 +827,39 @@ export function getMockStationArrivals({
     });
   }
 
-  if (candidates.length > 0) {
-    return candidates;
+  if (stationId === YATAP_HIGH_SCHOOL_STATION_ID && (!routeId || routeId === '241221002')) {
+      const mokryeonArrivals = getMockStationArrivals({
+        stationId: MOKRYEON_SK_STATION_ID,
+        stationName: '목련마을SK아파트.성남시차량등록사업소',
+        mobileNo: '07309',
+        routeId: '241221002',
+        fetchedAt,
+      });
+      const route8Arrival = mokryeonArrivals.find((a) => a.routeId === '241221002' || a.routeName === '8');
+      if (route8Arrival) {
+        const linkedItem = {
+          ...route8Arrival,
+          arrivalId: `GBIS-${stationId}-241221002-LINKED`,
+          stationId,
+          stationName: '야탑고교.예비군훈련장',
+          mobileNo: '07294',
+          isLinkedArrival: true,
+          linkedStation: {
+            sourceStationId: MOKRYEON_SK_STATION_ID,
+            sourceStationName: '목련마을SK아파트.성남시차량등록사업소',
+            sourceMobileNo: route8Arrival.mobileNo || '07309',
+            sourceStaOrder: route8Arrival.schedule?.staOrder || 2,
+            badgeKo: LINKED_ROUTE_8_BADGE_KO,
+            noticeKo: LINKED_ROUTE_8_NOTICE_KO,
+          },
+        };
+        const exists = candidates.some((a) => a.routeId === '241221002' || a.routeName === '8');
+        if (!exists) {
+          candidates.push(linkedItem);
+        }
+      }
   }
+  if (candidates.length > 0) return candidates;
 
   // Fallback synthesis when a LIVE route station timed out or a Bundang stop outside the 6 demo routes is clicked
   if (stationId) {

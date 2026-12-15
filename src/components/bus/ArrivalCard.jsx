@@ -223,6 +223,7 @@ export function ArrivalCard({
   const primarySpeed = hasFirstBus ? firstSpeed : secondSpeed;
   const primaryCrowding = hasFirstBus ? firstCrowding : secondCrowding;
   const isWatching = Boolean(watchEntry && !watchEntry.completed);
+  const isLinked = arrival?.isLinkedArrival === true || Boolean(arrival?.linkedStation);
 
   return (
     <article
@@ -251,6 +252,18 @@ export function ArrivalCard({
           </button>
 
           <div className="min-w-0">
+            {isLinked && (
+              <div className="mb-1.5">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                  {arrival.linkedStation?.badgeKo || '목련마을SK아파트.성남시차량등록사업소 정차 기준 (도달 시간 거의 동일)'}
+                </span>
+                {arrival.linkedStation?.noticeKo && (
+                  <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
+                    {arrival.linkedStation.noticeKo}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"

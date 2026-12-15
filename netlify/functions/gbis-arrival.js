@@ -1,4 +1,11 @@
 import {
+  MOKRYEON_SK_STATION_ID,
+  LINKED_ROUTE_8_ID,
+  LINKED_ROUTE_8_BADGE_KO,
+  LINKED_ROUTE_8_NOTICE_KO,
+  isYatapHighSchoolStation,
+} from './_lib/stationGuidance.js';
+import {
   RESPONSE_HEADERS,
   ROUTE_META_CACHE_TTL_MS,
   errorEnvelope,
@@ -7,6 +14,7 @@ import {
   jsonResponse,
   okEnvelope,
   toKstIsoString,
+  registerCacheClearHook,
 } from './_lib/gbisClient.js';
 import {
   cleanStr,
@@ -15,10 +23,89 @@ import {
 } from './_lib/normalizers.js';
 import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
 
-/**
- * Fetches all routes passing through a station using GBIS v2 getBusStationViaRouteListv2
- * (with fallback to getBusStationRouteListv2 and non-fatal degradation if unavailable).
- */
+const linkedRoute8Cache = new Map();
+const linkedRoute8Pending = new Map();
+registerCacheClearHook(() => { linkedRoute8Cache.clear(); linkedRoute8Pending.clear(); });
+
+async function fetchLinkedRoute8ForYatapHighSchool({ targetStationId, fetchedAt, deps }) {
+  const cacheKey = `linked_route_8_${targetStationId}`;
+  const cached = linkedRoute8Cache.get(cacheKey);
+  const now = Date.now();
+  if (cached && now - cached.timestamp < 4000) {
+    return cached.data;
+  }
+  if (linkedRoute8Pending.has(cacheKey)) return linkedRoute8Pending.get(cacheKey);
+  const pending = fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cacheKey, now });
+  linkedRoute8Pending.set(cacheKey, pending);
+  try { return await pending; }
+  finally { if (linkedRoute8Pending.get(cacheKey) === pending) linkedRoute8Pending.delete(cacheKey); }
+}
+
+async function fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cacheKey, now }) {
+  try {
+    const [arrivalRes, viaRoutesRes] = await Promise.all([
+      fetchGbisOperation({
+        servicePath: 'busarrivalservice/v2',
+        operation: 'getBusArrivalListv2',
+        params: { stationId: MOKRYEON_SK_STATION_ID },
+        listKey: 'busArrivalList',
+        cacheTtlMs: 0,
+        ...deps,
+      }).catch(() => ({ items: [] })),
+      fetchStationViaRoutes(MOKRYEON_SK_STATION_ID, deps).catch(() => ({ items: [] })),
+    ]);
+
+    const merged = mergeArrivalAndViaRoutes(arrivalRes.items, viaRoutesRes.items);
+    const route8Candidate = merged.find(c => c.routeId === LINKED_ROUTE_8_ID && c.arrivalItem)
+      || merged.find(c => c.routeId === LINKED_ROUTE_8_ID);
+    const route8Candidates = route8Candidate ? [route8Candidate] : [];
+
+    if (route8Candidates.length === 0) {
+      linkedRoute8Cache.set(cacheKey, { timestamp: now, data: [] });
+      return [];
+    }
+
+    const routeBundlesById = new Map();
+    for (const c of route8Candidates) {
+      if (c.routeId) {
+        try {
+          const bundle = await getRouteMetadataBundle(c.routeId, deps);
+          if (bundle) routeBundlesById.set(c.routeId, bundle);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const normalized = normalizeArrivals(route8Candidates, {
+      stationId: MOKRYEON_SK_STATION_ID,
+      routeBundlesById,
+      fetchedAt,
+    });
+
+    const linkedArrivals = normalized.map((item) => ({
+      ...item,
+      arrivalId: `GBIS-${targetStationId}-${item.routeId}-LINKED`,
+      stationId: targetStationId,
+      stationName: '야탑고교.예비군훈련장',
+      mobileNo: '07294',
+      isLinkedArrival: true,
+      linkedStation: {
+        sourceStationId: MOKRYEON_SK_STATION_ID,
+        sourceStationName: '목련마을SK아파트.성남시차량등록사업소',
+        sourceMobileNo: item.mobileNo || '07309',
+        sourceStaOrder: item.schedule?.staOrder ?? null,
+        badgeKo: LINKED_ROUTE_8_BADGE_KO,
+        noticeKo: LINKED_ROUTE_8_NOTICE_KO,
+      },
+    }));
+
+    linkedRoute8Cache.set(cacheKey, { timestamp: now, data: linkedArrivals });
+    return linkedArrivals;
+  } catch {
+    return [];
+  }
+}
 async function fetchStationViaRoutes(stationId, deps) {
   try {
     return await fetchGbisOperation({
@@ -170,9 +257,21 @@ export async function executeGbisArrival(event, deps = {}) {
   }
 
   try {
+    const linkTarget = isYatapHighSchoolStation({
+      stationId, stationName: stationNameHint, mobileNo: mobileNoHint,
+    });
+    // Linked information is optional: a slow neighbouring-stop API must not
+    // delay the selected stop's own response indefinitely.
+    const linkedPromise = linkTarget && (!routeId || routeId === LINKED_ROUTE_8_ID)
+      ? new Promise(resolve => {
+          const timer = setTimeout(() => resolve([]), 1200);
+          fetchLinkedRoute8ForYatapHighSchool({ targetStationId: stationId, fetchedAt, deps })
+            .then(resolve, () => resolve([])).finally(() => clearTimeout(timer));
+        })
+      : Promise.resolve([]);
     // Route-scoped backward-compatible mode
     if (routeId) {
-      const [arrivalRes, routeBundle] = await Promise.all([
+      const [arrivalRes, routeBundle, linked] = await Promise.all([
         fetchGbisOperation({
           servicePath: 'busarrivalservice/v2',
           operation: 'getBusArrivalListv2',
@@ -182,6 +281,7 @@ export async function executeGbisArrival(event, deps = {}) {
           ...deps,
         }),
         getRouteMetadataBundle(routeId, deps).catch(() => null),
+        linkedPromise,
       ]);
 
       let filteredItems =
@@ -228,12 +328,13 @@ export async function executeGbisArrival(event, deps = {}) {
         fetchedAt,
       });
 
+      if (linked.length && filteredItems.length === 0) {
+        return jsonResponse(200, okEnvelope(linked, fetchedAt));
+      }
       return jsonResponse(200, okEnvelope(arrivals, fetchedAt));
     }
 
-    // Station-centric Canary mode: fetch live arrivals + all passing routes in parallel,
-    // filter to 17 Seongnam carriers + Seongnam stops, and enrich firstBus.position.
-    const [arrivalRes, viaRoutesRes] = await Promise.all([
+    const [arrivalRes, viaRoutesRes, linkedArrivals] = await Promise.all([
       fetchGbisOperation({
         servicePath: 'busarrivalservice/v2',
         operation: 'getBusArrivalListv2',
@@ -243,6 +344,7 @@ export async function executeGbisArrival(event, deps = {}) {
         ...deps,
       }),
       fetchStationViaRoutes(stationId, deps),
+      linkedPromise,
     ]);
 
     const mergedCandidates = mergeArrivalAndViaRoutes(
@@ -250,39 +352,48 @@ export async function executeGbisArrival(event, deps = {}) {
       viaRoutesRes.items
     );
 
-    if (mergedCandidates.length === 0) {
-      return jsonResponse(200, okEnvelope([], fetchedAt));
-    }
+    let arrivals = [];
+    if (mergedCandidates.length > 0) {
+      const eligibleEntries = await filterEligibleSeongnamRoutes(mergedCandidates, deps, {
+        concurrency: 5,
+        allowEmptyRegionFallback: true,
+        assumeSeongnamStop: true,
+      });
 
-    const eligibleEntries = await filterEligibleSeongnamRoutes(mergedCandidates, deps, {
-      concurrency: 5,
-      allowEmptyRegionFallback: true,
-      assumeSeongnamStop: true,
-    });
+      if (eligibleEntries.length > 0) {
+        const routeBundlesById = new Map();
+        for (const entry of eligibleEntries) {
+          if (entry.routeBundle && entry.candidate?.routeId) {
+            routeBundlesById.set(entry.candidate.routeId, entry.routeBundle);
+          }
+        }
 
-    if (eligibleEntries.length === 0) {
-      return jsonResponse(200, okEnvelope([], fetchedAt));
-    }
-
-    const routeBundlesById = new Map();
-    for (const entry of eligibleEntries) {
-      if (entry.routeBundle && entry.candidate?.routeId) {
-        routeBundlesById.set(entry.candidate.routeId, entry.routeBundle);
+        arrivals = sortNormalizedArrivals(
+          normalizeArrivals(
+            eligibleEntries.map((entry) => entry.candidate),
+            {
+              stationId,
+              stationNameHint,
+              mobileNoHint,
+              routeBundlesById,
+              fetchedAt,
+            }
+          )
+        );
       }
     }
 
-    const arrivals = sortNormalizedArrivals(
-      normalizeArrivals(
-        eligibleEntries.map((entry) => entry.candidate),
-        {
-          stationId,
-          stationNameHint,
-          mobileNoHint,
-          routeBundlesById,
-          fetchedAt,
+    if (Array.isArray(linkedArrivals) && linkedArrivals.length > 0) {
+      for (const linked of linkedArrivals) {
+        const exists = arrivals.some(
+          (a) => a.routeId === linked.routeId || cleanStr(a.routeName) === '8'
+        );
+        if (!exists) {
+          arrivals.push(linked);
         }
-      )
-    );
+      }
+      arrivals = sortNormalizedArrivals(arrivals);
+    }
 
     return jsonResponse(200, okEnvelope(arrivals, fetchedAt));
   } catch (err) {

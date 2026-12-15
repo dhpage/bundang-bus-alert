@@ -250,6 +250,14 @@ export function getBusLngLat(bus) {
   return isValidLngLat(lng, lat) ? [lng, lat] : null;
 }
 
+// Selection, marker reuse and layout must use the same identity.
+export function getBusKey(bus, index) {
+  if (bus?.busId) return String(bus.busId);
+  if (bus?.routeId && bus?.vehicleNo) return `${bus.routeId}-${bus.vehicleNo}`;
+  if (bus?.vehicleNo) return String(bus.vehicleNo);
+  return `bus-${index}`;
+}
+
 export function extractRouteCoordinates(polyline, stations) {
   const safePolyline = Array.isArray(polyline) ? polyline : [];
   const lineCoords = [];
@@ -414,4 +422,97 @@ export function checkWebGLSupport() {
       reason: err?.message || 'WebGL 지원 여부 확인 중 오류가 발생했습니다.',
     };
   }
+}
+
+
+export function getBusKeys(buses) {
+  const bases = buses.map(getBusKey), counts = new Map();
+  bases.forEach(key => counts.set(key, (counts.get(key) || 0) + 1));
+  const used = new Set(bases.filter(key => counts.get(key) === 1));
+  return bases.map((key, index) => {
+    if (counts.get(key) === 1) return key;
+    let unique = `${key}::${index}`;
+    while (used.has(unique)) unique += ':';
+    used.add(unique);
+    return unique;
+  });
+}
+
+/** coord is the true location; dx/dy offset the badge in screen pixels. */
+export function computeDeclutteredBusLayout(buses, options = {}) {
+  if (!Array.isArray(buses) || !buses.length) return [];
+  const zoom = Number.isFinite(options.zoom) ? options.zoom : 14.4;
+  const separation = Number.isFinite(options.minSeparationPx) && options.minSeparationPx > 0 ? options.minSeparationPx : 54;
+  const keys = getBusKeys(buses), items = [];
+  buses.forEach((bus, index) => {
+    const coord = getBusLngLat(bus);
+    if (!coord) return;
+    let point;
+    try { point = options.project?.(coord); } catch { /* fallback below */ }
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) {
+      const world = 512 * 2 ** zoom;
+      const sin = Math.sin(Math.max(-85.051129, Math.min(85.051129, coord[1])) * Math.PI / 180);
+      point = { x: (coord[0] + 180) / 360 * world, y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * world };
+    }
+    let size;
+    try { size = options.getSize?.(bus); } catch { /* use estimate */ }
+    const labelWidth = (label) => [...String(label)].reduce(
+      (n, char) => n + (char.charCodeAt(0) > 255 ? 12 : 8), 0
+    );
+    const widestLabel = Math.max(labelWidth(bus.routeName ?? ''), labelWidth(extractPlateLast4(bus.vehicleNo)));
+    const estimate = 58 + widestLabel
+      + (bus.isLowFloor === true ? 28 : 0) + (bus.isLastBus === true ? 28 : 0)
+      + (bus.position?.bearing != null && Number.isFinite(Number(bus.position.bearing)) ? 16 : 0);
+    const width = Math.max(separation, Number.isFinite(size?.width) && size.width > 0 ? size.width : estimate);
+    const height = Math.max(separation, Number.isFinite(size?.height) && size.height > 0 ? size.height : 54);
+    items.push({ key: keys[index], bus, coord, x: point.x, y: point.y, width, height });
+  });
+  items.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  const cell = 64, grid = new Map(), gap = 6;
+  // Candidates rejected for an identical origin and size remain occupied as
+  // the layout grows, so later vehicles can resume at the last searched ring.
+  const searchedRings = new Map();
+  const cellsFor = rect => {
+    const cells = [];
+    for (let x = Math.floor(rect.left / cell); x <= Math.floor(rect.right / cell); x++)
+      for (let y = Math.floor(rect.top / cell); y <= Math.floor(rect.bottom / cell); y++) cells.push(`${x},${y}`);
+    return cells;
+  };
+  const makeRect = (item, dx, dy) => ({
+    left: item.x + dx - item.width / 2 - gap / 2, right: item.x + dx + item.width / 2 + gap / 2,
+    top: item.y + dy - item.height - gap / 2, bottom: item.y + dy + gap / 2,
+  });
+  const fits = rect => {
+    const seen = new Set();
+    for (const key of cellsFor(rect)) for (const other of grid.get(key) || []) {
+      if (seen.has(other)) continue;
+      seen.add(other);
+      if (rect.left < other.right && rect.right > other.left && rect.top < other.bottom && rect.bottom > other.top) return false;
+    }
+    return true;
+  };
+  return items.map(item => {
+    let dx = 0, dy = 0, rect = makeRect(item, 0, 0);
+    if (!fits(rect)) {
+      let found = false;
+      const searchKey = `${item.x},${item.y},${item.width},${item.height}`;
+      for (let ring = searchedRings.get(searchKey) || 1; !found; ring++) {
+        for (let y = -ring; y <= ring && !found; y++) for (let x = -ring; x <= ring; x++) {
+          if (Math.max(Math.abs(x), Math.abs(y)) !== ring) continue;
+          const candidate = makeRect(item, x * 36, y * 36);
+          if (fits(candidate)) {
+            dx = x * 36; dy = y * 36; rect = candidate; found = true;
+            searchedRings.set(searchKey, ring);
+            break;
+          }
+        }
+      }
+    }
+    for (const key of cellsFor(rect)) {
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(rect);
+    }
+    return { key: item.key, bus: item.bus, coord: item.coord, dx, dy,
+      isOffset: dx !== 0 || dy !== 0, clusterSize: 1, clusterIndex: 0 };
+  });
 }

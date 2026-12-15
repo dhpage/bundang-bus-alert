@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <linearGradient id="appGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#appGrad)" />
+  <g fill="#ffffff">
+    <path d="M128 144a48 48 0 0 1 48-48h192a48 48 0 0 1 48 48v192a48 48 0 0 1-48 48H176a48 48 0 0 1-48-48V144zm48-16a16 16 0 0 0-16 16v128h224V144a16 16 0 0 0-16-16H176zm208 192H128v48a16 16 0 0 0 16 16h224a16 16 0 0 0 16-16v-48z" opacity="0.9" />
+    <circle cx="176" cy="368" r="24" />
+    <circle cx="336" cy="368" r="24" />
+    <rect x="160" y="176" width="192" height="64" rx="12" opacity="0.25" />
+  </g>
+</svg>

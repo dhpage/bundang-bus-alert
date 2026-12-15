@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Bus, ChevronDown, ChevronUp, MapPin, RefreshCw } from 'lucide-react';
+import { Bot, Bus, ChevronDown, ChevronUp, Download, MapPin, RefreshCw } from 'lucide-react';
 import { version } from '../package.json';
 import { useFavorites } from './hooks/useFavorites.js';
 import { distanceMeters, useNearbyFavoritePrompt } from './hooks/useNearbyFavoritePrompt.js';
+import { usePwaInstall } from './hooks/usePwaInstall.js';
 import {
   BUNDANG_CENTER,
   BundangMap,
@@ -16,7 +17,14 @@ import {
   IdleMenuPanel,
   RouteSearchBar,
   StationArrivalPanel,
+  formatVersionLabel,
 } from './components/bus/index.js';
+import {
+  ComingSoonView,
+  NoticesView,
+  ResponsiveMenuBar,
+} from './components/menu/index.js';
+import { FeedbackChatPanel } from './components/feedback/index.js';
 import { AgentPlaceholderPanel } from './components/agent/index.js';
 import {
   estimateBusSpeeds,
@@ -26,6 +34,8 @@ import {
   DATA_STATUS,
   dispatchApproachBrowserAlert,
   extractClosestBusesFromArrivals,
+  fetchFeedbackRoom,
+  getOrCreateFeedbackClientId,
   getStatusMeta,
   isNonStopStation,
   loadNearbyStations,
@@ -88,6 +98,11 @@ function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_
 }
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
+  const { canInstall, promptInstall } = usePwaInstall();
+  const versionLabel = formatVersionLabel(version);
+
   // 3-stage KakaoBus-style view mode: 'IDLE' | 'STATION' | 'ROUTE'
   const [viewMode, setViewMode] = useState('IDLE');
   const [nearbyStations, setNearbyStations] = useState([]);
@@ -538,11 +553,18 @@ export default function App() {
           ? selectedStationRef.current
           : originStationRef.current;
       // 도착 카드에서 노선으로 넘어갈 때 같은 정류장의 다른 방문으로 이동하지 않는다.
-      const stationIdHint = source?.stationId || rememberedOrigin?.stationId;
+      // (야탑고교.예비군훈련장 8번 연동 카드 클릭 시에는 실제 정차 정류장인 목련마을SK아파트를 우선 포커스)
+      const stationIdHint =
+        source?.linkedStation?.sourceStationId ||
+        source?.stationId ||
+        rememberedOrigin?.stationId;
       const sameRouteVisit =
         source?.stationId && routeRef.current?.routeId === normalizedId &&
         selectedStationRef.current?.stationId === source.stationId;
-      const stationSeqHint = source?.staOrder ?? source?.schedule?.staOrder ??
+      const stationSeqHint =
+        source?.linkedStation?.sourceStaOrder ??
+        source?.staOrder ??
+        source?.schedule?.staOrder ??
         (sameRouteVisit ? selectedStationRef.current.stationSeq : null);
 
       routeAbortRef.current?.abort(new Error('ROUTE_CHANGED'));
@@ -896,9 +918,43 @@ export default function App() {
     [nearbyStations, enterStationMode]
   );
 
+  // 대화방을 연 적이 있는 사용자만 읽음 처리 없이 알림 수를 갱신한다.
+  useEffect(() => {
+    if (activeTab === 'feedback') return undefined;
+    const clientId = getOrCreateFeedbackClientId({ create: false });
+    if (!clientId) return undefined;
+    const controller = new AbortController();
+    let pending = false;
+
+    const checkUnread = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const res = await fetchFeedbackRoom({ clientId, markRead: false, signal: controller.signal });
+        if (!controller.signal.aborted && res?.ok && res.room) {
+          setUnreadFeedbackCount(res.room.unreadForUser || 0);
+        }
+      } catch {
+        // 연결이 복구되면 다음 주기에 다시 확인한다.
+      } finally {
+        pending = false;
+      }
+    };
+
+    checkUnread();
+    document.addEventListener('visibilitychange', checkUnread);
+    const timerId = setInterval(checkUnread, 8000);
+    return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', checkUnread);
+      clearInterval(timerId);
+    };
+  }, [activeTab]);
+
   const handleSelectAlertToast = useCallback(
     (alert) => {
       if (!alert?.stationId) return;
+      setActiveTab('home');
       const matched =
         nearbyStations.find((s) => s.stationId === alert.stationId) || {
           stationId: alert.stationId,
@@ -950,35 +1006,53 @@ export default function App() {
     HEADER_DOT_CLASSES[bundleMeta.badgeTone] || HEADER_DOT_CLASSES.slate;
 
   return (
-    <div className="bus-app min-h-dvh bg-slate-100 text-slate-900 flex flex-col">
-      {suggestedStation && (
+    <div className={`bus-app min-h-dvh bg-slate-100 text-slate-900 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] md:pb-0 ${
+      activeTab === 'feedback' ? 'h-dvh overflow-hidden' : ''
+    }`}>
+      {activeTab === 'home' && suggestedStation && (
         <FavoriteSuggestionDialog
           station={suggestedStation}
           onAccept={acceptSuggestion}
           onDismiss={dismissSuggestion}
         />
       )}
-      {/* 상단 앱 헤더 */}
-      <header className="bg-emerald-700 text-white shadow-sm border-b border-emerald-800/40">
-        <div className="bus-header max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+
+      {/* 반응형 5탭 메뉴바 (PC: 상단 글로벌 헤더·탭바 / 모바일: 하단 고정 탭바) */}
+      <ResponsiveMenuBar
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          window.scrollTo(0, 0);
+        }}
+        unreadFeedbackCount={unreadFeedbackCount}
+        versionLabel={versionLabel}
+      />
+
+      {/* 상단 실시간 상태 & 모드 바 (모바일에서는 메인 헤더, PC에서는 홈 탭 실시간 상태 툴바) */}
+      <header
+        className={`shrink-0 bg-emerald-700 text-white shadow-sm border-b border-emerald-800/40 ${
+          activeTab !== 'home' ? 'md:hidden' : ''
+        }`}
+      >
+        <div className="bus-header max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 md:py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="bus-brand flex items-center gap-3 min-w-0">
-            <div className="bus-logo w-10 h-10 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
+            <div className="bus-logo md:hidden w-10 h-10 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
               <Bus className="w-5 h-5 text-white" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="bus-title flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                <h1 className="md:hidden text-lg sm:text-xl font-extrabold tracking-tight">
                   분당 버스 알리미
                 </h1>
                 <CanaryBadge className="bus-canary" />
-                <span className="text-[11px] font-medium text-emerald-100">v{version}</span>
-                <span
+                <span className="md:hidden text-[11px] font-bold text-emerald-100">{versionLabel}</span>
+                {activeTab === 'home' && <span
                   className={`bus-status inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
                   title={bundleMeta.description}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${headerDotCls}`} aria-hidden="true" />
                   {bundleMeta.label}
-                </span>
+                </span>}
               </div>
               <p className="bus-subtitle text-xs text-emerald-100/90 truncate mt-0.5">
                 성남시 17개 운수사 실시간 탐색 · 내 위치 주변 정류소 · 시간표·승차 알림
@@ -986,8 +1060,20 @@ export default function App() {
             </div>
           </div>
 
-          {/* 현재 모드 요약 및 새로고침 */}
+          {/* 현재 모드 요약, PWA 설치 및 새로고침 */}
           <div className="bus-header-actions flex items-center gap-2 sm:gap-3 ml-auto">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={promptInstall}
+                aria-label="분당 버스 알리미 앱 설치"
+                className="h-9 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-xs"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>앱 설치</span>
+              </button>
+            )}
+
             <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-800/60 border border-emerald-500/30 text-xs">
               {viewMode === 'IDLE' ? (
                 <span className="font-medium text-emerald-100">
@@ -1018,7 +1104,7 @@ export default function App() {
               )}
             </div>
 
-            {viewMode !== 'IDLE' && (
+            {activeTab === 'home' && viewMode !== 'IDLE' && (
               <button
                 type="button"
                 onClick={handleRefresh}
@@ -1038,7 +1124,7 @@ export default function App() {
       </header>
 
       {/* 실시간 승차 접근 알림 토스트 배너 (3전 -> 2전 -> 1전) */}
-      {alertToasts.length > 0 && (
+      {activeTab === 'home' && alertToasts.length > 0 && (
         <div className="w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-3">
           <AlertToastBanner
             alerts={alertToasts}
@@ -1051,8 +1137,40 @@ export default function App() {
         </div>
       )}
 
-      {/* 반응형 3단계 대시보드 본문 */}
-      <main className="bus-main flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5">
+      {/* 비-홈 메뉴 화면 (공지사항 · 피드백 · 커뮤니티 · 설정) */}
+      {activeTab !== 'home' && (
+        <section
+          aria-label="선택된 메뉴 화면"
+          className={`flex-1 w-full max-w-4xl mx-auto flex flex-col ${
+            activeTab === 'feedback' ? 'min-h-0 md:px-6 md:py-5' : 'px-3.5 sm:px-6 py-4 sm:py-6'
+          }`}
+        >
+          {activeTab === 'notices' && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1">
+              <NoticesView />
+            </div>
+          )}
+          {activeTab === 'feedback' && (
+            <div className="bg-white md:rounded-2xl md:border border-slate-200/90 shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
+              <FeedbackChatPanel
+                onUnreadChange={setUnreadFeedbackCount}
+              />
+            </div>
+          )}
+          {(activeTab === 'community' || activeTab === 'settings') && (
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1 flex items-center justify-center">
+              <ComingSoonView section={activeTab} />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 반응형 3단계 대시보드 본문 (WebGL 지도 상태 유지를 위해 언마운트 대신 hidden 토글) */}
+      <main
+        className={`bus-main flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5 ${
+          activeTab === 'home' ? '' : 'hidden'
+        }`}
+      >
         <div className="bus-dashboard grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
           {/* 1. 노선·정류장 통합 검색바 (IDLE/STATION에서는 콤팩트, ROUTE에서는 상세 펼침) */}
           <div className="lg:col-start-8 lg:col-span-5 lg:row-start-1">
@@ -1197,9 +1315,9 @@ export default function App() {
       </main>
 
       {/* 하단 푸터 */}
-      <footer className="bg-white border-t border-slate-200/80 px-4 py-3 text-center text-[11px] text-slate-400 safe-bottom">
-        동아리 최종 프로젝트 · 분당 버스 알리미 Canary (성남 17개 운수사 · MapLibre GL JS · 순수 계산 엔진)
-      </footer>
+      {activeTab !== 'feedback' && <footer className="bg-white border-t border-slate-200/80 px-4 py-3 text-center text-[11px] text-slate-500 safe-bottom">
+        동아리 최종 프로젝트 · 분당 버스 알리미 {versionLabel} (성남 17개 운수사 · MapLibre GL JS · 순수 계산 엔진 · PWA)
+      </footer>}
     </div>
   );
 }

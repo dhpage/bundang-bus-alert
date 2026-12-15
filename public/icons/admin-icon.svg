@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <linearGradient id="adminGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#adminGrad)" />
+  <g fill="#ffffff">
+    <path d="M256 96l160 64v112c0 96-64 160-160 192-96-32-160-96-160-192V160l160-64zm0 64L128 205.5V272c0 64 42.7 112 128 138.7 85.3-26.7 128-74.7 128-138.7v-66.5L256 160z" />
+    <path d="M224 288l80-80-22.6-22.6-57.4 57.4-27.4-27.4L176 234.6 224 288z" fill="#38bdf8" />
+  </g>
+</svg>

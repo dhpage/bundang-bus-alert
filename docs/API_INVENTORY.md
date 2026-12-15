@@ -14,6 +14,7 @@
 | 환경변수명 | 제공 플랫폼 | 적용 API 수 | 상태 | 비고 |
 | --- | --- | :---: | :---: | --- |
 | `DATA_GO_KR_API_KEY` | 공공데이터포털 (data.go.kr) | **11개** | 승인 완료 | GBIS(5) · TOPIS(3) · TAGO(2) · 행안부/KLID(1) 공통 키 |
+| `ADMIN_PASSWORD` | 자체 관리자 인증 (`/admin`) | **내부 2개** | 운영 중 | 피드백 관리자 로그인 SHA-256 비교 및 HMAC 세션 토큰 서명용 (서버 전용) |
 | `SEOUL_TDATA_API_KEY` | 서울 T-Data (교통빅데이터플랫폼) | **1개** | 승인 완료 | V2X 실시간 신호 상태·잔여시간 |
 | `GYEONGGI_TRAFFIC_API_KEY` | 경기도 교통정보 (신청 예정) | **1개** | 신청 예정 | 경기도 도로 소통·돌발정보 |
 | `GEMINI_API_KEY` *(예약)* | AI 모델 API (추후 내장 비서용) | - | 추후 연동 | `netlify/functions/agent.js` 전용 |
@@ -86,6 +87,9 @@
 ```dotenv
 # 공공데이터포털 11개 API 공통 인증키 (GBIS 5 + TOPIS 3 + TAGO 2 + 행안부·KLID 1)
 DATA_GO_KR_API_KEY=
+
+# 관리자 전용 피드백 대시보드(/admin) 비밀번호 (서버 전용 검증 · 프론트 노출 금지)
+ADMIN_PASSWORD=
 
 # 서울 T-Data V2X 실시간 신호 상태·잔여시간 API 키
 SEOUL_TDATA_API_KEY=

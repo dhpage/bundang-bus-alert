@@ -1,12 +1,21 @@
 import { Sparkles } from 'lucide-react';
 
 /**
- * Unified KakaoBus-style color palette per routeType across all UI components.
- *  - VILLAGE: yellow (dark text for high contrast)
- *  - REGULAR: green
- *  - WIDE / EXPRESS: red
- *  - AIRPORT: brown
+ * Unified version labels & color palette per routeType across all UI components.
  */
+export const APP_VERSION_LABEL = 'v4.0';
+
+export function formatVersionLabel(rawVersion = '4.0.0') {
+  if (!rawVersion) return 'v4.0';
+  const trimmed = String(rawVersion).trim();
+  if (trimmed.startsWith('v')) return trimmed.split('.')[0] + (trimmed.includes('.') && trimmed.split('.').length > 1 ? '.' + trimmed.split('.')[1] : '');
+  if (/^\d/.test(trimmed)) {
+    const parts = trimmed.split('.');
+    return parts.length >= 2 ? `v${parts[0]}.${parts[1]}` : `v${parts[0]}`;
+  }
+  return 'v4.0';
+}
+
 export const BUS_TYPE_THEMES = {
   VILLAGE: {
     routeType: 'VILLAGE',
@@ -80,10 +89,10 @@ export function CanaryBadge({ className = '', size = 'sm' }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-amber-400/95 via-amber-300/95 to-emerald-300/95 text-slate-950 border border-amber-400/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 Canary 실험 기능 (카카오버스형 3단계 탐색 · 속력 추정 · 승차 알림)"
+      title="분당 버스 알리미 v4.0 Canary 실험 기능 (정류장별 특별 안내 · 8번 버스 연동 · 피드백 채팅)"
     >
       <Sparkles className="w-3 h-3 text-amber-900 shrink-0" aria-hidden="true" />
-      <span>Canary</span>
+      <span>v4.0 Canary</span>
     </span>
   );
 }

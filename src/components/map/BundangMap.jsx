@@ -32,6 +32,8 @@ import {
   STATION_MIN_ZOOM,
   USER_LOCATION_ZOOM,
   checkWebGLSupport,
+  computeDeclutteredBusLayout,
+  getBusKeys,
   extractPlateLast4,
   extractRouteCoordinates,
   formatSpeedLabel,
@@ -128,13 +130,6 @@ function getStationMarkerKey(station, index) {
       ? String(station.stationSeq)
       : String(index);
   return `${idPart}-${seqPart}`;
-}
-
-function getBusKey(bus, index) {
-  if (bus?.busId) return String(bus.busId);
-  if (bus?.routeId && bus?.vehicleNo) return `${bus.routeId}-${bus.vehicleNo}`;
-  if (bus?.vehicleNo) return String(bus.vehicleNo);
-  return `bus-${index}`;
 }
 
 function getSignalKey(signal, index) {
@@ -536,6 +531,8 @@ export function BundangMap({
     [safeViewMode, safeBuses]
   );
 
+  const visibleBusKeys = useMemo(() => getBusKeys(visibleBuses), [visibleBuses]);
+
   const validBusCount = useMemo(
     () => visibleBuses.filter((bus) => getBusLngLat(bus) !== null).length,
     [visibleBuses]
@@ -638,12 +635,12 @@ export function BundangMap({
   const selectedBus = useMemo(() => {
     if (!selectedBusKey || safeViewMode === 'IDLE') return null;
     for (let i = 0; i < visibleBuses.length; i += 1) {
-      if (getBusKey(visibleBuses[i], i) === selectedBusKey) {
+      if (visibleBusKeys[i] === selectedBusKey) {
         return visibleBuses[i];
       }
     }
     return null;
-  }, [visibleBuses, selectedBusKey, safeViewMode]);
+  }, [visibleBuses, visibleBusKeys, selectedBusKey, safeViewMode]);
 
   const selectedSignal = useMemo(() => {
     if (!selectedSignalKey || currentZoom < SIGNAL_MIN_ZOOM) return null;
@@ -1745,48 +1742,83 @@ export function BundangMap({
     }
   }, [safeViewMode, selectedStationId, selectedStationSeq, safeStations]);
 
-  // 6. 실시간 버스 위치 마커 (IDLE에서는 미표시, STATION: 유형별 노선배지+속력, ROUTE: 차량번호+저상+혼잡도+속력)
+  // 6. 실시간 버스 위치 마커 (순수 분산 배치 computeDeclutteredBusLayout + 마커 재사용 + 실제 도로 기준점 및 SVG 연결선)
   useEffect(() => {
     const map = mapRef.current;
-    busMarkersRef.current.forEach(({ marker }) => {
-      try {
-        marker.remove();
-      } catch {
-        // 무시
-      }
+    if (!map || safeViewMode === 'IDLE') {
+      busMarkersRef.current.forEach(({ marker }) => {
+        try {
+          marker.remove();
+        } catch {
+          // 무시
+        }
+      });
+      busMarkersRef.current.clear();
+      return;
+    }
+
+    const layouts = computeDeclutteredBusLayout(visibleBuses, {
+      zoom: currentZoom,
+      project: (coord) => {
+        try {
+          return map.project(coord);
+        } catch {
+          return null;
+        }
+      },
     });
-    busMarkersRef.current.clear();
 
-    if (!map || safeViewMode === 'IDLE') return;
+    const activeKeys = new Set();
 
-    visibleBuses.forEach((bus, index) => {
-      const coord = getBusLngLat(bus);
-      if (!coord) return;
+    layouts.forEach((item) => {
+      const { key, bus, coord, dx, dy, isOffset } = item;
+      activeKeys.add(key);
 
-      const key = getBusKey(bus, index);
       const isSelected = selectedBusKey === key;
       const crowdingMeta = getCrowdingMeta(bus.crowding);
       const busRouteMeta = getRouteTypeMeta(bus);
       const plateLast4 = extractPlateLast4(bus.vehicleNo);
       const speedLabel = formatSpeedLabel(bus.position?.speedKmh);
       const bearing = Number(bus.position?.bearing);
-      const hasBearing = Number.isFinite(bearing);
+      const hasBearing = bus.position?.bearing != null && Number.isFinite(bearing);
 
-      const rootEl = document.createElement('button');
-      rootEl.type = 'button';
-      rootEl.style.minWidth = '0';
-      rootEl.style.minHeight = '0';
-      rootEl.style.minInlineSize = '0';
-      rootEl.style.minBlockSize = '0';
-      rootEl.style.display = 'inline-flex';
-      rootEl.style.flexDirection = 'column';
-      rootEl.style.alignItems = 'center';
-      rootEl.style.padding = '0';
-      rootEl.style.border = 'none';
-      rootEl.style.background = 'transparent';
-      rootEl.style.cursor = 'pointer';
-      rootEl.style.outline = 'none';
-      rootEl.style.zIndex = isSelected ? '50' : '40';
+      let entry = busMarkersRef.current.get(key);
+      let rootEl;
+      let marker;
+
+      if (entry) {
+        rootEl = entry.rootEl;
+        marker = entry.marker;
+        try {
+          marker.setLngLat(coord);
+        } catch {
+          // 무시
+        }
+        entry.svgEl?.remove();
+        entry.baseDot?.remove();
+        entry.svgEl = null;
+        entry.baseDot = null;
+      } else {
+        rootEl = document.createElement('div');
+        rootEl.style.position = 'relative';
+        rootEl.style.width = '0px';
+        rootEl.style.height = '0px';
+        rootEl.style.overflow = 'visible';
+        rootEl.style.pointerEvents = 'none';
+
+        marker = new maplibregl.Marker({
+          element: rootEl,
+          anchor: 'center',
+        })
+          .setLngLat(coord)
+          .addTo(map);
+
+        entry = { marker, rootEl, badgeBtn: null, coord };
+        busMarkersRef.current.set(key, entry);
+      }
+
+      entry.coord = coord;
+      rootEl.style.zIndex = isSelected ? '60' : '40';
 
       const ariaDesc = [
         `${bus.routeName || ''}번(${busRouteMeta.label}) 버스`,
@@ -1799,16 +1831,102 @@ export function BundangMap({
       ]
         .filter(Boolean)
         .join(' · ');
-      rootEl.title = ariaDesc;
-      rootEl.setAttribute('aria-label', ariaDesc);
-      rootEl.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+
 
       const isStationMode = safeViewMode === 'STATION';
       const pillBg = isStationMode ? busRouteMeta.markerBgHex : crowdingMeta.bgHex;
       const pillText = isStationMode ? busRouteMeta.markerTextHex : crowdingMeta.textHex;
       const ringShadow = isStationMode ? 'rgba(15, 23, 42, 0.28)' : crowdingMeta.ringHex;
 
+      // 1) 실제 도로 기준점 및 SVG 연결선 (isOffset === true 일 때만 표시)
+      if (isOffset) {
+        const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svgEl.setAttribute('width', '120');
+        svgEl.setAttribute('height', '120');
+        svgEl.style.position = 'absolute';
+        svgEl.style.left = '-60px';
+        svgEl.style.top = '-60px';
+        svgEl.style.overflow = 'visible';
+        svgEl.style.pointerEvents = 'none';
+        svgEl.style.zIndex = '1';
+
+        const lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        lineEl.setAttribute('x1', '60');
+        lineEl.setAttribute('y1', '60');
+        lineEl.setAttribute('x2', String(60 + dx));
+        lineEl.setAttribute('y2', String(60 + dy));
+        lineEl.setAttribute('stroke', busRouteMeta.colorHex || '#16a34a');
+        lineEl.setAttribute('stroke-width', '1.5');
+        lineEl.setAttribute('stroke-dasharray', '3,2');
+        lineEl.setAttribute('stroke-opacity', '0.85');
+        svgEl.appendChild(lineEl);
+        rootEl.appendChild(svgEl);
+        entry.svgEl = svgEl;
+
+        const baseDot = document.createElement('div');
+        baseDot.style.position = 'absolute';
+        baseDot.style.left = '-3.5px';
+        baseDot.style.top = '-3.5px';
+        baseDot.style.width = '7px';
+        baseDot.style.height = '7px';
+        baseDot.style.borderRadius = '9999px';
+        baseDot.style.backgroundColor = busRouteMeta.markerBgHex;
+        baseDot.style.border = '1.5px solid #ffffff';
+        baseDot.style.boxShadow = '0 1px 4px rgba(15, 23, 42, 0.35)';
+        baseDot.style.pointerEvents = 'none';
+        baseDot.style.zIndex = '2';
+        rootEl.appendChild(baseDot);
+        entry.baseDot = baseDot;
+      }
+
+      // 2) 클릭 가능한 버스 배지 버튼 (pointer-events: auto)
+      const badgeBtn = entry.badgeBtn || document.createElement('button');
+      if (!entry.badgeBtn) {
+        entry.badgeBtn = badgeBtn;
+        badgeBtn.addEventListener('mouseenter', () => {
+          if (entry.pillEl) entry.pillEl.style.transform = 'translateY(-1px) scale(1.06)';
+          rootEl.style.zIndex = '55';
+        });
+        badgeBtn.addEventListener('mouseleave', () => {
+          if (entry.pillEl) entry.pillEl.style.transform = 'none';
+          rootEl.style.zIndex = entry.isSelected ? '60' : '40';
+        });
+        badgeBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          setSelectedSignalKey(null);
+          setSelectedBusKey(key);
+          try { map.easeTo({ center: entry.coord, duration: 400 }); } catch { /* map disposed */ }
+        });
+        rootEl.appendChild(badgeBtn);
+      }
+      entry.isSelected = isSelected;
+      badgeBtn.title = ariaDesc;
+      badgeBtn.setAttribute('aria-label', ariaDesc);
+      badgeBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      badgeBtn.replaceChildren();
+      badgeBtn.type = 'button';
+      badgeBtn.style.position = 'absolute';
+      badgeBtn.style.left = '0px';
+      badgeBtn.style.top = '0px';
+      badgeBtn.style.transform = `translate(calc(-50% + ${dx}px), calc(-100% + ${dy}px))`;
+      badgeBtn.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease';
+      badgeBtn.style.minWidth = '0';
+      badgeBtn.style.minHeight = '0';
+      badgeBtn.style.minInlineSize = '0';
+      badgeBtn.style.minBlockSize = '0';
+      badgeBtn.style.display = 'inline-flex';
+      badgeBtn.style.flexDirection = 'column';
+      badgeBtn.style.alignItems = 'center';
+      badgeBtn.style.padding = '0';
+      badgeBtn.style.border = 'none';
+      badgeBtn.style.background = 'transparent';
+      badgeBtn.style.cursor = 'pointer';
+      badgeBtn.style.outline = 'none';
+      badgeBtn.style.pointerEvents = 'auto';
+      badgeBtn.style.zIndex = '10';
+
       const pillEl = document.createElement('div');
+      entry.pillEl = pillEl;
       pillEl.style.display = 'inline-flex';
       pillEl.style.alignItems = 'center';
       pillEl.style.gap = '4px';
@@ -1824,7 +1942,6 @@ export function BundangMap({
       pillEl.style.fontWeight = '800';
       pillEl.style.lineHeight = '1.1';
       pillEl.style.whiteSpace = 'nowrap';
-      pillEl.style.transition = 'transform 140ms ease, box-shadow 140ms ease';
 
       pillEl.appendChild(createBusSvgElement());
 
@@ -1889,7 +2006,7 @@ export function BundangMap({
         pillEl.appendChild(createBearingArrowElement(bearing));
       }
 
-      rootEl.appendChild(pillEl);
+      badgeBtn.appendChild(pillEl);
 
       if (speedLabel !== null) {
         const speedChip = document.createElement('span');
@@ -1905,7 +2022,7 @@ export function BundangMap({
         speedChip.style.fontVariantNumeric = 'tabular-nums';
         speedChip.style.whiteSpace = 'nowrap';
         speedChip.textContent = speedLabel;
-        rootEl.appendChild(speedChip);
+        badgeBtn.appendChild(speedChip);
       }
 
       const pointerTip = document.createElement('span');
@@ -1917,40 +2034,22 @@ export function BundangMap({
       pointerTip.style.transform = 'rotate(45deg)';
       pointerTip.style.marginTop = speedLabel !== null ? '-1px' : '-4px';
       pointerTip.style.pointerEvents = 'none';
-      rootEl.appendChild(pointerTip);
+      badgeBtn.appendChild(pointerTip);
 
-      rootEl.addEventListener('mouseenter', () => {
-        pillEl.style.transform = 'translateY(-1px) scale(1.06)';
-        rootEl.style.zIndex = '55';
-      });
-      rootEl.addEventListener('mouseleave', () => {
-        pillEl.style.transform = 'none';
-        rootEl.style.zIndex = isSelected ? '50' : '40';
-      });
-      rootEl.addEventListener('click', (event) => {
-        event.stopPropagation();
-        setSelectedSignalKey(null);
-        setSelectedBusKey(key);
+    });
+
+    // 목록에서 사라진 버스 마커 정리
+    busMarkersRef.current.forEach((entry, key) => {
+      if (!activeKeys.has(key)) {
         try {
-          map.easeTo({
-            center: coord,
-            duration: 400,
-          });
+          entry.marker.remove();
         } catch {
           // 무시
         }
-      });
-
-      const marker = new maplibregl.Marker({
-        element: rootEl,
-        anchor: 'bottom',
-      })
-        .setLngLat(coord)
-        .addTo(map);
-
-      busMarkersRef.current.set(key, { marker, bus });
+        busMarkersRef.current.delete(key);
+      }
     });
-  }, [safeViewMode, visibleBuses, selectedBusKey, retryCount]);
+  }, [safeViewMode, visibleBuses, selectedBusKey, currentZoom, retryCount]);
 
   // 7. 지도 확대 시(zoom >= 15) 교차로 3구 신호등 미니 아이콘 렌더링 (zoom < 15 즉시 숨김)
   useEffect(() => {
@@ -2290,7 +2389,7 @@ export function BundangMap({
                     const speed = formatSpeedLabel(bus.position?.speedKmh);
                     return (
                       <span
-                        key={getBusKey(bus, idx)}
+                        key={visibleBusKeys[idx]}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${crowding.badgeClass}`}
                       >
                         <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${busType.badgeClass}`}>

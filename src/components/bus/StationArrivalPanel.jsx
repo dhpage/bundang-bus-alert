@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { DATA_STATUS, getStatusMeta } from '../../services/index.js';
+import { getStationGuidance } from '../../services/stationGuidance.js';
 import { ArrivalCard } from './ArrivalCard.jsx';
 import { getBusTypeTheme } from './busTheme.jsx';
 
@@ -70,9 +71,13 @@ export function StationArrivalPanel({
   autoRefreshIntervalSec = 15,
   className = '',
 }) {
-  const [secondsLeft, setSecondsLeft] = useState(autoRefreshIntervalSec);
+  const stationGuidance = useMemo(() => {
+    if (!selectedStation) return null;
+    return selectedStation.stationGuidance || getStationGuidance(selectedStation);
+  }, [selectedStation]);
   const [isPaused, setIsPaused] = useState(false);
   const [routeTypeFilter, setRouteTypeFilter] = useState('ALL');
+  const [secondsLeft, setSecondsLeft] = useState(autoRefreshIntervalSec);
 
   const secondsLeftRef = useRef(autoRefreshIntervalSec);
   const inFlightRef = useRef(false);
@@ -249,6 +254,38 @@ export function StationArrivalPanel({
 
             {selectedStation?.directionText && (
               <p className="text-xs text-slate-500 pl-5.5">{selectedStation.directionText}</p>
+            )}
+
+            {/* Special Station Guidance Banner */}
+            {stationGuidance && (
+              <div
+                role={stationGuidance.type === 'NON_STOP_WARNING' ? 'alert' : 'region'}
+                className={`mt-2 p-3 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 shadow-xs ${
+                  stationGuidance.type === 'NON_STOP_WARNING'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : stationGuidance.type === 'ALIGHT_RECOMMENDATION'
+                    ? 'bg-sky-50 border-sky-200 text-sky-900'
+                    : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                }`}
+              >
+                {stationGuidance.type === 'NON_STOP_WARNING' ? (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+                )}
+                <div className="space-y-0.5">
+                  <div className="font-bold tracking-tight">
+                    {stationGuidance.type === 'NON_STOP_WARNING'
+                      ? '이 정류장은 버스가 무정차 통과합니다.'
+                      : stationGuidance.type === 'ALIGHT_RECOMMENDATION'
+                      ? '하차 시 야탑고교.예비군훈련장 정류장에서 하차하시는 것을 권장합니다.'
+                      : stationGuidance.titleKo}
+                  </div>
+                  <div className="text-[11px] opacity-90 leading-snug">
+                    {stationGuidance.detailKo || stationGuidance.messageKo}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 

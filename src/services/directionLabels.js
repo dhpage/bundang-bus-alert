@@ -63,5 +63,45 @@ export function representativeDirectionLabel(names = []) {
   const ranked = [...counts].sort(([a, countA], [b, countB]) =>
     countB - countA || a.localeCompare(b, 'ko'));
   if (!ranked.length) return '';
-  return `${ranked.slice(0, 2).map(([name]) => name).join('·')}${ranked.length > 2 ? ' 등' : ''} 방면`;
+  return `${ranked[0][0]} 방면`;
+}
+
+// Each route is an ordered, verified list of actual route stops. Geometry
+// compares the inbound P→S bearing with the outbound S→N bearing.
+export function representativeDirectionFromRoutes(routes = [], stationId) {
+  const groups = new Map();
+  const valid = s => s && !s.isNonStop && !s.isNonStopException &&
+    !isInvalidDirectionOrStopName(s.stationName) && sanitizeNextStationName(s.stationName);
+  const bearing = (a, b) => {
+    const lat1 = Number(a.position?.lat), lon1 = Number(a.position?.lng);
+    const lat2 = Number(b.position?.lat), lon2 = Number(b.position?.lng);
+    if (![lat1, lon1, lat2, lon2].every(Number.isFinite) || !lat1 || !lon1 || !lat2 || !lon2 ||
+        (lat1 === lat2 && lon1 === lon2)) return null;
+    const rad = Math.PI / 180, d = (lon2 - lon1) * rad;
+    return Math.atan2(Math.sin(d) * Math.cos(lat2 * rad),
+      Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos(d)) / rad;
+  };
+  for (const route of routes) {
+    const stops = Array.isArray(route) ? route : route?.stations;
+    if (!Array.isArray(stops) || stops.some(s => s.hasReliableStationSequence === false)) continue;
+    for (let i = 0; i < stops.length; i++) {
+      const current = stops[i];
+      if (String(current?.stationId) !== String(stationId) || !valid(current)) continue;
+      const prev = stops.slice(0, i).reverse().find(valid), next = stops.slice(i + 1).find(valid);
+      if (!next) continue;
+      const before = prev ? bearing(prev, current) : null, after = bearing(current, next);
+      if (after === null) continue;
+      const turn = before === null ? null : ((after - before + 540) % 360) - 180, abs = Math.abs(turn ?? 0);
+      const rank = turn === null ? 4 : abs <= 45 ? 0 : abs >= 135 ? 3 : turn > 0 ? 1 : 2;
+      const deviation = turn === null ? 0 : rank === 0 ? abs : rank === 3 ? 180 - abs : Math.abs(abs - 90);
+      const name = sanitizeNextStationName(next.stationName).replace(/\s*방면\s*$/, '');
+      const key = String(next.stationId || name);
+      const group = groups.get(key) || { name, rank, deviation, count: 0 };
+      group.count++;
+      if (rank < group.rank || (rank === group.rank && deviation < group.deviation)) Object.assign(group, { rank, deviation });
+      groups.set(key, group);
+    }
+  }
+  const best = [...groups.values()].sort((a, b) => a.rank - b.rank || a.deviation - b.deviation || b.count - a.count || a.name.localeCompare(b.name, 'ko'))[0];
+  return best ? formatDirectionLabel(best.name) : '';
 }

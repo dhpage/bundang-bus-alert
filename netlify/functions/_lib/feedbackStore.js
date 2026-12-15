@@ -7,18 +7,38 @@ import { getStore, connectLambda } from '@netlify/blobs';
 const dir = path.join(os.tmpdir(), 'bundang-bus-feedback-v4-rooms');
 const legacyFile = path.join(os.tmpdir(), 'bundang-bus-feedback-v4.json');
 const queues = new WeakMap();
-let lambdaConnected = false;
+const consistencyByStore = new WeakMap();
+function createBlobStore() {
+  const encoded = globalThis.netlifyBlobsContext || process.env.NETLIFY_BLOBS_CONTEXT;
+  let context = {};
+  try { context = JSON.parse(Buffer.from(encoded || '', 'base64').toString('utf8')); } catch { /* SDK reports invalid context */ }
+  const strong = !context.edgeURL || Boolean(context.uncachedEdgeURL);
+  const store = getStore({ name: 'bundang-bus-feedback', consistency: strong ? 'strong' : 'eventual' });
+  consistencyByStore.set(store, strong);
+  return store;
+}
+const readOptions = store => consistencyByStore.get(store) === false ? {} : { consistency: 'strong' };
 const key = id => `rooms/${id}`;
 const legacyKey = id => `room:${id}`;
 const file = id => path.join(dir, `${id}.json`);
 const parse = value => value == null ? null : typeof value === 'string' ? JSON.parse(value) : structuredClone(value);
 export function connectFeedbackLambda(event) {
-  if (event?.blobs) { connectLambda(event); lambdaConnected = true; }
+  if (!event?.blobs) return null;
+  // connectLambda writes process-global context. Capture a configured store while
+  // it is installed, then restore the previous context for the next invocation.
+  const previous = process.env.NETLIFY_BLOBS_CONTEXT;
+  try {
+    connectLambda(event);
+    return createBlobStore();
+  } finally {
+    if (previous === undefined) delete process.env.NETLIFY_BLOBS_CONTEXT;
+    else process.env.NETLIFY_BLOBS_CONTEXT = previous;
+  }
 }
 function backend(deps) {
   if (deps.store) return deps.store;
-  return lambdaConnected || process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT
-    ? getStore({ name: 'bundang-bus-feedback', consistency: 'strong' }) : null;
+  return process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT || globalThis.netlifyBlobsContext
+    ? createBlobStore() : null;
 }
 export function createMemoryFeedbackStore() {
   const values = new Map();
@@ -61,8 +81,8 @@ export async function getRoom(id, deps = {}) {
   if (!id) return null;
   const store = backend(deps);
   if (!store) return readLocal(id);
-  const current = await store.get(key(id), { consistency: 'strong' });
-  return parse(current ?? await store.get(legacyKey(id), { consistency: 'strong' }));
+  const current = await store.get(key(id), readOptions(store));
+  return parse(current ?? await store.get(legacyKey(id), readOptions(store)));
 }
 // All writes are conditional on the latest room revision, including read receipts.
 export async function updateRoom(id, updater, deps = {}) {
@@ -78,14 +98,15 @@ export async function updateRoom(id, updater, deps = {}) {
   });
   if (typeof store.getWithMetadata === 'function') {
     for (let i = 0; i < 50; i++) {
-      const old = await store.getWithMetadata(key(id), { consistency: 'strong' });
+      const old = await store.getWithMetadata(key(id), readOptions(store));
       if (old && !old.etag) throw new Error('Feedback store did not provide an ETag');
-      const legacy = old ? null : await store.get(legacyKey(id), { consistency: 'strong' });
+      const legacy = old ? null : await store.get(legacyKey(id), readOptions(store));
       const next = await updater(parse(old?.data ?? legacy));
       if (!next) return null;
       const result = await store.set(key(id), JSON.stringify(next), old ? { onlyIfMatch: old.etag } : { onlyIfNew: true });
       if (result?.modified === true) return next;
       if (result?.modified !== false) throw new Error('Feedback store did not confirm write');
+      await new Promise(resolve => setTimeout(resolve, Math.min(100, 5 * (i + 1))));
     }
     throw new Error('Feedback store contention');
   }
@@ -111,7 +132,7 @@ export async function listRooms(deps = {}) {
     } else { const page = await pages; keys.push(...page.blobs.map(item => item.key)); }
     // The pre-existing v4 implementation recorded IDs in this index. It also
     // recovers legacy colon keys that a Windows-backed server cannot enumerate.
-    const index = parse(await store.get('rooms:index', { consistency: 'strong' }));
+    const index = parse(await store.get('rooms:index', readOptions(store)));
     const roomIds = keys.filter(k => k.startsWith('rooms/') || k.startsWith('room:'))
       .map(k => k.startsWith('rooms/') ? k.slice(6) : k.slice(5));
     ids = [...new Set([...roomIds, ...(Array.isArray(index) ? index : [])])];

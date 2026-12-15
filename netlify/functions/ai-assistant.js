@@ -2,6 +2,7 @@ import {
   LOCAL_SMART_MODE_NOTICE_KO,
   buildAiGroundingBundle,
   buildLocalSmartAnswerKo,
+  parseAssistantRouteIntent,
 } from '../../src/services/aiAssistantLocal.js';
 import {
   RESPONSE_HEADERS,
@@ -10,79 +11,19 @@ import {
   toKstIsoString,
 } from './_lib/gbisClient.js';
 import { cleanStr } from './_lib/normalizers.js';
+import { executeRoutePlan } from './route-plan.js';
+import { executeGbisArrival } from './gbis-arrival.js';
+import { executeGbisStation } from './gbis-station.js';
 
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 const GEMINI_TIMEOUT_MS = 4500;
 
 function buildGeminiPromptPayload(query, bundle) {
-  const groundedFacts = {
-    query,
-    recommendedRoute: bundle.recommendedRoute
-      ? {
-          type: bundle.recommendedRoute.type,
-          summaryKo: bundle.recommendedRoute.summaryKo,
-          totalDurationMin: bundle.recommendedRoute.totalDurationMin,
-          totalStops: bundle.recommendedRoute.totalStops,
-          busFareKrw: bundle.recommendedRoute.busFareKrw,
-          transferStation: bundle.recommendedRoute.transferStation
-            ? {
-                stationName: bundle.recommendedRoute.transferStation.stationName,
-                walkMeters: bundle.recommendedRoute.transferStation.walkMeters,
-                feasibility: bundle.recommendedRoute.transferStation.feasibility,
-              }
-            : null,
-          busLegs: bundle.recommendedRoute.legs
-            .filter((l) => l.mode === 'BUS')
-            .map((l) => ({
-              routeName: l.routeName,
-              boardStation: l.boardStation?.stationName,
-              alightStation: l.alightStation?.stationName,
-              stopCount: l.stopCount,
-              waitSec: l.waitSec,
-              rideSec: l.rideSec,
-            })),
-        }
-      : null,
-    taxiComparison: bundle.comparison,
-    selectedStation: bundle.targetStation
-      ? {
-          stationId: bundle.targetStation.stationId,
-          stationName: bundle.targetStation.stationName,
-        }
-      : null,
-    stationGuidance: bundle.stationGuidance
-      ? {
-          titleKo: bundle.stationGuidance.titleKo,
-          messageKo: bundle.stationGuidance.messageKo,
-        }
-      : null,
-    topArrivals: bundle.topArrivals,
-    mentionedRoutes: bundle.mentionedRoutes.slice(0, 3),
-    highlights: bundle.highlights,
-  };
-
-  const systemInstructionText =
-    '당신은 성남·분당 버스 알리미의 AI 교통 비서입니다. 반드시 제공된 JSON 근거 데이터에 있는 노선 번호, 정류장 이름, 도착 시간, 버스·택시 요금만 사용해 2~4문장의 간결하고 친절한 한국어 브리핑을 작성하세요. 근거에 없는 노선이나 수치를 지어내지 마세요.';
-
   return {
-    systemInstruction: {
-      parts: [{ text: systemInstructionText }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: `사용자 질문: ${query}\n\n근거 데이터(JSON):\n${JSON.stringify(groundedFacts)}`,
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 320,
-    },
+    systemInstruction: { parts: [{ text: 'Select the best candidate index. Reply with only one integer from the supplied list. No prose.' }] },
+    contents: [{ role: 'user', parts: [{ text: JSON.stringify({ query, candidates: bundle.routeCandidates.map((r, index) => ({ index, type: r.type, duration: r.totalDurationMin, transfers: r.transferCount })) }) }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 8 },
   };
 }
 
@@ -177,20 +118,43 @@ export async function executeAiAssistant(event, deps = {}) {
   }
 
   const context = body?.context && typeof body.context === 'object' ? body.context : {};
-  const bundle = buildAiGroundingBundle({ query, context });
-
-  const apiKey = cleanStr(
-    deps.geminiApiKey !== undefined ? deps.geminiApiKey : process.env.GEMINI_API_KEY
-  );
-  const fetchImpl = deps.fetchImpl || globalThis.fetch;
-
-  const geminiText = await callGeminiAssistant({ apiKey, fetchImpl, query, bundle });
-  const isGemini = Boolean(geminiText);
+  const intent = parseAssistantRouteIntent(query, context);
+  let plan = null;
+  if (intent.origin && intent.destination) {
+    const response = await executeRoutePlan({ httpMethod: 'POST', body: JSON.stringify(intent) }, deps);
+    try { const parsed = JSON.parse(response.body); if (response.statusCode === 200 && parsed.ok) plan = parsed.data; } catch { /* unavailable */ }
+  }
+  // Do not pass client-provided plans, arrivals, or Gemini free text through.
+  let bundle = buildAiGroundingBundle({ query, plan });
+  const choice = bundle.routeCandidates.length ? await callGeminiAssistant({ apiKey: cleanStr(deps.geminiApiKey !== undefined ? deps.geminiApiKey : process.env.GEMINI_API_KEY), fetchImpl: deps.fetchImpl || globalThis.fetch, query, bundle }) : null;
+  const index = /^\d+$/.test(choice || '') ? Number(choice) : -1;
+  const isGemini = index >= 0 && index < bundle.routeCandidates.length;
+  if (isGemini && index !== 0) {
+    const candidates = [...bundle.routeCandidates];
+    candidates.unshift(...candidates.splice(index, 1));
+    bundle = buildAiGroundingBundle({ query, plan: { ...plan, candidates } });
+  }
   const mode = isGemini ? 'GEMINI' : 'LOCAL_SMART';
   const provider = isGemini ? 'GEMINI' : 'LOCAL_SMART_ENGINE';
   const isFallbackMode = !isGemini;
   const modeNoticeKo = isGemini ? null : LOCAL_SMART_MODE_NOTICE_KO;
-  const answerKo = isGemini ? geminiText : buildLocalSmartAnswerKo(bundle);
+  let answerKo = buildLocalSmartAnswerKo(bundle);
+  if (!plan && /도착|가장 빠른|몇 분|언제/.test(query)) {
+    let stationId = cleanStr(context.selectedStation?.stationId);
+    const keyword = query.match(/^([가-힣A-Za-z0-9.\-]+?)(?:에서|에|의|\s)/)?.[1];
+    if (keyword) {
+      const result = await executeGbisStation({ httpMethod: 'GET', queryStringParameters: { keyword } }, deps);
+      try { const parsed = JSON.parse(result.body); stationId = parsed.data?.stations?.[0]?.stationId || ''; } catch { stationId = ''; }
+    }
+    if (stationId) {
+      const result = await executeGbisArrival({ httpMethod: 'GET', queryStringParameters: { stationId } }, deps);
+      try {
+        const parsed = JSON.parse(result.body);
+        const arrival = parsed.ok && Array.isArray(parsed.data) ? parsed.data.find(item => item.firstBus && Number.isFinite(item.firstBus.rawEtaSec)) : null;
+        if (arrival) answerKo = `${arrival.stationName} 정류장의 ${arrival.routeName}번 버스는 약 ${Math.max(1, Math.ceil(arrival.firstBus.rawEtaSec / 60))}분 후 도착 예정입니다.`;
+      } catch { /* leave unverifiable answer */ }
+    }
+  }
 
   return jsonResponse(200, {
     ok: true,

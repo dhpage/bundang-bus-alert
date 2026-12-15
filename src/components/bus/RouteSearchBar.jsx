@@ -26,7 +26,7 @@ import {
   searchStations,
 } from '../../services/index.js';
 import { formatStationDirection, getBusTypeTheme } from './busTheme.jsx';
-import { parseSearchQuery, suggestSearchCorrections } from '../../engine/search.js';
+import { getSearchSuggestionChips, parseSearchQuery } from '../../engine/search.js';
 import { MOCK_SEONGNAM_STATIONS, searchMockRoutes } from '../../services/mockBundangData.js';
 import { distanceMeters } from '../../hooks/useNearbyFavoritePrompt.js';
 
@@ -140,10 +140,31 @@ export function RouteSearchBar({
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [keyword, onSearch, onSearchStations]);
-  const suggestions = useMemo(() => suggestSearchCorrections(keyword, [
+  const suggestions = useMemo(() => getSearchSuggestionChips(keyword, [
     ...MOCK_SEONGNAM_STATIONS, ...searchMockRoutes(''), ...stations, ...suggestionCandidates,
     ...searchHistory.map((item) => item.label), '야탑역', '미금역', '서현역', '판교역',
   ]), [keyword, stations, suggestionCandidates, searchHistory]);
+
+  function renderSuggestionChips() {
+    return suggestions.map(({ label, tone }) => (
+      <button
+        key={`${tone}-${label}`}
+        type="button"
+        data-suggestion-tone={tone}
+        className={`text-xs font-semibold rounded-lg px-2.5 py-1 transition cursor-pointer ${
+          tone === 'exact'
+            ? 'text-slate-600 bg-slate-100 border border-slate-300 hover:bg-slate-200'
+            : 'text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100'
+        }`}
+        onClick={(event) => {
+          setKeyword(label);
+          handleSearchSubmit(event, label);
+        }}
+      >
+        {label}
+      </button>
+    ));
+  }
 
   function invalidateSearch() {
     ++searchSeqRef.current;
@@ -451,19 +472,7 @@ export function RouteSearchBar({
 
         {suggestions.length > 0 && keyword.trim() && !isDropdownOpen && (
           <div aria-label="검색어 추천" className="flex flex-wrap gap-1.5 mt-2">
-            {suggestions.map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-2.5 py-1 transition cursor-pointer"
-                onClick={(event) => {
-                  setKeyword(suggestion);
-                  handleSearchSubmit(event, suggestion);
-                }}
-              >
-                혹시 {suggestion} 찾으시나요?
-              </button>
-            ))}
+            {renderSuggestionChips()}
           </div>
         )}
         {/* 통합 검색 결과 드롭다운 */}
@@ -475,19 +484,7 @@ export function RouteSearchBar({
           >
             {!isSearching && suggestions.length > 0 && (
               <div aria-label="검색어 추천" className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-slate-100">
-                {suggestions.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-2.5 py-1 transition cursor-pointer"
-                    onClick={(event) => {
-                      setKeyword(suggestion);
-                      handleSearchSubmit(event, suggestion);
-                    }}
-                  >
-                    혹시 {suggestion} 찾으시나요?
-                  </button>
-                ))}
+                {renderSuggestionChips()}
               </div>
             )}
             {alternatives.length > 0 && (

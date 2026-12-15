@@ -12,27 +12,29 @@ import { executeFeedbackTyping, executeFeedbackAdmin } from '../netlify/function
 import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 
+import { gbisFixture, firstStops, originRoutes, yatap, migeum } from './gbis-fixture.js';
+
 const endpoints = {
   'feedback-room': executeFeedbackRoom,
   'feedback-typing': executeFeedbackTyping,
   'feedback-admin': executeFeedbackAdmin,
-  'route-plan': (event) => executeRoutePlan(event, { apiKey: '' }),
-  'ai-assistant': (event) => executeAiAssistant(event, { geminiApiKey: '' }),
+  'route-plan': (event) => executeRoutePlan(event, gbisFixture()),
+  'ai-assistant': (event) => executeAiAssistant(event, gbisFixture()),
 };
 
 test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 정적 리소스를 사용한다', async () => {
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.2.0');
+  assert.equal(pkg.version, '4.3.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.2 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.2 Dev/);
+    assert.match(html, /<title>.*v4\.3 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.3 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -54,6 +56,7 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
 });
 
 function testFunctions(deps) {
+  let locationTick = 0;
   return {
     name: 'test-only-functions',
     configurePreviewServer(server) {
@@ -61,28 +64,30 @@ function testFunctions(deps) {
         const { pathname, searchParams } = new URL(req.url, 'http://localhost');
         if (!/^\/(?:api|\.netlify\/functions)\//.test(pathname)) return next();
         const execute = endpoints[pathname.split('/').at(-1)];
-        // A controlled route through a non-stop prefix, near the Seohyeon junction.
-        if ((pathname.endsWith('/gbis-station') && searchParams.get('keyword') === '분당시험역') ||
-            (pathname.endsWith('/gbis-arrival') && searchParams.get('stationId') === '206099011')) {
-          const stops = normalizeRouteStations([
-            { stationId: '206099010', stationName: '차고지(미정차)', stationSeq: 1 },
-            { stationId: '206099011', stationName: '분당시험역', regionName: '성남', stationSeq: 2, x: 127.1250474, y: 37.3871 },
-            { stationId: '206099012', stationName: '서현시험교차로', stationSeq: 3 },
-          ]);
-          const data = pathname.endsWith('/gbis-station')
-            // Search only knows the destination. Arrivals identify the actual next stop.
-            ? { mode: 'search', stations: [{ ...stops[1], stationSeq: null, isOrigin: false, nextStationName: '', directionLabel: '종점 방면' }] }
-            : normalizeArrivals([{ stationId: '206099011', routeId: 'test-line', routeName: '412', staOrder: 2 }], {
-                stationId: '206099011', routeBundle: { stations: stops, routeInfo: { routeName: '412' } },
-              });
-          return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-            ok: true, fetchedAt: new Date().toISOString(), data,
-          }));
+        const stationQuery = pathname.endsWith('/gbis-station');
+        const keyword = searchParams.get('keyword');
+        const sendData = data => res.writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ ok: true, fetchedAt: new Date().toISOString(), data }));
+        if (stationQuery && ['야탑역', '미금역'].includes(keyword)) {
+          const st = keyword === '야탑역' ? yatap : migeum;
+          return sendData({ mode: 'search', stations: [{ ...st, position: { lat: st.y, lng: st.x } }] });
+        }
+        // Use the actual 50/60 stop order at a controlled map centre, close to the test signal.
+        if ((stationQuery && keyword === '선경아파트') ||
+            (pathname.endsWith('/gbis-arrival') && searchParams.get('stationId') === '206000167')) {
+          const stops = normalizeRouteStations(firstStops.map(s => ({
+            ...s, regionName: '성남', x: 127.1250474, y: 37.3871 + (s.stationSeq - 2) * .001,
+          })));
+          if (stationQuery) return sendData({ mode: 'search', stations: [{ ...stops[1], stationSeq: null, isOrigin: false }] });
+          return sendData(originRoutes.flatMap(route => normalizeArrivals([
+            { ...route, stationId: '206000167', staOrder: 2 },
+          ], { stationId: '206000167', routeBundle: { stations: stops, routeInfo: route } })));
         }
         if (pathname.endsWith('/gbis-location') && searchParams.get('routeId') === '241221002') {
+          const lat = 37.4058667 + (++locationTick % 2) * 0.0001;
           const data = ['1001', '1002', '1003'].map(vehicleNo => ({
             busId: vehicleNo, vehicleNo: '테스트' + vehicleNo, routeId: '241221002',
-            routeName: '8', routeType: 'VILLAGE', position: { lat: 37.4058667, lng: 127.1553833 },
+            routeName: '8', routeType: 'VILLAGE', position: { lat, lng: 127.1553833 },
           }));
           return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
             ok: true, fetchedAt: new Date().toISOString(), data,
@@ -152,6 +157,27 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
   await admin.goto('/admin?from=test');
   await visible(admin.locator('input[type=password]'));
   await visible(user.getByLabel('내 위치 복귀'));
+  await t.test('첫 화면의 경로 찾기 진입점은 한 개이고 설정을 열고 닫아도 카드 폭이 같다', async () => {
+    assert.equal(await user.getByLabel('경로 찾기 모드 열기').count(), 1);
+    assert.equal(await user.getByRole('button', { name: /경로 (찾기|안내)/ }).count(), 1);
+    await tab(user, '설정');
+    const toggles = user.getByRole('region', { name: '선택된 메뉴 화면' }).locator('button[aria-expanded]');
+    assert.equal(await toggles.count(), 2);
+    const widths = () => toggles.evaluateAll(buttons => buttons.flatMap(button => {
+      const card = button.closest('section');
+      return [card, card.parentElement, document.documentElement].map(el => el.getBoundingClientRect().width);
+    }));
+    for (const width of [360, 820, 1366]) {
+      await user.setViewportSize({ width, height: 540 });
+      const before = await widths();
+      for (const i of [0, 1, 0, 1]) {
+        await toggles.nth(i).click();
+        assert.deepEqual(await widths(), before);
+        await fits(user);
+      }
+    }
+    await tab(user, '홈');
+  });
   await t.test('320·390·768·1366px 메뉴 5개와 홈 복귀', async () => {
     for (const width of [320, 390, 768, 1366]) {
       await user.setViewportSize({ width, height: width === 320 ? 568 : 844 });
@@ -176,12 +202,36 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       await visible(user.locator('.bus-main').getByText(message));
       await fits(user);
     }
-    await user.getByTitle('8번 노선 전체 경로·버스 보기').click();
+    const linked = user.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="8번 상세"]') });
+    await linked.getByLabel('8번 상세 펼치기').click();
+    await linked.getByTitle('8번 노선 전체 경로·버스 보기').click();
     await visible(user.locator('#station-arrival-heading').filter({ hasText: '목련마을SK' }));
     await fits(user);
     await user.setViewportSize({ width: 1366, height: 900 });
     await tab(user, '설정');
     await tab(user, '홈');
+    const dispersed = user.locator('[data-bus-marker][data-offset=true]');
+    async function checkConnector() {
+      await visible(user.locator('[data-bus-badge]').first());
+      await user.waitForFunction(() => document.querySelectorAll('[data-bus-connector]').length >= 2);
+      const distances = await dispersed.evaluateAll(roots => roots.map(root => {
+        const line = root.querySelector('[data-bus-connector]');
+        const tip = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
+        const rect = root.querySelector('[data-bus-badge]').getBoundingClientRect();
+        return Math.hypot(rect.x + rect.width / 2 - tip.x, rect.y + rect.height / 2 - tip.y);
+      }));
+      assert.ok(distances.length >= 2 && distances.every(d => d < 1), JSON.stringify(distances));
+    }
+    await checkConnector();
+    for (const zoom of ['in', 'out']) {
+      await user.locator('.maplibregl-ctrl-zoom-' + zoom).click();
+      await checkConnector();
+      const update = user.waitForResponse(response => response.url().includes('/gbis-location?'));
+      await user.getByLabel('실시간 위치 및 도착 정보 새로고침').click();
+      await update;
+      await user.waitForFunction(() => !document.querySelector('[aria-label="실시간 위치 및 도착 정보 새로고침"]:disabled'));
+      await checkConnector();
+    }
     for (const plate of ['1001', '1002', '1003']) {
       const marker = user.locator('button[aria-label*="차량 테스트' + plate + '"]');
       await marker.click();
@@ -196,7 +246,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.2 Dev', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
     await visible(user.getByText('v4.1 (Dev 승격)'));
     await tab(user, '설정');
     const theme = async (page, name) => {
@@ -232,13 +282,68 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await input.press('Enter');
   }
   await t.test('오탈자 후보로 한 번에 검색하고 목적지·번호·거리·광역 조건을 구별한다', async () => {
+    const readChipVisual = locator => locator.evaluate(el => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const parseRgb = value => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = value;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      };
+      const lin = v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const style = getComputedStyle(el);
+      const textRgb = parseRgb(style.color);
+      const bgRgb = parseRgb(style.backgroundColor);
+      const l1 = lum(textRgb);
+      const l2 = lum(bgRgb);
+      return {
+        text: el.textContent.trim(),
+        tone: el.getAttribute('data-suggestion-tone'),
+        textRgb,
+        bgRgb,
+        contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+      };
+    });
+
+    await input.fill('야탑여');
+    const correctionChip = user.locator('[aria-label="검색어 추천"] [data-suggestion-tone="correction"]').filter({ hasText: '야탑역' }).first();
+    await visible(correctionChip);
+    const greenChip = await readChipVisual(correctionChip);
+    assert.equal(greenChip.text, '야탑역');
+    assert.equal(greenChip.tone, 'correction');
+    assert.ok(greenChip.textRgb[1] > greenChip.textRgb[0] && greenChip.textRgb[1] > greenChip.textRgb[2], JSON.stringify(greenChip));
+    assert.ok(greenChip.contrast >= 4.5, JSON.stringify(greenChip));
+
+    await input.fill('야탑역');
+    const exactChip = user.locator('[aria-label="검색어 추천"] [data-suggestion-tone="exact"]').first();
+    await visible(exactChip);
+    for (const themeName of ['light', 'dark']) {
+      await user.evaluate(tName => { document.documentElement.dataset.theme = tName; }, themeName);
+      const grayChip = await readChipVisual(exactChip);
+      assert.equal(grayChip.text, '야탑역');
+      assert.equal(grayChip.tone, 'exact');
+      assert.ok(grayChip.textRgb[1] <= grayChip.textRgb[2] && grayChip.bgRgb[1] <= grayChip.bgRgb[2], JSON.stringify({ themeName, grayChip }));
+      assert.ok(grayChip.contrast >= 4.5, JSON.stringify({ themeName, grayChip }));
+    }
+    await user.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+
     for (const name of ['야탑', '미금']) {
       await input.fill(name + '여');
-      await user.getByRole('button', { name: '혹시 ' + name + '역 찾으시나요?', exact: true }).click();
+      await user.locator('[aria-label="검색어 추천"]').getByText(name + '역', { exact: true }).first().click();
       assert.equal(await input.inputValue(), name + '역');
       await visible(results.getByRole('button').filter({ hasText: name + '역.' }));
     }
     await submit('야탑역 가는 버스');
+    const sentenceExactChip = results.locator('[aria-label="검색어 추천"] [data-suggestion-tone="exact"]').first();
+    await visible(sentenceExactChip);
+    assert.equal((await sentenceExactChip.innerText()).trim(), '야탑역');
     await visible(results.getByText(/야탑역.*정차하는/));
     await visible(results.getByText('380번 노선', { exact: true }));
     await submit('미금역 380번');
@@ -265,26 +370,40 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     assert.doesNotMatch(await results.innerText(), /시내버스|마을버스/);
   });
   const panel = user.locator('section[aria-labelledby=station-arrival-heading]');
-  await t.test('정류장 검색·도착·지도 방면과 미정차 뒤 시점 시간표의 자동 선택·해제 방지', async () => {
+  await t.test('50·60번 선경아파트 시점 잠금, 독립 카드 펼침과 지도 이름 전용 표시', async () => {
     await user.setViewportSize({ width: 1024, height: 768 });
     await user.getByRole('tab', { name: '통합', exact: true }).click();
-    await submit('분당시험역');
-    await results.getByRole('button').filter({ hasText: /분당시험역.*종점 방면/ }).click();
-    await visible(panel.getByText('다음 정류장: 서현시험교차로'));
-    await visible(user.locator('.maplibregl-marker').getByText('분당시험역 · 서현시험교차로 방면'));
+    await submit('선경아파트');
+    await results.getByRole('button').filter({ hasText: /선경아파트.*테크노파크/ }).first().click();
+    await visible(panel.getByText(/다음 정류장: 테크노파크.아파트동/));
+    const pin = user.locator('.maplibregl-marker[aria-label*="선경아파트"]');
+    await visible(pin.getByText('선경아파트', { exact: true }));
+    assert.doesNotMatch(await pin.innerText(), /방면|다음|테크노파크/);
     await visible(panel.getByText('시점', { exact: true }));
-    const timetable = panel.getByRole('checkbox', { name: '시간표 ON' });
-    assert.ok(await timetable.isChecked());
-    await timetable.click();
-    await visible(panel.getByText(/시점 정류장은 시간표 기준만/));
-    assert.ok(await timetable.isChecked());
+    assert.equal(await panel.getByText('시점', { exact: true }).count(), 2);
+    assert.equal(await panel.locator('article.arrival-card input[type=checkbox]:visible').count(), 0);
+    for (const n of [50, 60]) {
+      const card = panel.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="' + n + '번 상세"]') });
+      const toggle = card.locator('button[aria-expanded]').first();
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(await panel.locator('article.arrival-card button[aria-expanded=true]').count(), 1);
+      const timetable = card.getByRole('checkbox', { name: '시간표 ON' });
+      assert.ok(await timetable.isChecked());
+      await timetable.click();
+      await visible(card.getByText(/시점 정류장은 시간표 기준만/));
+      assert.ok(await timetable.isChecked());
+      await toggle.click();
+      await hidden(timetable);
+    }
   });
   await t.test('교차로 신호 중심은 줌을 바꿔도 도로 좌표의 투영 위치와 일치한다', async () => {
     const zoom = user.locator('.maplibregl-ctrl-zoom-in');
     const marker = user.locator('[data-signal-id="SN-SIG-01"]');
     // Let the selection animation centre the camera on the fixture stop.
     await user.waitForFunction(() => {
-      const pin = document.querySelector('.maplibregl-marker[aria-label*="분당시험역"]')?.getBoundingClientRect();
+      const pin = document.querySelector('.maplibregl-marker[aria-label*="선경아파트"]')?.getBoundingClientRect();
       const map = document.querySelector('.maplibregl-canvas')?.getBoundingClientRect();
       return pin && map && Math.abs(pin.y + pin.height / 2 - map.y - map.height / 2) < 1;
     });
@@ -361,8 +480,13 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
 
     const candidateList = routeSection.getByRole('list', { name: '추천 경로 목록' });
     await visible(candidateList);
-    await visible(candidateList.getByText(/택시 약/));
-    await visible(candidateList.getByText(/절약/));
+    const comparison = routeSection.locator('[aria-label="택시와 버스 요금 비교"]');
+    await visible(comparison.getByText(/절약/));
+    assert.equal(await comparison.count(), 1);
+    assert.equal(await routeSection.getByText(/택시 약/).count(), 1);
+    assert.equal(await candidateList.getByText(/택시/).count(), 0);
+    assert.ok(await candidateList.locator(':scope > *').count() >= 2);
+    assert.ok((await comparison.boundingBox()).y < (await candidateList.boundingBox()).y);
 
     // 지도 위 경로 오버레이 마커 렌더링 확인
     await visible(user.locator('[data-route-marker="origin"]'));
@@ -397,13 +521,16 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(user.locator('[data-route-marker="origin"]'));
     await user.getByLabel('경로 찾기 닫기').click();
 
-    // 4단계 AI 교통 비서 활성화·스마트 로컬 분석 모드·액션 버튼 동작 확인
+    // 4단계 AI 교통 비서 활성화·서버 검증 경로 분석·액션 버튼 동작 확인
     await user.getByRole('button', { name: /AI 교통 비서.*4단계 활성/ }).click();
     const aiPanel = user.locator('section[aria-labelledby="ai-assistant-panel-title"]');
     await visible(aiPanel);
-    await visible(aiPanel.getByText('스마트 로컬 분석 모드'));
+    await visible(aiPanel.getByText('질문 대기', { exact: true }));
     await aiPanel.getByLabel('AI 교통 비서 질문 입력').fill('야탑역에서 판교역 제일 빨리 가는 법 알려줘');
     await aiPanel.getByLabel('AI 질문 전송').click();
+    await visible(aiPanel.getByText('서비스 분석', { exact: true }));
+    await visible(aiPanel.getByText('실제 버스 경로 확인 결과'));
+    await visible(aiPanel.getByText(/705번/).first());
     const planActionBtn = aiPanel.getByRole('button', { name: /야탑역.*판교역.*경로 찾기/ }).first();
     await visible(planActionBtn);
     await planActionBtn.click();

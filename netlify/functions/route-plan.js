@@ -63,155 +63,71 @@ function parseEndpointInput(obj, fallbackParams = {}, prefixList = []) {
   return null;
 }
 
-async function resolveLiveStationsForEndpoint(endpoint, deps, timeoutMs) {
-  if (!endpoint || endpoint.stationId) return [];
-  if (endpoint.lat !== null && endpoint.lng !== null) {
-    const res = await fetchGbisOperation({
-      servicePath: 'busstationservice/v2',
-      operation: 'getBusStationAroundListv2',
-      params: { x: endpoint.lng.toFixed(4), y: endpoint.lat.toFixed(4) },
-      listKey: ['busStationAroundList', 'busStationList'],
-      cacheTtlMs: DEFAULT_CACHE_TTL_MS,
-      timeoutMs,
-      ...deps,
-    });
-    return normalizeStationList(res.items || []).filter(
-      (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
-    );
-  }
-  if (endpoint.stationName) {
-    const res = await fetchGbisOperation({
-      servicePath: 'busstationservice/v2',
-      operation: 'getBusStationListv2',
-      params: { keyword: endpoint.stationName },
-      listKey: ['busStationList', 'busStationAroundList'],
-      cacheTtlMs: DEFAULT_CACHE_TTL_MS,
-      timeoutMs,
-      ...deps,
-    });
-    return normalizeStationList(res.items || []).filter(
-      (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
-    );
-  }
-  return [];
+async function resolveEndpoint(endpoint, deps) {
+  if (endpoint.stationId) return endpoint;
+  const around = endpoint.lat !== null && endpoint.lng !== null;
+  const res = await fetchGbisOperation({
+    servicePath: 'busstationservice/v2',
+    operation: around ? 'getBusStationAroundListv2' : 'getBusStationListv2',
+    params: around ? { x: endpoint.lng.toFixed(4), y: endpoint.lat.toFixed(4) } : { keyword: endpoint.stationName },
+    listKey: ['busStationAroundList', 'busStationList'], cacheTtlMs: DEFAULT_CACHE_TTL_MS, ...deps,
+  });
+  const stations = normalizeStationList(res.items || []).filter(s => !shouldExcludeNonStopStation(s) && s.position);
+  if (around) stations.sort((a, b) =>
+    ((a.position.lat - endpoint.lat) ** 2 + (a.position.lng - endpoint.lng) ** 2) -
+    ((b.position.lat - endpoint.lat) ** 2 + (b.position.lng - endpoint.lng) ** 2));
+  else stations.sort((a, b) => Number(b.stationName === endpoint.stationName) - Number(a.stationName === endpoint.stationName));
+  const station = stations[0];
+  if (!station) throw new Error('ENDPOINT_UNVERIFIED');
+  return { ...endpoint, stationId: station.stationId, stationName: station.stationName };
 }
 
 async function enrichWithGbis({ originInput, destInput, deps }) {
   const apiKey = getDataGoKrApiKey(deps.apiKey);
-  if (!apiKey || deps.skipLive === true) {
-    return { isFallback: true, extraStations: [], extraRoutes: [], realtimeWaits: null };
-  }
-
-  const perCallTimeout = Math.min(1800, LIVE_ENRICH_TIMEOUT_MS - 200);
+  if (!apiKey || deps.skipLive) throw new Error('ROUTE_UNVERIFIED');
   const gbisDeps = { ...deps, apiKey };
-  let expired = false;
-
-  const work = (async () => {
-    const [origLive, destLive] = await Promise.all([
-      resolveLiveStationsForEndpoint(originInput, gbisDeps, perCallTimeout).catch(() => []),
-      resolveLiveStationsForEndpoint(destInput, gbisDeps, perCallTimeout).catch(() => []),
-    ]);
-    if (expired) return null;
-
-    const extraStations = [...origLive, ...destLive];
-    const resolvedOrig = resolveTransitEndpoint(originInput, extraStations);
-    const resolvedDest = resolveTransitEndpoint(destInput, extraStations);
-    const realtimeWaits = {};
-    const extraRoutes = [];
-    let gotLiveSignal = extraStations.length > 0;
-
-    if (resolvedOrig?.station?.stationId) {
-      const [arrivalRes, viaRes] = await Promise.all([
-        fetchGbisOperation({
-          servicePath: 'busarrivalservice/v2',
-          operation: 'getBusArrivalListv2',
-          params: { stationId: resolvedOrig.station.stationId },
-          listKey: 'busArrivalList',
-          cacheTtlMs: 0,
-          timeoutMs: perCallTimeout,
-          ...gbisDeps,
-        }).catch(() => null),
-        fetchGbisOperation({
-          servicePath: 'busstationservice/v2',
-          operation: 'getBusStationViaRouteListv2',
-          params: { stationId: resolvedOrig.station.stationId },
-          listKey: ['busRouteList', 'busStationViaRouteList'],
-          cacheTtlMs: DEFAULT_CACHE_TTL_MS,
-          timeoutMs: perCallTimeout,
-          ...gbisDeps,
-        }).catch(() => null),
-      ]);
-      if (expired) return null;
-
-      if (arrivalRes && Array.isArray(arrivalRes.items)) {
-        gotLiveSignal = true;
-        for (const item of arrivalRes.items) {
-          const rId = cleanStr(item.routeId);
-          const rName = cleanStr(item.routeName);
-          const min1 = Number(item.predictTime1);
-          const sec1 = Number(item.predictTimeSec1);
-          const waitSec =
-            Number.isFinite(sec1) && sec1 > 0
-              ? Math.round(sec1)
-              : Number.isFinite(min1) && min1 > 0
-                ? Math.round(min1 * 60)
-                : null;
-          if (waitSec !== null) {
-            if (rId) realtimeWaits[`${resolvedOrig.station.stationId}:${rId}`] = { waitSec };
-            if (rName) realtimeWaits[`${resolvedOrig.station.stationId}:${rName}`] = { waitSec };
-          }
-        }
-      }
-
-      if (viaRes && Array.isArray(viaRes.items) && resolvedDest?.station?.stationId) {
-        gotLiveSignal = true;
-        const candidateRouteIds = [...new Set(viaRes.items.map((i) => cleanStr(i.routeId)).filter(Boolean))].slice(0, 3);
-        const bundles = await Promise.all(
-          candidateRouteIds.map((rId) => getRouteMetadataBundle(rId, gbisDeps).catch(() => null))
-        );
-        if (!expired) {
-          for (const bundle of bundles) {
-            if (!bundle?.routeInfo || !Array.isArray(bundle.visibleStations)) continue;
-            const passesDest = bundle.visibleStations.some(
-              (s) => s.stationId === resolvedDest.station.stationId
-            );
-            if (passesDest) {
-              extraRoutes.push({
-                routeId: bundle.routeInfo.routeId,
-                routeName: bundle.routeInfo.routeName,
-                routeType: bundle.routeInfo.routeType,
-                intervalSec: bundle.routeInfo.peekAlloc ? bundle.routeInfo.peekAlloc * 60 : 600,
-                stations: bundle.visibleStations,
-              });
-            }
-          }
-        }
-      }
+  const [origin, destination] = await Promise.all([
+    resolveEndpoint(originInput, gbisDeps), resolveEndpoint(destInput, gbisDeps),
+  ]);
+  const via = stationId => fetchGbisOperation({
+    servicePath: 'busstationservice/v2', operation: 'getBusStationViaRouteListv2',
+    params: { stationId }, listKey: ['busRouteList', 'busStationViaRouteList'],
+    cacheTtlMs: DEFAULT_CACHE_TTL_MS, ...gbisDeps,
+  });
+  const [fromVia, toVia] = await Promise.all([via(origin.stationId), via(destination.stationId)]);
+  const ids = [...new Set([...fromVia.items, ...toVia.items].map(item => cleanStr(item.routeId)).filter(Boolean))];
+  const bundles = new Array(ids.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(8, ids.length) }, async () => {
+    while (cursor < ids.length) {
+      const index = cursor++;
+      bundles[index] = await getRouteMetadataBundle(ids[index], gbisDeps).catch(() => null);
     }
-
-    return {
-      isFallback: !gotLiveSignal,
-      extraStations,
-      extraRoutes,
-      realtimeWaits: Object.keys(realtimeWaits).length > 0 ? realtimeWaits : null,
-    };
-  })();
-
-  let timer;
-  try {
-    const result = await Promise.race([
-      work,
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), LIVE_ENRICH_TIMEOUT_MS);
-      }),
-    ]);
-    expired = true;
-    return result || { isFallback: true, extraStations: [], extraRoutes: [], realtimeWaits: null };
-  } catch {
-    return { isFallback: true, extraStations: [], extraRoutes: [], realtimeWaits: null };
-  } finally {
-    clearTimeout(timer);
+  }));
+  const extraRoutes = [];
+  const extraStations = [];
+  for (const bundle of bundles) {
+    if (!bundle?.routeInfo || !Array.isArray(bundle.stations) ||
+        bundle.stations.length < 2 || bundle.stations.some(s => !s.hasReliableStationSequence)) {
+      continue;
+    }
+    const stations = bundle.stations.filter(s => !s.isNonStop && !s.isNonStopException && !shouldExcludeNonStopStation(s));
+    extraStations.push(...stations);
+    extraRoutes.push({ routeId: bundle.routeInfo.routeId, routeName: bundle.routeInfo.routeName,
+      routeType: bundle.routeInfo.routeType, intervalSec: bundle.routeInfo.peekAlloc ? bundle.routeInfo.peekAlloc * 60 : 600,
+      stations });
   }
+  const realtimeWaits = {};
+  try {
+    const arrivals = await fetchGbisOperation({ servicePath: 'busarrivalservice/v2', operation: 'getBusArrivalListv2',
+      params: { stationId: origin.stationId }, listKey: 'busArrivalList', cacheTtlMs: 0, ...gbisDeps });
+    for (const item of arrivals.items || []) {
+      const seconds = Number(item.predictTimeSec1), minutes = Number(item.predictTime1);
+      const waitSec = seconds > 0 ? seconds : minutes > 0 ? minutes * 60 : null;
+      if (waitSec !== null && item.routeId) realtimeWaits[`${origin.stationId}:${cleanStr(item.routeId)}`] = { waitSec };
+    }
+  } catch { /* live waiting time is optional */ }
+  return { origin, destination, extraStations, extraRoutes, realtimeWaits };
 }
 
 /**
@@ -282,48 +198,13 @@ export async function executeRoutePlan(event, deps = {}) {
   try {
     const enrichment = await enrichWithGbis({ originInput, destInput, deps });
     const plan = planLocalTransitRoutes({
-      origin: originInput,
-      destination: destInput,
-      sortBy,
-      departAt,
-      extraStations: enrichment.extraStations,
-      extraRoutes: enrichment.extraRoutes,
-      realtimeWaits: enrichment.realtimeWaits,
+      origin: enrichment.origin, destination: enrichment.destination, sortBy, departAt,
+      extraStations: enrichment.extraStations, extraRoutes: enrichment.extraRoutes, realtimeWaits: enrichment.realtimeWaits, verifiedOnly: true,
     });
-
-    return jsonResponse(
-      200,
-      okEnvelope(
-        {
-          origin: plan.origin,
-          destination: plan.destination,
-          sortBy: plan.sortBy,
-          isFallback: enrichment.isFallback,
-          candidates: plan.candidates,
-        },
-        fetchedAt
-      )
-    );
+    if (!plan.origin || !plan.destination) throw new Error('ENDPOINT_UNVERIFIED');
+    return jsonResponse(200, okEnvelope({ ...plan, isFallback: false }, fetchedAt));
   } catch {
-    const fallbackPlan = planLocalTransitRoutes({
-      origin: originInput,
-      destination: destInput,
-      sortBy,
-      departAt,
-    });
-    return jsonResponse(
-      200,
-      okEnvelope(
-        {
-          origin: fallbackPlan.origin,
-          destination: fallbackPlan.destination,
-          sortBy: fallbackPlan.sortBy,
-          isFallback: true,
-          candidates: fallbackPlan.candidates,
-        },
-        fetchedAt
-      )
-    );
+    return jsonResponse(503, errorEnvelope('ROUTE_UNVERIFIED', '실제 버스 경로를 확인할 수 없습니다.', true, fetchedAt));
   }
 }
 

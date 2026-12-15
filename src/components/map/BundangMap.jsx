@@ -44,7 +44,6 @@ import {
   getDataStatusMeta,
   getRouteTypeMeta,
   getDisplayStationName,
-  getStationDirection,
   getStationDisplayLabel,
   getStationLngLat,
   isNonStopStation,
@@ -332,14 +331,7 @@ function createStationMarkerDom(station, routeColor, isSelected, onClick) {
       ? MARKER_Z_INDEX.STATION_TURN
       : MARKER_Z_INDEX.STATION;
 
-  const stationTitle = [
-    getDisplayStationName(station),
-    station?.mobileNo ? `(${station.mobileNo})` : '',
-    isTurn ? '[회차]' : '',
-    getStationDirection(station) ? `- ${getStationDirection(station)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const stationTitle = getDisplayStationName(station);
   rootEl.title = stationTitle;
   rootEl.setAttribute('aria-label', `${stationTitle} 선택`);
   rootEl.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
@@ -1978,7 +1970,9 @@ export function BundangMap({
         entry.baseDot = null;
       } else {
         rootEl = document.createElement('div');
-        rootEl.style.position = 'relative';
+        // MapLibre owns the root's absolute positioning and transform.
+        rootEl.dataset.busMarker = key;
+        rootEl.style.position = 'absolute';
         rootEl.style.width = '0px';
         rootEl.style.height = '0px';
         rootEl.style.overflow = 'visible';
@@ -1996,6 +1990,7 @@ export function BundangMap({
       }
 
       entry.coord = coord;
+      rootEl.dataset.offset = isOffset ? 'true' : 'false';
       rootEl.style.zIndex = isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS;
 
       const ariaDesc = [
@@ -2029,6 +2024,7 @@ export function BundangMap({
         svgEl.style.zIndex = '1';
 
         const lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        lineEl.setAttribute('data-bus-connector', '');
         lineEl.setAttribute('x1', '60');
         lineEl.setAttribute('y1', '60');
         lineEl.setAttribute('x2', String(60 + dx));
@@ -2062,7 +2058,7 @@ export function BundangMap({
       if (!entry.badgeBtn) {
         entry.badgeBtn = badgeBtn;
         badgeBtn.addEventListener('mouseenter', () => {
-          if (entry.pillEl) entry.pillEl.style.transform = 'translateY(-1px) scale(1.06)';
+          if (entry.pillEl) entry.pillEl.style.transform = 'scale(1.06)';
           rootEl.style.zIndex = entry.isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS_HOVER;
         });
         badgeBtn.addEventListener('mouseleave', () => {
@@ -2078,16 +2074,16 @@ export function BundangMap({
         rootEl.appendChild(badgeBtn);
       }
       entry.isSelected = isSelected;
+      badgeBtn.setAttribute('data-bus-badge', '');
       badgeBtn.title = ariaDesc;
       badgeBtn.setAttribute('aria-label', ariaDesc);
       badgeBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       badgeBtn.replaceChildren();
       badgeBtn.type = 'button';
       badgeBtn.style.position = 'absolute';
-      badgeBtn.style.left = '0px';
-      badgeBtn.style.top = '0px';
-      badgeBtn.style.transform = `translate(calc(-50% + ${dx}px), calc(-100% + ${dy}px))`;
-      badgeBtn.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease';
+      badgeBtn.style.left = `${dx}px`;
+      badgeBtn.style.top = `${dy}px`;
+      badgeBtn.style.transform = 'translate(-50%, -50%)';
       badgeBtn.style.minWidth = '0';
       badgeBtn.style.minHeight = '0';
       badgeBtn.style.minInlineSize = '0';
@@ -2188,7 +2184,10 @@ export function BundangMap({
 
       if (speedLabel !== null) {
         const speedChip = document.createElement('span');
-        speedChip.style.marginTop = '2px';
+        speedChip.style.position = 'absolute';
+        speedChip.style.top = 'calc(100% + 2px)';
+        speedChip.style.left = '50%';
+        speedChip.style.transform = 'translateX(-50%)';
         speedChip.style.padding = '1px 5px';
         speedChip.style.borderRadius = '9999px';
         speedChip.style.backgroundColor = 'rgba(15, 23, 42, 0.88)';
@@ -2204,13 +2203,16 @@ export function BundangMap({
       }
 
       const pointerTip = document.createElement('span');
+      pointerTip.style.position = 'absolute';
+      pointerTip.style.top = 'calc(100% - 4px)';
+      pointerTip.style.left = '50%';
       pointerTip.style.width = '7px';
       pointerTip.style.height = '7px';
       pointerTip.style.backgroundColor = pillBg;
       pointerTip.style.borderRight = isSelected ? '2px solid #0f172a' : '1.5px solid #ffffff';
       pointerTip.style.borderBottom = isSelected ? '2px solid #0f172a' : '1.5px solid #ffffff';
-      pointerTip.style.transform = 'rotate(45deg)';
-      pointerTip.style.marginTop = speedLabel !== null ? '-1px' : '-4px';
+      pointerTip.style.transform = 'translateX(-50%) rotate(45deg)';
+      pointerTip.style.display = speedLabel !== null ? 'none' : 'block';
       pointerTip.style.pointerEvents = 'none';
       badgeBtn.appendChild(pointerTip);
 

@@ -366,7 +366,7 @@ export function getStationDirection(station) {
 }
 
 export function getStationDisplayLabel(station) {
-  return [getDisplayStationName(station), getStationDirection(station)].filter(Boolean).join(' · ');
+  return getDisplayStationName(station);
 }
 
 export function extractPlateLast4(vehicleNo) {
@@ -503,7 +503,7 @@ export function computeDeclutteredBusLayout(buses, options = {}) {
   };
   const makeRect = (item, dx, dy) => ({
     left: item.x + dx - item.width / 2 - gap / 2, right: item.x + dx + item.width / 2 + gap / 2,
-    top: item.y + dy - item.height - gap / 2, bottom: item.y + dy + gap / 2,
+    top: item.y + dy - item.height / 2 - gap / 2, bottom: item.y + dy + item.height / 2 + gap / 2,
   });
   const fits = rect => {
     const seen = new Set();

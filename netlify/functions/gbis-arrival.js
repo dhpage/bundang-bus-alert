@@ -1,3 +1,4 @@
+import { representativeDirectionFromRoutes } from '../../src/services/directionLabels.js';
 import {
   MOKRYEON_SK_STATION_ID,
   LINKED_ROUTE_8_ID,
@@ -328,6 +329,8 @@ export async function executeGbisArrival(event, deps = {}) {
         fetchedAt,
       });
 
+      const stationDirectionLabel = representativeDirectionFromRoutes(routeBundle ? [routeBundle] : [], stationId);
+      for (const arrival of arrivals) arrival.stationDirectionLabel = stationDirectionLabel;
       if (linked.length && filteredItems.length === 0) {
         return jsonResponse(200, okEnvelope(linked, fetchedAt));
       }
@@ -380,6 +383,8 @@ export async function executeGbisArrival(event, deps = {}) {
             }
           )
         );
+        const stationDirectionLabel = representativeDirectionFromRoutes([...routeBundlesById.values()], stationId);
+        for (const arrival of arrivals) arrival.stationDirectionLabel = stationDirectionLabel;
       }
     }
 

@@ -88,14 +88,14 @@ export function SettingsView({ mode = 'system', theme = null, onModeChange }) {
   };
 
   return (
-    <div className="max-w-3xl mx-auto p-3 sm:p-6 pb-20 md:pb-8 space-y-5">
+    <div className="w-full max-w-3xl mx-auto p-3 sm:p-6 pb-20 md:pb-8 space-y-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">설정</h2>
           <p className="text-xs text-slate-500 mt-0.5">화면 테마와 이용 환경을 맞춤 설정하세요.</p>
         </div>
         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-          v4.2 Dev
+          v4.3 Dev
         </span>
       </div>
 

@@ -1,7 +1,7 @@
 {
   "name": "분당 버스 알리미 관리자",
   "short_name": "버스관리자",
-  "description": "분당 버스 알리미 피드백 관리 및 실시간 답장 v4.2 Dev",
+  "description": "분당 버스 알리미 피드백 관리 및 실시간 답장 v4.3 Dev",
   "id": "/admin",
   "start_url": "/admin",
   "scope": "/admin",

@@ -67,6 +67,8 @@ export async function executeFeedbackRoom(event, deps = {}) {
   } catch (error) { return feedbackFailure(error, now); }
 }
 export const handler = async event => {
-  try { connectFeedbackLambda(event); } catch { return feedbackFailure(null, Date.now()); }
-  return executeFeedbackRoom(event);
+  try {
+    const store = connectFeedbackLambda(event);
+    return executeFeedbackRoom(event, store ? { store } : {});
+  } catch { return feedbackFailure(null, Date.now()); }
 };

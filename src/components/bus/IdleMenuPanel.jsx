@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   MapPin,
-  Route,
   TrafficCone,
   Trash2,
 } from 'lucide-react';
@@ -25,7 +24,6 @@ export function IdleMenuPanel({
   onRemoveWatch,
   onSelectWatchedStation,
   nearbyStationCount = 0,
-  onOpenRouteFinder = null,
   renderSearchBar = null,
   className = '',
 }) {
@@ -63,21 +61,6 @@ export function IdleMenuPanel({
             )}
           </div>
         </div>
-
-        {typeof onOpenRouteFinder === 'function' && (
-          <button
-            type="button"
-            onClick={onOpenRouteFinder}
-            aria-label="경로 찾기 모드 열기"
-            className="w-full flex items-center justify-between gap-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800 transition cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Route className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-              <span>경로 찾기 · 예상 택시비 비교</span>
-            </span>
-            <span className="text-[11px] font-semibold text-emerald-700">바로 열기 →</span>
-          </button>
-        )}
 
         {/* 4대 버스 유형 색상 안내 */}
         <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-2">

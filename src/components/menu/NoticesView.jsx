@@ -28,10 +28,57 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
-        {/* v4.2 Dev Wave 2 Update */}
+        {/* v4.3 Dev Hotfix Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
           <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
             새 소식
+          </div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
+              v4.3 Dev
+            </span>
+            <h3 className="text-base font-bold text-slate-900">
+              v4.3 (긴급 수정 업데이트)
+            </h3>
+          </div>
+          <ul className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>피드백 저장소 복구:</strong> Netlify Blobs v1/v2 호환 처리를 반영해 문의 접수·답장·차단 기능을 안정화했습니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>GBIS 경로·AI 비서 검증 강화:</strong> 실제 경유 순번(<code>originSeq &lt; destSeq</code>)이 확인된 직통·환승 노선만 안내하며 택시비 비교를 결과 상단에 1회만 표시합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Navigation className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>직진 우선 다음 정류장 · 지도 이름 전용 표기:</strong> 직진 우선 단일 다음 정차 정류장을 안내하고, 지도 핀에는 정류장 이름만 간결히 표시하며 분산 버스 연결선을 배지 중심에 고정했습니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>미정차 시점 승격 · 독립 펼침 카드:</strong> 50·60번 등 미정차 시작 구간 이후 첫 정차 정류장을 시점으로 자동 승격·잠금하며, 도착 카드는 핵심 정보만 먼저 보여주고 카드별 상세 펼침을 지원합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Search className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>검색 추천 구분 · 설정 폭 고정:</strong> 오타 보정 추천은 초록색, 정확한 정류장명 입력은 회색 칩으로 구분하고, 설정 섹션을 접고 펼쳐도 좌우 폭이 흔들리지 않도록 고정했습니다.
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        {/* v4.2 Dev Wave 2 Update */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            이전 소식
           </div>
           <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">

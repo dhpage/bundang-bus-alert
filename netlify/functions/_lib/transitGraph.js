@@ -4,7 +4,7 @@
  */
 
 import { evaluateTransferOption } from '../../../src/engine/transfer.js';
-import { MOCK_SEONGNAM_STATIONS, getKstIsoString } from '../../../src/services/mockBundangData.js';
+import { getKstIsoString } from '../../../src/services/mockBundangData.js';
 
 export const BUS_FARES_KRW = Object.freeze({
   VILLAGE: { adult: 1350, youth: 950 },
@@ -15,237 +15,6 @@ export const BUS_FARES_KRW = Object.freeze({
   NIGHT: { adult: 1450, youth: 1010 },
   OTHER: { adult: 1450, youth: 1010 },
 });
-
-const EXTRA_GRAPH_STATIONS = [
-  { stationId: '120000105', stationName: '사당역(남태령방면)', mobileNo: '22-105', regionName: '서울시', position: { lat: 37.4765, lng: 126.9816 } },
-  { stationId: '121000001', stationName: '양재역.서초문화예술회관', mobileNo: '22-001', regionName: '서울시', position: { lat: 37.4841, lng: 127.0346 } },
-  { stationId: '121000002', stationName: '강남역.강남역사거리', mobileNo: '22-002', regionName: '서울시', position: { lat: 37.4979, lng: 127.0276 } },
-];
-
-const ALL_BASE_STATIONS = [...MOCK_SEONGNAM_STATIONS, ...EXTRA_GRAPH_STATIONS]
-  .filter((s) => s && s.stationId && s.position && !s.isNonStop && !s.isNonStopException)
-  .map((s) => ({
-    stationId: String(s.stationId),
-    stationName: String(s.stationName),
-    mobileNo: String(s.mobileNo || ''),
-    regionName: String(s.regionName || '성남시'),
-    position: { lat: Number(s.position.lat), lng: Number(s.position.lng) },
-  }));
-
-const BASE_STATION_MAP = new Map(ALL_BASE_STATIONS.map((s) => [s.stationId, s]));
-
-// Canonical route corridors covering 380, 33, 55-1, 1500-2, 9401, 602-1, 8, 50, 350, 5300
-const CORE_CORRIDORS = [
-  {
-    routeId: '204000079',
-    routeName: '380',
-    routeType: 'REGULAR',
-    intervalSec: 540,
-    bidirectional: true,
-    stationIds: [
-      '206000401', // 도촌동9단지
-      '206000310', // 성남시청
-      '206000112', // 야탑역.종합버스터미널
-      '206000148', // 매화마을1단지
-      '206000153', // 이매촌한신.서현역입구
-      '206000154', // 서현중학교
-      '206000155', // 서현역.AK플라자
-      '206000161', // 수내역.롯데백화점
-      '206000172', // 정자역
-      '206000215', // 백현마을4단지
-      '206000224', // 판교역남편
-      '206000225', // 판교역북편
-    ],
-  },
-  {
-    routeId: '204000033',
-    routeName: '33',
-    routeType: 'REGULAR',
-    intervalSec: 600,
-    bidirectional: true,
-    stationIds: [
-      '206000511', // 판교원마을9단지
-      '206000224', // 판교역남편
-      '206000155', // 서현역.AK플라자
-      '206000112', // 야탑역.종합버스터미널
-      '206000601', // 모란역
-    ],
-  },
-  {
-    routeId: '204000055',
-    routeName: '55-1',
-    routeType: 'REGULAR',
-    intervalSec: 720,
-    bidirectional: true,
-    stationIds: [
-      '206000153', // 이매촌한신.서현역입구
-      '206000155', // 서현역.AK플라자
-      '206000161', // 수내역.롯데백화점
-      '206000172', // 정자역
-      '206000188', // 미금역.청솔마을
-      '206000196', // 오리역
-    ],
-  },
-  {
-    routeId: '204000602',
-    routeName: '602-1',
-    routeType: 'VILLAGE',
-    intervalSec: 480,
-    bidirectional: true,
-    stationIds: [
-      '206000166', // 효자촌
-      '206000155', // 서현역.AK플라자
-      '206000162', // 분당구청.서현역
-      '206000161', // 수내역.롯데백화점
-      '206000168', // 수내동.푸른마을
-    ],
-  },
-  {
-    routeId: '204000152',
-    routeName: '1500-2',
-    routeType: 'WIDE',
-    intervalSec: 600,
-    bidirectional: true,
-    stationIds: [
-      '206000172', // 정자역
-      '206000161', // 수내역.롯데백화점
-      '206000155', // 서현역.AK플라자
-      '206000225', // 판교역북편
-      '120000105', // 사당역(남태령방면)
-    ],
-  },
-  {
-    routeId: '204009401',
-    routeName: '9401',
-    routeType: 'WIDE',
-    intervalSec: 480,
-    bidirectional: true,
-    stationIds: [
-      '206000203', // 구미동.무지개마을
-      '206000196', // 오리역
-      '206000188', // 미금역.청솔마을
-      '206000172', // 정자역
-      '206000161', // 수내역.롯데백화점
-      '206000155', // 서현역.AK플라자
-      '206000153', // 이매촌한신.서현역입구
-      '206000112', // 야탑역.종합버스터미널
-      '206000225', // 판교역북편
-      '121000001', // 양재역
-      '121000002', // 강남역
-    ],
-  },
-  {
-    routeId: '204000050',
-    routeName: '50',
-    routeType: 'REGULAR',
-    intervalSec: 600,
-    bidirectional: true,
-    stationIds: [
-      '206000196', // 오리역
-      '206000188', // 미금역.청솔마을
-      '206000176', // 정자동.느티마을
-      '206000172', // 정자역
-      '206000161', // 수내역.롯데백화점
-      '206000155', // 서현역.AK플라자
-      '206000149', // 이매역
-      '206000112', // 야탑역.종합버스터미널
-      '206000601', // 모란역
-      '206000614', // 태평역
-      '206000631', // 가천대역
-    ],
-  },
-  {
-    routeId: '204000350',
-    routeName: '350',
-    routeType: 'REGULAR',
-    intervalSec: 720,
-    bidirectional: true,
-    stationIds: [
-      '206000520', // 서판교.운중동주민센터
-      '206000511', // 판교원마을9단지
-      '206000225', // 판교역북편
-      '206000149', // 이매역
-      '206000112', // 야탑역.종합버스터미널
-      '206000601', // 모란역
-    ],
-  },
-  {
-    routeId: '241221002',
-    routeName: '8',
-    routeType: 'VILLAGE',
-    intervalSec: 720,
-    bidirectional: true,
-    stationIds: [
-      '206000112', // 야탑역.종합버스터미널
-      '206000273', // 목련마을SK아파트.성남시차량등록사업소
-      '206000401', // 도촌동9단지
-    ],
-  },
-  {
-    routeId: '204005300',
-    routeName: '5300',
-    routeType: 'AIRPORT',
-    intervalSec: 1500,
-    bidirectional: true,
-    stationIds: [
-      '206000196', // 오리역
-      '206000172', // 정자역
-      '206000161', // 수내역.롯데백화점
-      '206000155', // 서현역.AK플라자
-      '206000112', // 야탑역.종합버스터미널
-    ],
-  },
-];
-
-// Opposite-side or closely coupled stops that represent the same logical transit hub
-const STATION_EQUIVALENCE_GROUPS = [
-  ['206000155', '206000156'], // 서현역.AK플라자 <-> 도촌방면
-  ['206000112', '206000113'], // 야탑역.종합버스터미널 <-> 도촌방면
-  ['206000224', '206000225'], // 판교역남편 <-> 판교역북편
-  ['206000273', '206000121'], // 목련마을SK <-> 야탑고교
-];
-
-const STATION_ALIAS_TO_ID = new Map([
-  ['야탑역', '206000112'],
-  ['야탑', '206000112'],
-  ['서현역', '206000155'],
-  ['서현', '206000155'],
-  ['판교역', '206000224'],
-  ['판교', '206000224'],
-  ['수내역', '206000161'],
-  ['수내', '206000161'],
-  ['정자역', '206000172'],
-  ['정자', '206000172'],
-  ['미금역', '206000188'],
-  ['미금', '206000188'],
-  ['오리역', '206000196'],
-  ['오리', '206000196'],
-  ['이매역', '206000149'],
-  ['이매', '206000149'],
-  ['모란역', '206000601'],
-  ['모란', '206000601'],
-  ['태평역', '206000614'],
-  ['가천대역', '206000631'],
-  ['도촌동', '206000401'],
-  ['도촌', '206000401'],
-  ['성남시청', '206000310'],
-  ['효자촌', '206000166'],
-  ['분당구청', '206000162'],
-  ['백현마을', '206000215'],
-  ['판교원마을', '206000511'],
-  ['서판교', '206000520'],
-  ['운중동', '206000520'],
-  ['사당역', '120000105'],
-  ['사당', '120000105'],
-  ['양재역', '121000001'],
-  ['강남역', '121000002'],
-  ['목련마을', '206000273'],
-  ['야탑고교', '206000121'],
-  ['무지개마을', '206000203'],
-  ['구미동', '206000203'],
-  ['느티마을', '206000176'],
-  ['푸른마을', '206000168'],
-]);
 
 function cleanStr(val) {
   return val === null || val === undefined ? '' : String(val).trim();
@@ -350,9 +119,9 @@ export function calculateTaxiComparison({
 }
 
 function buildStationMap(extraStations = []) {
-  const map = new Map(BASE_STATION_MAP);
+  const map = new Map();
   for (const st of extraStations) {
-    if (!st || !st.stationId || st.isNonStop) continue;
+    if (!st || !st.stationId || st.isNonStop || st.isNonStopException) continue;
     const lat = Number(st.position?.lat ?? st.lat);
     const lng = Number(st.position?.lng ?? st.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) continue;
@@ -376,6 +145,7 @@ export function getBundangGraphStations(extraStations = []) {
 function toPublicStationRef(st) {
   return {
     stationId: st.stationId,
+    stationSeq: st.stationSeq ?? null,
     stationName: st.stationName,
     mobileNo: st.mobileNo || '',
     position: { lat: st.position.lat, lng: st.position.lng },
@@ -394,9 +164,9 @@ function toEndpointSummary(station, rawInputName) {
  * Resolves a flexible origin/destination input ({ stationId, stationName, name, lat, lng } or string)
  * into a concrete anchor station + optional walk offset when starting from arbitrary coordinates.
  */
-export function resolveTransitEndpoint(rawInput, extraStations = []) {
+export function resolveTransitEndpoint(rawInput, extraStations = [], verifiedOnly = false) {
   if (!rawInput) return null;
-  const stationMap = buildStationMap(extraStations);
+  const stationMap = buildStationMap(extraStations, verifiedOnly);
   const allStations = [...stationMap.values()];
 
   const input =
@@ -417,13 +187,11 @@ export function resolveTransitEndpoint(rawInput, extraStations = []) {
     matchedStation = stationMap.get(input.stationId);
   }
 
+  if (!matchedStation && input.stationId && verifiedOnly) return null;
   if (!matchedStation && input.stationName) {
     const rawName = input.stationName.trim();
     const norm = normalizeTextKey(rawName);
-    const aliasId = STATION_ALIAS_TO_ID.get(rawName) || STATION_ALIAS_TO_ID.get(norm);
-    if (aliasId && stationMap.has(aliasId)) {
-      matchedStation = stationMap.get(aliasId);
-    }
+
     if (!matchedStation) {
       matchedStation =
         allStations.find((s) => s.stationName === rawName) ||
@@ -468,38 +236,14 @@ export function resolveTransitEndpoint(rawInput, extraStations = []) {
   };
 }
 
-function buildDirectedRoutePatterns(stationMap, extraRoutes = []) {
+function buildDirectedRoutePatterns(stationMap, extraRoutes = [], verifiedOnly = false) {
   const patterns = [];
-
-  for (const corridor of CORE_CORRIDORS) {
-    const forwardStops = corridor.stationIds.map((id) => stationMap.get(id)).filter(Boolean);
-    if (forwardStops.length >= 2) {
-      patterns.push({
-        routeId: corridor.routeId,
-        routeName: corridor.routeName,
-        routeType: corridor.routeType,
-        intervalSec: corridor.intervalSec,
-        directionKey: `${corridor.routeId}:FWD`,
-        stations: forwardStops,
-      });
-    }
-    if (corridor.bidirectional && forwardStops.length >= 2) {
-      patterns.push({
-        routeId: corridor.routeId,
-        routeName: corridor.routeName,
-        routeType: corridor.routeType,
-        intervalSec: corridor.intervalSec,
-        directionKey: `${corridor.routeId}:REV`,
-        stations: [...forwardStops].reverse(),
-      });
-    }
-  }
 
   for (const extra of extraRoutes) {
     if (!extra || !extra.routeId || !Array.isArray(extra.stations)) continue;
     const validStops = extra.stations
       .filter((s) => s && s.stationId && !s.isNonStop && !s.isNonStopException)
-      .map((s) => stationMap.get(String(s.stationId)) || s)
+      .map((s) => ({ ...stationMap.get(String(s.stationId)), ...s }))
       .filter((s) => s.position && Number.isFinite(s.position.lat) && Number.isFinite(s.position.lng));
     if (validStops.length < 2) continue;
     patterns.push({
@@ -515,19 +259,9 @@ function buildDirectedRoutePatterns(stationMap, extraRoutes = []) {
   return patterns;
 }
 
-function getStationEquivalents(stationId) {
-  const result = new Set([stationId]);
-  for (const group of STATION_EQUIVALENCE_GROUPS) {
-    if (group.includes(stationId)) {
-      for (const id of group) result.add(id);
-    }
-  }
-  return result;
-}
-
-function getWalkingTransferTargets(station, allStations, maxWalkMeters = 350) {
+function getWalkingTransferTargets(station, allStations, maxWalkMeters = 350, verifiedOnly = false) {
   const targets = [{ station, walkMeters: 0 }];
-  const equiv = getStationEquivalents(station.stationId);
+  const equiv = new Set([station.stationId]);
   for (const candidate of allStations) {
     if (candidate.stationId === station.stationId) continue;
     const dist = Math.round(haversineMeters(station.position, candidate.position));
@@ -696,9 +430,10 @@ export function planLocalTransitRoutes({
   extraStations = [],
   extraRoutes = [],
   realtimeWaits = null,
+  verifiedOnly = true,
 } = {}) {
-  const originEndpoint = resolveTransitEndpoint(origin, extraStations);
-  const destEndpoint = resolveTransitEndpoint(destination, extraStations);
+  const originEndpoint = resolveTransitEndpoint(origin, extraStations, verifiedOnly);
+  const destEndpoint = resolveTransitEndpoint(destination, extraStations, verifiedOnly);
 
   if (!originEndpoint || !destEndpoint) {
     return {
@@ -709,13 +444,13 @@ export function planLocalTransitRoutes({
     };
   }
 
-  const stationMap = buildStationMap(extraStations);
+  const stationMap = buildStationMap(extraStations, verifiedOnly);
   const allStations = [...stationMap.values()];
-  const patterns = buildDirectedRoutePatterns(stationMap, extraRoutes);
+  const patterns = buildDirectedRoutePatterns(stationMap, extraRoutes, verifiedOnly);
 
   if (
     originEndpoint.station.stationId === destEndpoint.station.stationId ||
-    haversineMeters(originEndpoint.station.position, destEndpoint.station.position) < 80
+    (!verifiedOnly && haversineMeters(originEndpoint.station.position, destEndpoint.station.position) < 80)
   ) {
     return {
       origin: toEndpointSummary(originEndpoint.station, originEndpoint.inputName),
@@ -725,8 +460,8 @@ export function planLocalTransitRoutes({
     };
   }
 
-  const boardOptions = getWalkingTransferTargets(originEndpoint.station, allStations, 380);
-  const alightOptions = getWalkingTransferTargets(destEndpoint.station, allStations, 380);
+  const boardOptions = verifiedOnly && origin?.stationId ? [{ station: originEndpoint.station, walkMeters: 0 }] : getWalkingTransferTargets(originEndpoint.station, allStations, 380, verifiedOnly);
+  const alightOptions = verifiedOnly && destination?.stationId ? [{ station: destEndpoint.station, walkMeters: 0 }] : getWalkingTransferTargets(destEndpoint.station, allStations, 380, verifiedOnly);
   const boardIdMap = new Map(boardOptions.map((o) => [o.station.stationId, o.walkMeters]));
   const alightIdMap = new Map(alightOptions.map((o) => [o.station.stationId, o.walkMeters]));
 
@@ -830,7 +565,7 @@ export function planLocalTransitRoutes({
         if (boardIdMap.has(alightMid.stationId) || alightIdMap.has(alightMid.stationId)) {
           continue;
         }
-        const midTargets = getWalkingTransferTargets(alightMid, allStations, 260);
+        const midTargets = getWalkingTransferTargets(alightMid, allStations, 260, verifiedOnly);
         const midTargetMap = new Map(midTargets.map((t) => [t.station.stationId, t.walkMeters]));
 
         for (let jMid = 0; jMid < jEnd; jMid += 1) {

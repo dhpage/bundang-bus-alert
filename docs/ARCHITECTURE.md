@@ -354,3 +354,24 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 - **4단계 대화형 AI 교통 비서 활성화 (`netlify/functions/ai-assistant.js` & `src/components/agent/AiAssistantPanel.jsx`)**:
   - 기존 4단계 예정 플레이스홀더를 실제 대화형 AI 교통 비서로 전환했습니다.
   - 서버 `process.env.GEMINI_API_KEY`가 설정되면 Gemini 공식 REST API(`gemini-2.5-flash`)로 근거 기반 브리핑을 생성하고, 키 미설정 또는 호출 실패 시에는 실제 도착·경로·택시비 데이터에 근거한 스마트 로컬 분석 모드(`LOCAL_SMART`)로 자동 폴백합니다. 응답 카드의 액션 버튼 클릭으로 경로 찾기 실행, 정류장/노선 열기, 지도 이동이 즉시 수행됩니다.
+
+## 11. Hotfix · v4.3 Dev (긴급 수정 업데이트)
+
+- **버전 및 공지 통일 (`4.3.0` · `v4.3 Dev`)**: `package.json`, `package-lock.json`, 사용자 앱 및 `/admin` UI, 두 HTML 제목(`index.html`, `admin.html`), 두 PWA 매니페스트, `NoticesView` 최상단 `v4.3 Dev` 카드(새 소식 리본)와 하위 버전(`이전 소식`)을 모두 `4.3.0` / `v4.3 Dev`로 통일했습니다.
+- **지도 정류장 이름 전용 표기 및 분산 버스 연결선 고정 (`BundangMap.jsx`, `busMarkerLayout.js`)**:
+  - 지도 정류장 마커·핀에는 방향 문구 없이 정류장 이름만 표시하며, `야탑3치안센터` 미정차 예외 표시는 유지합니다.
+  - 분산 배치된 버스 마커는 연결 점선 끝점이 버스 배지 중심에 오차 없이 맞물리도록 좌표·SVG 앵커를 고정해 줌 변경 및 실시간 위치 갱신 시에도 이탈하지 않습니다.
+- **자연어·오탈자 검색 추천 색상 구분 (`src/engine/search.js`, `RouteSearchBar.jsx`, `RouteFinderPanel.jsx`)**:
+  - `getSearchSuggestionChips`가 문장을 제외한 정류장/후보 이름만 반환하며, 오타·띄어쓰기·약칭 보정 추천(`correction`)은 초록색(`data-suggestion-tone="correction"`), 오타 없이 후보와 글자 그대로 일치하는 입력(`exact`)은 회색(`data-suggestion-tone="exact"`)으로 라이트·다크 모드 모두 높은 대비로 구분합니다.
+- **피드백 저장소 복구 (`netlify/functions/_lib/feedbackStore.js`)**:
+  - `@netlify/blobs` SDK v1/v2 실행 환경 호환성을 보강하여 운영·로컬 양방향 피드백 전송, 조회, 답장, 차단 및 해제 동작을 복구했습니다.
+- **GBIS 경유 순번 기반 경로·AI 비서 검증 강제 (`route-plan.js`, `ai-assistant.js`, `AiAssistantPanel.jsx`, `aiAssistantLocal.js`)**:
+  - 실제 GBIS 경유 순번(`originSeq < destSeq`)이 확인된 직통·1회 환승 노선만 후보로 제시하고, AI 비서는 클라이언트 임의 추측 폴백 없이 서버에서 검증된 경로·도착 응답만 안내합니다.
+- **택시비 비교 단일 표시 & 첫 화면 중복 진입점 정리 (`RouteFinderPanel.jsx`, `App.jsx`)**:
+  - 예상 택시비 vs 버스비 비교 카드를 경로 찾기 결과 상단에 1회만 표시하고, 첫 화면 검색창 하단의 중복 경로 안내 버튼을 제거해 단일 진입점을 유지합니다.
+- **직진 우선 다음 정차장 방면 · 미정차 시점 승격 · 독립 펼침 카드 (`directionLabels.js`, `gbis-station.js`, `gbis-arrival.js`, `StationArrivalsPanel.jsx`)**:
+  - `직진 → 우회전 → 좌회전 → 유턴` 우선순위로 `(미정차)`를 제외한 단일 다음 정차 정류장 1개만 방면으로 산출합니다.
+  - 50·60번처럼 시작 구간이 미정차(`차고지대기(미정차)`)인 노선은 실제 첫 정차 정류장(`선경아파트`)을 `시점`으로 승격하고 시간표 자동 ON·해제 잠금을 적용합니다.
+  - 정류장 도착 카드는 핵심 정보만 먼저 간결하게 표시하고, 카드별로 상세 정보(차량번호·속도·혼잡도·저상·두 번째 버스·시간표·알림·노선 보기)를 독립적으로 펼치고 접을 수 있습니다.
+- **설정 화면 좌우폭 고정 (`SettingsView.jsx`)**:
+  - 루트 컨테이너에 `w-full`을 추가해 섹션을 펼치거나 접어도 카드 및 부모 컨테이너의 가로폭 변화(`0px`)가 발생하지 않도록 고정했습니다.

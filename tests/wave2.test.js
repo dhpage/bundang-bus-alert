@@ -25,6 +25,8 @@ import {
 import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 
+import { gbisFixture } from './gbis-fixture.js';
+
 async function collectFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
@@ -205,7 +207,7 @@ test('경로 탐색 순수 엔진(routeFinder.js) & 지도 오버레이(routeOve
   assert.ok(darkPaint.busLineOpacity > 0 && Array.isArray(lightPaint.walkDashArray) && lightPaint.walkDashArray.length >= 2);
 });
 
-test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 GEMINI_API_KEY 유무별 AI 브리핑·액션 반환', async () => {
+test('서버리스 route-plan & ai-assistant: GBIS 경유 순서 기반 경로 탐색과 GEMINI_API_KEY 유무별 AI 브리핑·액션 반환', async () => {
   const routeRes = await executeRoutePlan(
     {
       httpMethod: 'POST',
@@ -215,7 +217,7 @@ test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 
         sortBy: 'FASTEST',
       }),
     },
-    { apiKey: '' }
+    gbisFixture()
   );
   assert.equal(routeRes.statusCode, 200);
   const routeBody = JSON.parse(routeRes.body);
@@ -232,7 +234,7 @@ test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 
         context: {},
       }),
     },
-    { geminiApiKey: '' }
+    gbisFixture()
   );
   assert.equal(localAiRes.statusCode, 200);
   const localAiBody = JSON.parse(localAiRes.body);
@@ -243,19 +245,23 @@ test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 
   assert.ok(localAiBody.data.actions.some((a) => a.type === 'PLAN_ROUTE'));
 
   // 2) GEMINI_API_KEY 설정 시 공식 REST 호출 & 키 비노출 검증
-  const fakeSecretKey = 'test-only-gemini-secret-9999';
+  const fakeSecretKey = crypto.randomUUID();
+  const deps = gbisFixture();
+  let calls = 0;
   const geminiAiRes = await executeAiAssistant(
     {
       httpMethod: 'POST',
       body: JSON.stringify({
-        query: '서현역 가는 380번 상황 알려줘',
+        query: '야탑역에서 판교역까지 알려줘',
         context: {},
       }),
     },
     {
+      ...deps,
       geminiApiKey: fakeSecretKey,
       fetchImpl: async (url, init) => {
-        assert.ok(String(url).includes('generativelanguage.googleapis.com'));
+        if (new URL(url).hostname !== 'generativelanguage.googleapis.com') return deps.fetchImpl(url, init);
+        calls++;
         assert.equal(init.headers['x-goog-api-key'], fakeSecretKey);
         return {
           ok: true,
@@ -265,7 +271,7 @@ test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 
               candidates: [
                 {
                   content: {
-                    parts: [{ text: '서현역 방면 380번 버스가 곧 도착하며 택시보다 경제적입니다.' }],
+                    parts: [{ text: '0' }],
                   },
                 },
               ],
@@ -281,5 +287,19 @@ test('서버리스 route-plan & ai-assistant: 폴백 그래프 경로 탐색과 
   assert.equal(geminiBody.ok, true);
   assert.equal(geminiBody.data.mode, 'GEMINI');
   assert.equal(geminiBody.data.isFallbackMode, false);
-  assert.match(geminiBody.data.answerKo, /380번/);
+  assert.equal(calls, 1);
+  assert.match(geminiBody.data.answerKo, /705번/);
+  for (const text of ['지금 9999번을 타세요', '701', '-1', '1번']) {
+    const invalid = await executeAiAssistant({
+      httpMethod: 'POST', body: JSON.stringify({ query: '야탑역에서 판교역까지 알려줘' }),
+    }, {
+      ...deps, geminiApiKey: fakeSecretKey,
+      fetchImpl: (url, init) => new URL(url).hostname === 'generativelanguage.googleapis.com'
+        ? Response.json({ candidates: [{ content: { parts: [{ text }] } }] }) : deps.fetchImpl(url, init),
+    });
+    const data = JSON.parse(invalid.body).data;
+    assert.equal(data.mode, 'LOCAL_SMART');
+    assert.match(data.answerKo, /705번/);
+    assert.doesNotMatch(data.answerKo, /9999번|701번/);
+  }
 });

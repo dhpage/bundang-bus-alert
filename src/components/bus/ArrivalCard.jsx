@@ -159,6 +159,7 @@ export function ArrivalCard({
   onToggleWatch,
   className = '',
 }) {
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isTimetableExpanded, setIsTimetableExpanded] = useState(false);
   const [showOriginNotice, setShowOriginNotice] = useState(false);
 
@@ -239,22 +240,24 @@ export function ArrivalCard({
 
   return (
     <article
+      onClick={(event) => {
+        if (!event.target.closest('button, input, label, a')) setIsExpanded((value) => !value);
+      }}
       className={`arrival-card bg-white rounded-2xl border shadow-xs p-3 sm:p-4 space-y-3 transition ${
         isSelectedRoute
           ? 'border-emerald-400 ring-1 ring-emerald-500/20'
           : 'border-slate-200/90 hover:border-slate-300'
       } ${className}`}
     >
-      {/* 노선 헤더 (노선 번호 클릭 시 ROUTE 모드로 진입) */}
+      {/* 노선과 방향 요약 */}
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0 w-full min-[769px]:w-auto">
           <button
             type="button"
-            disabled={!onSelectRoute}
-            onClick={() => onSelectRoute?.(arrival.routeId, arrival)}
-            title={onSelectRoute ? `${arrival.routeName}번 노선 전체 경로·버스 보기` : undefined}
+            onClick={() => setIsExpanded((value) => !value)}
+            title={`${arrival.routeName}번 상세 ${isExpanded ? '접기' : '펼치기'}`}
             className={`px-3 py-1.5 rounded-xl text-center shrink-0 shadow-xs transition ${theme.badgeClass} ${
-              onSelectRoute ? 'hover:opacity-90 active:scale-95 cursor-pointer' : 'cursor-default'
+              'hover:opacity-90 active:scale-95 cursor-pointer'
             }`}
           >
             <span className="block text-[10px] font-semibold opacity-90 leading-tight">
@@ -269,7 +272,7 @@ export function ArrivalCard({
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
                   {arrival.linkedStation?.badgeKo || '목련마을SK아파트.성남시차량등록사업소 정차 기준 (도달 시간 거의 동일)'}
                 </span>
-                {arrival.linkedStation?.noticeKo && (
+                {isExpanded && arrival.linkedStation?.noticeKo && (
                   <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
                     {arrival.linkedStation.noticeKo}
                   </p>
@@ -279,10 +282,9 @@ export function ArrivalCard({
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
-                disabled={!onSelectRoute}
-                onClick={() => onSelectRoute?.(arrival.routeId, arrival)}
+                onClick={() => setIsExpanded((value) => !value)}
                 className={`text-left text-sm font-bold text-slate-900 inline-flex items-center gap-0.5 min-w-0 ${
-                  onSelectRoute ? 'hover:text-emerald-700 cursor-pointer' : 'cursor-default'
+                  'hover:text-emerald-700 cursor-pointer'
                 }`}
               >
                 <span className="break-words [overflow-wrap:anywhere]">{headingDirection || `${arrival.stationName} 경유`}</span>
@@ -298,22 +300,22 @@ export function ArrivalCard({
               {isOriginStop && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">시점</span>}
               {isTerminalStop && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">종점</span>}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-start gap-1 min-w-0">
+            {isExpanded && <p className="text-xs text-slate-500 mt-0.5 flex items-start gap-1 min-w-0">
               <Navigation className="w-3 h-3 text-emerald-600 shrink-0" aria-hidden="true" />
               <span className="break-words [overflow-wrap:anywhere]">
                 {arrival.stationName}
                 {arrival.mobileNo ? ` (${arrival.mobileNo})` : ''}
                 {arrival.companyName ? ` · ${arrival.companyName}` : ''}
               </span>
-            </p>
-            {extraDirections.length > 0 && (
+            </p>}
+            {isExpanded && extraDirections.length > 0 && (
               <p className="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">{extraDirections.join(' · ')}</p>
             )}
           </div>
         </div>
 
         {/* 시간표 & 승차 알림 버튼 */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {isExpanded && <div className="flex items-center gap-1.5 shrink-0">
           <label
             title="첫차·막차·배차간격 및 시간표 기준 예정 시각 보기"
             className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
@@ -360,9 +362,14 @@ export function ArrivalCard({
               )}
             </button>
           )}
-        </div>
+        </div>}
       </div>
-
+      <button type="button" aria-expanded={isExpanded} aria-label={`${arrival.routeName}번 상세 ${isExpanded ? '접기' : '펼치기'}`} onClick={() => setIsExpanded((value) => !value)} className="w-full flex items-center justify-between gap-2 text-left rounded-lg px-2 py-1.5 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer">
+        <span className="text-sm font-bold text-emerald-700">{hasFirstBus || hasSecondBus ? formatEtaLabel(Math.min(...[hasFirstBus ? firstEta.adjustedEtaSec : Infinity, hasSecondBus ? secondEta.adjustedEtaSec : Infinity])) : timetable.canEstimateNext ? timetable.headlineKo : timetable.firstTime ? `첫차 ${timetable.firstTime} 출발` : '도착 예정 없음'}</span>
+        <span className="text-xs font-semibold">{isExpanded ? '접기 ▲' : '펼치기 ▼'}</span>
+      </button>
+      {isExpanded && <>
+      {onSelectRoute && <button type="button" title={`${arrival.routeName}번 노선 전체 경로·버스 보기`} onClick={() => onSelectRoute(arrival.routeId, arrival)} className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer">노선 전체 보기</button>}
       {showOriginNotice && forceOriginTimetable && <p role="status" className="text-xs text-amber-800">시점 정류장은 시간표 기준만 확인할 수 있습니다</p>}
 
       {/* 도착 차량 정보 */}
@@ -381,15 +388,6 @@ export function ArrivalCard({
                   {timetable.headlineKo}
                 </p>
               </div>
-              {onSelectRoute && (
-                <button
-                  type="button"
-                  onClick={() => onSelectRoute(arrival.routeId, arrival)}
-                  className="text-[11px] font-semibold text-emerald-700 hover:underline shrink-0 cursor-pointer"
-                >
-                  노선 보기
-                </button>
-              )}
             </div>
             <TimetableMetaChips timetable={timetable} />
           </div>
@@ -399,15 +397,6 @@ export function ArrivalCard({
               <Bus className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
               <span>도착 예정 없음</span>
             </div>
-            {onSelectRoute && (
-              <button
-                type="button"
-                onClick={() => onSelectRoute(arrival.routeId, arrival)}
-                className="text-[11px] font-semibold text-emerald-700 hover:underline shrink-0 cursor-pointer"
-              >
-                노선 보기
-              </button>
-            )}
           </div>
         )
       ) : (
@@ -542,6 +531,7 @@ export function ArrivalCard({
           )}
         </div>
       )}
+      </>}
     </article>
   );
 }

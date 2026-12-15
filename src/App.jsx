@@ -35,7 +35,6 @@ import {
 } from './engine/index.js';
 import {
   DATA_STATUS,
-  MOCK_SEONGNAM_STATIONS,
   askAiTrafficAssistant,
   dispatchApproachBrowserAlert,
   extractClosestBusesFromArrivals,
@@ -143,24 +142,26 @@ export default function App() {
   const [originStation, setOriginStation] = useState(null);
   const [arrivals, setArrivals] = useState([]);
 
-  // A stop can serve several branches. Only display a shared onward stop
-  // when the current visit is unambiguous. The linked 8 belongs to another stop.
+  // Route views refer to one visit. A physical stop uses the server's
+  // geometry-ranked branch, never the linked arrival from another stop.
   const displayedStation = useMemo(() => {
-    if (!selectedStation || sanitizeNextStationName(selectedStation.nextStationName)) {
-      return selectedStation;
-    }
+    if (!selectedStation || selectedStation.isNonStopException) return selectedStation;
     const visits = arrivals.filter(arrival => !arrival.isLinkedArrival && !arrival.linkedStation &&
       String(arrival.stationId) === String(selectedStation.stationId) &&
       (viewMode !== 'ROUTE' || selectedStation.stationSeq == null ||
         Number(arrival.staOrder) === Number(selectedStation.stationSeq)));
     const [first] = visits;
-    if (!first) return selectedStation;
-    const nextStationName = visits.every(visit => visit.nextStationName === first.nextStationName)
-      ? sanitizeNextStationName(first.nextStationName) : '';
-    const directionLabel = selectedStation.directionLabel ||
-      (visits.every(visit => visit.directionLabel === first.directionLabel) ? first.directionLabel : '');
-    if (!nextStationName && !directionLabel) return selectedStation;
-    return { ...selectedStation, nextStationName, directionLabel };
+    const shared = first && visits.every(v => v.nextStationName === first.nextStationName)
+      ? first.nextStationName : '';
+    const ranked = viewMode === 'ROUTE' ? '' : first?.stationDirectionLabel;
+    const nextStationName = [ranked, shared, selectedStation.nextStationName]
+      .map(sanitizeNextStationName).find(Boolean)?.replace(/\s*방면$/, '') || '';
+    return {
+      ...selectedStation,
+      nextStationName,
+      directionText: '',
+      directionLabel: nextStationName ? `${nextStationName} 방면` : '',
+    };
   }, [selectedStation, arrivals, viewMode]);
 
   // Intersection signals (active only when zoom >= 15), user location, & Stage 3 incidents slot
@@ -191,7 +192,7 @@ export default function App() {
   const [alertToasts, setAlertToasts] = useState([]);
   const [isAgentExpanded, setIsAgentExpanded] = useState(false);
 
-  // Wave 2 (v4.2 Dev): Route Finder mode & active route plan overlay state
+  // Route Finder mode & active route plan overlay state
   const [isRouteFinderOpen, setIsRouteFinderOpen] = useState(false);
   const [routeFinderSeed, setRouteFinderSeed] = useState({ origin: null, destination: null });
   const [activeRoutePlan, setActiveRoutePlan] = useState(null);
@@ -1045,7 +1046,7 @@ export default function App() {
 
   const handlePlanRoute = useCallback(async (params) => {
     const res = await planTransitRoute(params);
-    setRouteCandidates(Array.isArray(res?.candidates) ? res.candidates : []);
+    setRouteCandidates(res?.ok && !res.isFallback && Array.isArray(res.candidates) ? res.candidates : []);
     return res;
   }, []);
 
@@ -1094,8 +1095,7 @@ export default function App() {
       if (normalized?.stationId || normalized?.position) return normalized;
       const kw = String(queryText || normalized?.stationName || '').trim();
       if (!kw) return null;
-      const pool = [...suggestionStations, ...MOCK_SEONGNAM_STATIONS];
-      const matched = pool.find(
+      const matched = suggestionStations.find(
         (s) => s && !isNonStopStation(s) && String(s.stationName || '').includes(kw)
       );
       return matched ? normalizeRouteEndpoint(matched) : null;
@@ -1119,9 +1119,8 @@ export default function App() {
       }
 
       if (action.type === 'SELECT_STATION' && action.stationId) {
-        const pool = [...suggestionStations, ...MOCK_SEONGNAM_STATIONS];
         const matched =
-          pool.find((s) => String(s?.stationId) === String(action.stationId)) || {
+          suggestionStations.find((s) => String(s?.stationId) === String(action.stationId)) || {
             stationId: String(action.stationId),
             stationName: action.stationName || '선택 정류장',
             position: action.position || null,
@@ -1146,7 +1145,7 @@ export default function App() {
             block: 'nearest',
           });
           if (!isRouteFinderOpen) {
-            const pool = [...suggestionStations, ...MOCK_SEONGNAM_STATIONS].filter(
+            const pool = suggestionStations.filter(
               (s) => s?.position && !isNonStopStation(s)
             );
             let nearest = null;
@@ -1373,7 +1372,7 @@ export default function App() {
       {activeTab !== 'home' && (
         <section
           aria-label="선택된 메뉴 화면"
-          className={`flex-1 w-full max-w-4xl mx-auto flex flex-col ${
+          className={`flex-1 min-w-0 w-full max-w-4xl mx-auto flex flex-col ${
             activeTab === 'feedback' ? 'min-h-0 md:px-6 md:py-5' : 'px-3.5 sm:px-6 py-4 sm:py-6'
           }`}
         >
@@ -1509,7 +1508,6 @@ export default function App() {
                   watchEntries={Object.values(watchMap)}
                   onRemoveWatch={handleRemoveWatch}
                   onSelectWatchedStation={handleSelectWatchedStation}
-                  onOpenRouteFinder={() => handleOpenRouteFinder()}
                   nearbyStationCount={nearbyStations.length}
                 />
               ) : (
@@ -1570,7 +1568,7 @@ export default function App() {
                   <AiAssistantPanel
                     selectedStation={displayedStation}
                     route={route}
-                    arrivals={arrivals}
+                    arrivals={arrivalsStatus === DATA_STATUS.LIVE ? arrivals : []}
                     routeCandidates={routeCandidates}
                     activeRoutePlan={activeRoutePlan}
                     userLocation={userLocation}

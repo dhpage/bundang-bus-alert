@@ -11,11 +11,12 @@ import {
 } from './_lib/gbisClient.js';
 import { cleanStr, getRouteMetadataBundle, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
 import { isSeongnamStation } from './_lib/seongnamCarriers.js';
-import { representativeDirectionLabel, sanitizeNextStationName } from '../../src/services/directionLabels.js';
+import { representativeDirectionFromRoutes, sanitizeNextStationName } from '../../src/services/directionLabels.js';
 
 // Limit optional enrichment so a broad nearby search cannot trigger unbounded GBIS calls.
 async function enrichStationDirections(stations, deps) {
-  const targets = stations.filter((station) => !station.directionLabel || !station.nextStationName).slice(0, 12);
+  const targets = stations.slice(0, 12);
+  for (const station of stations) { station.directionLabel = ''; station.directionText = ''; station.nextStationName = ''; }
   const detailCandidates = [];
   let expired = false;
   async function processVia(station) {
@@ -27,9 +28,8 @@ async function enrichStationDirections(stations, deps) {
       const via = await fetchVia('getBusStationViaRouteListv2')
         .catch(() => expired ? { items: [] } : fetchVia('getBusStationRouteListv2'));
       if (expired) return;
-      station.directionLabel ||= representativeDirectionLabel(via.items.map((item) => item.routeDestName));
       const routeIds = [...new Set(via.items.map((item) => cleanStr(item.routeId)).filter(Boolean))];
-      if (routeIds.length && routeIds.length <= 3) detailCandidates.push({ station, routeIds });
+      if (routeIds.length) detailCandidates.push({ station, routeIds });
     } catch {
       // Direction is optional; leave unknown values empty on upstream failure.
     }
@@ -46,7 +46,8 @@ async function enrichStationDirections(stations, deps) {
       if (names.length === 1 && visits.every((stop) => sanitizeNextStationName(stop.nextStationName))) {
         station.nextStationName ||= names[0];
       }
-      station.directionLabel ||= representativeDirectionLabel(visits.map((stop) => stop.nextStationName));
+      station.directionLabel = representativeDirectionFromRoutes(bundles, station.stationId);
+      station.directionText = station.directionLabel;
     } catch {
       // Direction is optional; leave unknown values empty on upstream failure.
     }

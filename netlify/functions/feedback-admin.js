@@ -6,6 +6,8 @@ import { connectFeedbackLambda } from './_lib/feedbackStore.js';
 import { feedbackFailure } from './feedback-room.js';
 
 export const handler = async (event, context) => {
-  try { connectFeedbackLambda(event); } catch { return feedbackFailure(null, Date.now()); }
-  return executeFeedbackAdmin(event);
+  try {
+    const store = connectFeedbackLambda(event);
+    return executeFeedbackAdmin(event, store ? { store } : {});
+  } catch { return feedbackFailure(null, Date.now()); }
 };

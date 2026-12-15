@@ -109,20 +109,21 @@ test('야탑3 하행은 표시만 유지하고 불명확한 순번이나 전체 
   ]) assert.ok(normalizeRouteStations(rows).every(s => !s.isOrigin));
 });
 
-test('같은 이름의 양방향 정류장을 검색과 지도에서 구별하고 방면을 중복 표기하지 않는다', () => {
+test('양방향 정류장의 다음 정차 정보가 있어도 지도 라벨은 이름만 표시한다', () => {
   const base = { stationName: '상가', x: 127.13, y: 37.4 };
   const [north, south, unknown] = normalizeStationList([
     { ...base, stationId: 'north', nextStationNm: '야탑역' },
     { ...base, stationId: 'south', directionName: '서현역 방면' },
     { ...base, stationId: 'unknown' },
   ]);
-  assert.equal(getStationDisplayLabel(north), '상가 · 야탑역 방면');
-  assert.equal(getStationDisplayLabel(south), '상가 · 서현역 방면');
+  assert.equal(north.nextStationName, '야탑역');
+  assert.equal(getStationDisplayLabel(north), '상가');
+  assert.equal(getStationDisplayLabel(south), '상가');
   assert.equal(getStationDisplayLabel(unknown), '상가');
   assert.equal(getStationDisplayLabel({ ...north, nextStationName: '야탑역 방면' }), getStationDisplayLabel(north));
 });
 
-test('GBIS 검색과 주변 응답은 경유 목록으로 다음 정류장을 보완하고 여러 갈래에는 대표 방면만 준다', async () => {
+test('GBIS 검색과 주변 응답은 경유 목록으로 다음 정류장을 보완하고 경유 근거가 없으면 종점을 방면으로 사용하지 않는다', async () => {
   const base = { stationName: '시청', regionName: '성남', x: 127.13, y: 37.4 };
   const stationRows = ['206099001', '206099002'].map(stationId => ({ ...base, stationId }));
   const deps = {
@@ -151,7 +152,7 @@ test('GBIS 검색과 주변 응답은 경유 목록으로 다음 정류장을 �
     const [one, many] = JSON.parse(response.body).data.stations;
     assert.equal(one.nextStationName, '야탑역');
     assert.equal(many.nextStationName, '');
-    assert.match(many.directionLabel, /정자역.*방면/);
+    assert.equal(many.directionLabel, '');
   }
 });
 
@@ -208,7 +209,7 @@ test('실측 위치는 ID 또는 유일한 명칭이 일치하고 40m 이내일 
 test('차고지대기(미정차)·배차대기·가상정류소(경유) 등 비정상 방면은 검색·도착·지도 라벨에서 제외한다', () => {
   assert.equal(
     representativeDirectionLabel(['차고지대기(미정차)', '배차대기(미정차)', '가상정류소(경유)', '야탑역', '서현역']),
-    '서현역·야탑역 방면'
+    '서현역 방면'
   );
   assert.equal(representativeDirectionLabel(['차고지대기(미정차)', '운행대기']), '');
 

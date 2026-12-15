@@ -17,18 +17,11 @@ import {
 } from 'lucide-react';
 import {
   ROUTE_SORT_OPTIONS,
-  findTransitRoutes,
   sortRouteCandidates,
 } from '../../engine/routeFinder.js';
 import { TAXI_FARE_DISCLAIMER_KO } from '../../engine/taxiFare.js';
-import { parseSearchQuery, suggestSearchCorrections } from '../../engine/search.js';
+import { getSearchSuggestionChips, parseSearchQuery } from '../../engine/search.js';
 import { useRouteFavorites, buildRoutePlanId } from '../../hooks/useRouteFavorites.js';
-import {
-  MOCK_ROUTE_CATALOG,
-  MOCK_SEONGNAM_STATIONS,
-  getMockStationArrivals,
-  searchMockStations,
-} from '../../services/mockBundangData.js';
 import { isNonStopStation, searchStations } from '../../services/gbisApi.js';
 import { formatStationDirection, getBusTypeTheme } from '../bus/busTheme.jsx';
 
@@ -39,21 +32,9 @@ const SORT_TABS = [
 ];
 
 const QUICK_SAMPLE_PAIRS = [
-  {
-    label: '야탑역 → 판교역',
-    originId: '206000112',
-    destId: '206000224',
-  },
-  {
-    label: '서현역 → 미금역',
-    originId: '206000155',
-    destId: '206000188',
-  },
-  {
-    label: '야탑역 → 정자역',
-    originId: '206000112',
-    destId: '206000172',
-  },
+  { label: '야탑역 → 판교역', origin: '야탑역', destination: '판교역' },
+  { label: '서현역 → 미금역', origin: '서현역', destination: '미금역' },
+  { label: '야탑역 → 정자역', origin: '야탑역', destination: '정자역' },
 ];
 
 function formatDurationMin(seconds) {
@@ -85,34 +66,6 @@ function mergeStationCandidates(...lists) {
   return Array.from(seen.values());
 }
 
-function runLocalTransitSearch({ origin, destination, stationsCatalog, sortBy, departAt }) {
-  const arrivalsByStationId = {};
-  const stationIds = new Set();
-  if (origin?.stationId) stationIds.add(String(origin.stationId));
-  if (destination?.stationId) stationIds.add(String(destination.stationId));
-  for (const st of MOCK_SEONGNAM_STATIONS) {
-    if (st?.stationId && !isNonStopStation(st)) {
-      stationIds.add(String(st.stationId));
-    }
-  }
-
-  for (const stationId of stationIds) {
-    arrivalsByStationId[stationId] = getMockStationArrivals({ stationId });
-  }
-
-  const mergedStations = mergeStationCandidates(stationsCatalog, MOCK_SEONGNAM_STATIONS);
-  return findTransitRoutes({
-    origin,
-    destination,
-    routesCatalog: Object.values(MOCK_ROUTE_CATALOG),
-    stationsCatalog: mergedStations,
-    arrivalsByStationId,
-    sortBy,
-    departAt,
-    maxResults: 6,
-  });
-}
-
 function EndpointPicker({
   role,
   label,
@@ -129,19 +82,20 @@ function EndpointPicker({
 }) {
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [lookupFailed, setLookupFailed] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
   const searchSeqRef = useRef(0);
 
   const allLocalStations = useMemo(
-    () => mergeStationCandidates(stationsCatalog, MOCK_SEONGNAM_STATIONS),
+    () => mergeStationCandidates(stationsCatalog),
     [stationsCatalog]
   );
 
   const suggestions = useMemo(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2 || (value && value.stationName === trimmed)) return [];
-    return suggestSearchCorrections(trimmed, allLocalStations, 3);
+    return getSearchSuggestionChips(trimmed, allLocalStations, 3);
   }, [query, value, allLocalStations]);
 
   useEffect(() => {
@@ -166,30 +120,29 @@ function EndpointPicker({
       const searchKeyword = parsed.place || trimmed;
       const seq = ++searchSeqRef.current;
       setIsSearching(true);
+      setLookupFailed(false);
       setIsOpen(true);
 
       try {
-        const localMatches = searchMockStations(searchKeyword).filter((st) => !isNonStopStation(st));
-        const catalogMatches = allLocalStations.filter((st) => {
-          const target = `${st.stationName || ''} ${st.mobileNo || ''}`.toLowerCase();
-          return target.includes(searchKeyword.toLowerCase());
-        });
-
         let remoteStations = [];
+        let failed = false;
         try {
           const fetcher = onSearchStations || searchStations;
           const res = await fetcher(searchKeyword);
-          remoteStations = Array.isArray(res?.stations)
+          if (res?.isFallback) failed = true;
+          remoteStations = res?.isFallback ? [] : Array.isArray(res?.stations)
             ? res.stations
             : Array.isArray(res)
               ? res
               : [];
         } catch {
+          failed = true;
           remoteStations = [];
         }
 
         if (seq !== searchSeqRef.current) return;
-        const combined = mergeStationCandidates(remoteStations, catalogMatches, localMatches);
+        setLookupFailed(failed);
+        const combined = mergeStationCandidates(remoteStations);
         setResults(combined.slice(0, 10));
       } finally {
         if (seq === searchSeqRef.current) {
@@ -269,18 +222,23 @@ function EndpointPicker({
       </div>
 
       {suggestions.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {suggestions.map((suggestion) => (
+        <div aria-label={`${label} 검색어 추천`} className="flex flex-wrap gap-1.5">
+          {suggestions.map(({ label: suggestionLabel, tone }) => (
             <button
-              key={suggestion}
+              key={`${tone}-${suggestionLabel}`}
               type="button"
+              data-suggestion-tone={tone}
               onClick={() => {
-                onQueryChange(suggestion);
-                executeLookup(suggestion);
+                onQueryChange(suggestionLabel);
+                executeLookup(suggestionLabel);
               }}
-              className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg px-2 py-1 transition cursor-pointer"
+              className={`text-[11px] font-semibold rounded-lg px-2 py-1 transition cursor-pointer ${
+                tone === 'exact'
+                  ? 'text-slate-600 bg-slate-100 border border-slate-300 hover:bg-slate-200'
+                  : 'text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100'
+              }`}
             >
-              혹시 {suggestion} 찾으시나요?
+              {suggestionLabel}
             </button>
           ))}
         </div>
@@ -299,7 +257,7 @@ function EndpointPicker({
             </div>
           ) : results.length === 0 ? (
             <p className="py-4 px-3 text-center text-xs text-slate-500">
-              일치하는 성남시 정류장을 찾지 못했습니다.
+              {lookupFailed ? '실제 정류장 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.' : '일치하는 성남시 정류장을 찾지 못했습니다.'}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
@@ -371,7 +329,7 @@ export function RouteFinderPanel({
   const [isPlanning, setIsPlanning] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
-  const [isFallbackMode, setIsFallbackMode] = useState(false);
+  const [planError, setPlanError] = useState(false);
 
   const planSeqRef = useRef(0);
   const activeSelectedId = selectedCandidateId ?? internalSelectedId;
@@ -399,10 +357,11 @@ export function RouteFinderPanel({
       const seq = ++planSeqRef.current;
       setIsPlanning(true);
       setStatusMessage(null);
+      setPlanError(false);
 
       try {
         let rawList = [];
-        let fallbackFlag = false;
+        let failed = false;
 
         if (typeof onPlanRoute === 'function') {
           try {
@@ -419,27 +378,19 @@ export function RouteFinderPanel({
                 : Array.isArray(res)
                   ? res
                   : [];
-            fallbackFlag = Boolean(res?.isFallback ?? res?.data?.isFallback);
+            failed = res?.ok === false || Boolean(res?.isFallback ?? res?.data?.isFallback);
+            if (failed) rawList = [];
           } catch {
-            rawList = [];
+            failed = true;
           }
-        }
-
-        if (rawList.length === 0) {
-          rawList = runLocalTransitSearch({
-            origin: nextOrigin,
-            destination: nextDestination,
-            stationsCatalog,
-            sortBy: nextSortBy,
-            departAt: new Date(),
-          });
-          fallbackFlag = true;
+        } else {
+          failed = true;
         }
 
         if (seq !== planSeqRef.current) return;
         const sorted = sortRouteCandidates(rawList, nextSortBy);
         setCandidates(sorted);
-        setIsFallbackMode(fallbackFlag);
+        setPlanError(failed);
 
         if (sorted.length > 0) {
           setInternalSelectedId(sorted[0].id);
@@ -454,7 +405,7 @@ export function RouteFinderPanel({
         }
       }
     },
-    [onPlanRoute, onSelectCandidate, sortBy, stationsCatalog]
+    [onPlanRoute, onSelectCandidate, sortBy]
   );
 
   useEffect(() => {
@@ -556,15 +507,22 @@ export function RouteFinderPanel({
     });
   };
 
-  const handleQuickSample = (sample) => {
-    const pool = mergeStationCandidates(stationsCatalog, MOCK_SEONGNAM_STATIONS);
-    const o = pool.find((s) => String(s.stationId) === sample.originId);
-    const d = pool.find((s) => String(s.stationId) === sample.destId);
-    if (o && d) {
+  const handleQuickSample = async (sample) => {
+    setStatusMessage(null);
+    try {
+      const fetcher = onSearchStations || searchStations;
+      const [originRes, destinationRes] = await Promise.all([fetcher(sample.origin), fetcher(sample.destination)]);
+      const originList = originRes?.isFallback ? [] : Array.isArray(originRes) ? originRes : originRes?.stations || [];
+      const destinationList = destinationRes?.isFallback ? [] : Array.isArray(destinationRes) ? destinationRes : destinationRes?.stations || [];
+      const o = mergeStationCandidates(originList)[0];
+      const d = mergeStationCandidates(destinationList)[0];
+      if (!o || !d) throw new Error('정류장 검증 실패');
       setOrigin(o);
       setOriginQuery(o.stationName);
       setDestination(d);
       setDestQuery(d.stationName);
+    } catch {
+      setStatusMessage('실제 정류장 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.');
     }
   };
 
@@ -738,20 +696,12 @@ export function RouteFinderPanel({
         </div>
       )}
 
-      {/* 추천 빠른 구간 (미선택 상태일 때) */}
       {(!origin || !destination) && (
         <div className="space-y-1.5">
           <p className="text-[11px] font-semibold text-slate-500">분당 주요 구간 바로 찾기</p>
           <div className="flex flex-wrap gap-1.5">
             {QUICK_SAMPLE_PAIRS.map((sample) => (
-              <button
-                key={sample.label}
-                type="button"
-                onClick={() => handleQuickSample(sample)}
-                className="rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition cursor-pointer"
-              >
-                {sample.label}
-              </button>
+              <button key={sample.label} type="button" onClick={() => handleQuickSample(sample)} className="rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer">{sample.label}</button>
             ))}
           </div>
         </div>
@@ -815,7 +765,7 @@ export function RouteFinderPanel({
       ) : origin && destination && sortedCandidates.length === 0 ? (
         <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-center space-y-1">
           <p className="text-xs font-semibold text-slate-700">
-            선택한 출발지와 도착지를 잇는 직통·1회 환승 경로를 찾지 못했습니다.
+            {planError ? '실제 버스 경로를 검증할 수 없습니다. 잠시 후 다시 시도해 주세요.' : '선택한 출발지와 도착지를 잇는 직통·1회 환승 경로를 찾지 못했습니다.'}
           </p>
           <p className="text-[11px] text-slate-500">
             인접한 큰 역 정류장(예: 야탑역, 서현역, 판교역, 정자역)으로 바꿔 다시 검색해 보세요.
@@ -825,12 +775,59 @@ export function RouteFinderPanel({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
             <span>추천 경로 {sortedCandidates.length}건 (카드를 누르면 지도에 표시됩니다)</span>
-            {isFallbackMode && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                분당 모의 노선망 기준
-              </span>
-            )}
+
           </div>
+
+          {(() => {
+            const candidate = sortedCandidates[0];
+            const comp = candidate?.taxiComparison;
+            if (!comp) return null;
+            const busFare = passengerType === 'YOUTH' ? comp.busFareYouthKrw : comp.busFareAdultKrw;
+            const taxiFare = comp.estimatedTaxiFareKrw;
+            const savings = passengerType === 'YOUTH' ? comp.savingsYouthKrw : comp.savingsAdultKrw;
+            return <div aria-label="택시와 버스 요금 비교"><p className="text-[11px] text-slate-500 mb-1">첫 번째 추천 경로 기준</p>                  {/* 예상 택시비 vs 버스비 비교 카드 */}
+                  {comp && (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                          <CarTaxiFront className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                          <span>
+                            버스 {Number(busFare).toLocaleString('ko-KR')}원 vs 택시 약{' '}
+                            {Number(taxiFare).toLocaleString('ko-KR')}원
+                          </span>
+                        </span>
+                        {savings > 0 && (
+                          <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                            버스 이용 시 약 {Number(savings).toLocaleString('ko-KR')}원 절약
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+                        <span>
+                          택시 예상 약 {comp.estimatedTaxiDurationMin}분 ({comp.roadDistanceKm}km)
+                          {comp.timeDiffMin > 0
+                            ? ` · 버스보다 약 ${comp.timeDiffMin}분 빠름`
+                            : comp.timeDiffMin < 0
+                              ? ` · 버스가 약 ${Math.abs(comp.timeDiffMin)}분 더 빠름`
+                              : ' · 소요 시간 비슷'}
+                        </span>
+                        {comp.isLateNight && (
+                          <span className="inline-flex items-center gap-1 text-indigo-700 font-semibold">
+                            <Moon className="w-3 h-3" aria-hidden="true" />
+                            <span>심야 30% 할증 반영</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        {comp.disclaimerKo || TAXI_FARE_DISCLAIMER_KO}
+                      </p>
+                    </div>
+                  )}
+
+            </div>;
+          })()}
 
           <div className="space-y-2.5" role="list" aria-label="추천 경로 목록">
             {sortedCandidates.map((candidate, index) => {
@@ -848,11 +845,6 @@ export function RouteFinderPanel({
                 passengerType === 'YOUTH'
                   ? comp?.busFareYouthKrw ?? rawYouthFare
                   : comp?.busFareAdultKrw ?? rawAdultFare;
-              const taxiFare = comp?.estimatedTaxiFareKrw ?? 0;
-              const savings =
-                passengerType === 'YOUTH'
-                  ? comp?.savingsYouthKrw ?? taxiFare - busFare
-                  : comp?.savingsAdultKrw ?? taxiFare - busFare;
 
               const busLegs = (candidate.legs || []).filter((l) => l.mode === 'BUS');
               const firstBusLeg = busLegs[0];
@@ -986,46 +978,6 @@ export function RouteFinderPanel({
                     </p>
                   )}
 
-                  {/* 예상 택시비 vs 버스비 비교 카드 */}
-                  {comp && (
-                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                          <CarTaxiFront className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                          <span>
-                            버스 {Number(busFare).toLocaleString('ko-KR')}원 vs 택시 약{' '}
-                            {Number(taxiFare).toLocaleString('ko-KR')}원
-                          </span>
-                        </span>
-                        {savings > 0 && (
-                          <span className="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                            버스 이용 시 약 {Number(savings).toLocaleString('ko-KR')}원 절약
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
-                        <span>
-                          택시 예상 약 {comp.estimatedTaxiDurationMin}분 ({comp.roadDistanceKm}km)
-                          {comp.timeDiffMin > 0
-                            ? ` · 버스보다 약 ${comp.timeDiffMin}분 빠름`
-                            : comp.timeDiffMin < 0
-                              ? ` · 버스가 약 ${Math.abs(comp.timeDiffMin)}분 더 빠름`
-                              : ' · 소요 시간 비슷'}
-                        </span>
-                        {comp.isLateNight && (
-                          <span className="inline-flex items-center gap-1 text-indigo-700 font-semibold">
-                            <Moon className="w-3 h-3" aria-hidden="true" />
-                            <span>심야 30% 할증 반영</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-[10px] text-slate-400 leading-snug">
-                        {comp.disclaimerKo || TAXI_FARE_DISCLAIMER_KO}
-                      </p>
-                    </div>
-                  )}
                 </button>
               );
             })}

@@ -24,9 +24,14 @@ export function busFareType({ routeType, routeTypeLabel = '', routeNo = '' }) {
   return 'REGULAR';
 }
 
+export function hasSelectedRideStops(row) {
+  return Boolean(row.boardStation?.id && row.alightStation?.id && row.boardStop?.trim() && row.alightStop?.trim() &&
+    row.boardStation.name === row.boardStop && row.alightStation.name === row.alightStop);
+}
+
 function canTransfer(last, row, count) {
   if (!last || !row.isTransfer || count >= TRANSFER.max || last.rider !== row.rider ||
-      !row.routeNo || row.routeNo === last.routeNo) return false;
+      (row.routeNo ? row.routeNo === last.routeNo : !hasSelectedRideStops(row))) return false;
   const off = last.alightedAt ?? last.timestamp;
   const hour = new Date(off + KST).getUTCHours();
   const night = hour >= TRANSFER.nightStart || hour < TRANSFER.nightEnd;
@@ -102,21 +107,33 @@ export function mergeConfirmations(ledger, events) {
   return { ...ledger, rows: [...rows.values()], deleted: [...replayable] };
 }
 
+function validRide(row) {
+  return row.id && (row.routeNo || hasSelectedRideStops(row)) && Number.isFinite(row.timestamp) &&
+    (row.amount == null || (Number.isSafeInteger(row.amount) && row.amount >= 0));
+}
+
 export function saveRide(ledger, ride) {
   const old = ledger.rows.find(row => row.id === ride.id);
   const next = { ...old, ...ride };
-  if (!next.id || !next.routeNo?.trim() || !Number.isFinite(next.timestamp) ||
-      (next.amount != null && (!Number.isSafeInteger(next.amount) || next.amount < 0))) {
-    throw new Error('탑승 시각, 노선번호와 금액을 확인해 주세요.');
+  next.routeNo = String(next.routeNo ?? '').trim();
+  if (!validRide(next)) {
+    throw new Error('탑승 시각과 금액을 확인하고, 노선번호를 입력하거나 승·하차 정류장을 모두 검색해 선택해 주세요.');
   }
   if (old) {
     // A manual change supersedes the GBIS description of the original route.
     if (next.routeType !== old.routeType) delete next.routeTypeLabel;
-    if (next.alightStop !== old.alightStop) next.editedStop = true;
-    if (next.distanceMeters !== old.distanceMeters) next.editedDistance = true;
+    if (next.alightStop !== old.alightStop || next.alightStation?.id !== old.alightStation?.id) next.editedStop = true;
+    if (next.distanceMeters !== old.distanceMeters || next.distanceSource !== old.distanceSource) next.editedDistance = true;
     if (next.timestamp !== old.timestamp && old.alightedAt) next.alightedAt += next.timestamp - old.timestamp;
   }
   return { ...ledger, rows: old ? ledger.rows.map(r => r === old ? next : r) : [...ledger.rows, next] };
+}
+
+export function previewRideFare(ledger, ride) {
+  const candidate = { ...ride, id: ride.id || Symbol(), routeNo: String(ride.routeNo ?? '').trim() };
+  if (!validRide(candidate)) return null;
+  const { rows } = saveRide(ledger, candidate);
+  return priceRides(rows).find(row => row.id === candidate.id);
 }
 
 export function deleteRide(ledger, id) {

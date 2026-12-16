@@ -4,9 +4,9 @@ import { sanitizeDirectionText } from '../../services/directionLabels.js';
 /**
  * Unified version labels & color palette per routeType across all UI components.
  */
-export const APP_VERSION_LABEL = 'v4.8';
+export const APP_VERSION_LABEL = 'v4.9';
 
-export function formatVersionLabel(rawVersion = '4.8.0') {
+export function formatVersionLabel(rawVersion = '4.9.0-beta.1') {
   if (!rawVersion) return APP_VERSION_LABEL;
   const trimmed = String(rawVersion).trim();
   if (trimmed.startsWith('v')) return trimmed.split('.')[0] + (trimmed.includes('.') && trimmed.split('.').length > 1 ? '.' + trimmed.split('.')[1] : '');
@@ -98,7 +98,7 @@ export function formatStationDirection(station, fallback = '도착정보') {
   return fallback;
 }
 
-export function DevBadge({ className = '', size = 'sm' }) {
+export function BetaBadge({ className = '', size = 'sm' }) {
   const sizeCls =
     size === 'xs'
       ? 'px-1.5 py-0.5 text-[10px]'
@@ -106,11 +106,11 @@ export function DevBadge({ className = '', size = 'sm' }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-amber-400/95 via-amber-300/95 to-emerald-300/95 text-slate-950 border border-amber-400/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 v4.8 Dev"
+      className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-emerald-200 via-teal-200 to-cyan-200 text-slate-950 border border-emerald-300/80 shadow-xs ${sizeCls} ${className}`}
+      title="분당 버스 알리미 v4.9 Beta"
     >
-      <Sparkles className="w-3 h-3 text-amber-900 shrink-0" aria-hidden="true" />
-      <span>v4.8 Dev</span>
+      <Sparkles className="w-3 h-3 text-emerald-900 shrink-0" aria-hidden="true" />
+      <span>v4.9 Beta</span>
     </span>
   );
 }

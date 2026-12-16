@@ -1,6 +1,6 @@
 # System Architecture & Multi-Agent Collaboration Spec
 
-본 문서는 **분당 버스 알리미 v4.8 Dev (4.8.0)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
+본 문서는 **분당 버스 알리미 v4.9 Beta (4.9.0-beta.1)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
 
 ---
 
@@ -462,4 +462,21 @@ Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`,
 
 ### 검증과 Android 동기화
 
-`npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:e2e`, `npm.cmd run build:capacitor`, `git diff --check`로 확인합니다. Android는 `versionCode 40800`과 `versionName "4.8.0"`을 사용합니다. 두 빌드가 같은 `dist`를 사용하므로 Netlify에는 웹 모드로 배포하고 Android 동기화 직전에는 Capacitor 모드로 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.
+`npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:e2e`, `npm.cmd run build:capacitor`, `git diff --check`로 확인합니다. Android는 `versionCode 40900`과 `versionName "4.9.0-beta.1"`을 사용합니다. 두 빌드가 같은 `dist`를 사용하므로 Netlify에는 웹 모드로 배포하고 Android 동기화 직전에는 Capacitor 모드로 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.
+
+## 17. v4.9 Beta · 4.9.0-beta.1
+
+### Wave 4-A 계정과 자유 커뮤니티
+
+- 기존 커뮤니티 탭에서 CommunityView와 AccountPanel을 엽니다. 브라우저와 Android는 communityApi.js를 통해 Netlify 함수에만 요청합니다. 현재 탭의 세션을 만료 60초 전부터 요청 시 갱신하며, 동시에 갱신하는 요청은 한 번으로 합칩니다. 로그아웃하면 기기의 세션을 지우고 Supabase 갱신 토큰을 폐기합니다. 이미 발급한 액세스 토큰의 만료 시간은 Supabase 설정을 따릅니다.
+- auth, community, community-admin 함수 모두 공용 CORS와 캐시 금지 응답을 적용합니다. 사용자 쓰기는 getUser로 토큰과 계정 상태를 검증하고 해당 JWT로 RLS를 적용합니다. 읽기 전용 방문자는 공개 글과 댓글을 볼 수 있습니다. 인증한 이용자에게는 개인 차단 목록을 적용합니다.
+- SQL Editor에서 supabase/schema.sql 전체를 한 번 실행합니다. 회원가입 트리거가 이메일 확인 전에도 닉네임을 원자적으로 등록합니다. 가입 시 닉네임 메타데이터가 필요합니다. 이 트리거는 프로젝트 전체의 신규 Auth 사용자에게 적용되므로 이 앱 전용 프로젝트를 전제로 합니다. 기존 Auth 사용자에게 임의의 닉네임을 부여하지 않습니다.
+- profiles의 키 백업과 공개 키는 Wave 4-B 예약 열이며 현재 클라이언트 권한이 없습니다. user_blocks는 향후 대화 차단에도 사용할 수 있습니다. 운영자 HMAC 계정을 공유하므로 관리자 글만 author_id가 비어 있습니다. 일반 글과 댓글은 작성자만 수정하고, 수정 시각은 DB 트리거가 기록합니다. 관리자는 본인 공지 작성·수정과 위반 콘텐츠 물리 삭제, 신고 처리와 계정 차단을 담당합니다.
+- 탈퇴는 비밀번호 재인증과 확인을 거쳐 서버에서 Auth 사용자를 삭제합니다. 프로필·글·댓글·신고·차단은 외래 키에 따라 연쇄 삭제합니다. 기기 식별자 기반 피드백과 기기 내 가계부는 계정과 분리합니다.
+- 테스트에서는 supabaseMemory.js를 명시적으로 주입합니다. 운영 장애 시 로컬 계정으로 자동 전환하지 않습니다. schema49.test.js는 격리된 PGlite에서 최소 auth 스키마와 역할을 만들고 SQL을 두 번 실행합니다.
+
+### 교통 가계부와 공개 페이지
+
+- StationPickerInput은 정류장 검색 결과의 단일 방면과 번호를 표시하고, 선택한 ID와 좌표를 기록합니다. ledgerDistance는 좌표 간 Haversine 거리의 1.25배를 먼저 표시합니다. 노선번호와 순방향 구간을 유일하게 확인하면 routeShapeApi와 sliceRouteGeometry의 도로 좌표 누적 거리로 교체합니다. 요금은 미터 단위로 계산하고 화면에는 km 소수점 한 자리로 표시합니다.
+- /privacy는 메인 PWA 안에서 지도와 GPS 구독 없이 실행됩니다. 설정과 가입 화면에서 연결하며 /#delete-account에서 계정을 삭제할 수 있습니다. /admin은 별도 매니페스트와 서비스 워커를 유지합니다.
+- 공지사항은 최초 접근 시 v1 보관 자료를 notices-v49.json으로 인계합니다. 이전 목록이 비어 있으면 그 상태를 유지하며, 이후 관리자가 삭제한 공지는 다시 시딩하지 않습니다.

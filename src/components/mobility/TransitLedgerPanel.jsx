@@ -1,15 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Wallet } from 'lucide-react';
 import {
-  EVENTS_KEY, FARES, LEDGER_KEY, RIDERS, deleteRide, emptyLedger, kstMonth, kstTime,
-  saveRide, summarizeMonth, updateLedger,
+  EVENTS_KEY, FARES, LEDGER_KEY, RIDERS, deleteRide, emptyLedger, hasSelectedRideStops, kstMonth, kstTime,
+  previewRideFare, saveRide, summarizeMonth, updateLedger,
 } from '../../engine/fareLedger.js';
+import { estimateLedgerDistance, loadLedgerRoadDistance } from '../../engine/ledgerDistance.js';
+import { StationPickerInput } from './StationPickerInput.jsx';
 
 const money = n => n.toLocaleString('ko-KR') + '원';
 const box = 'rounded-2xl border border-[var(--border-color)] bg-[var(--surface)] p-4 shadow-sm sm:p-5';
 const control = 'block min-w-0 w-full rounded-lg border border-[var(--border-color)] bg-[var(--input-bg)] px-2 py-2 text-base text-[var(--text-primary)]';
 const button = 'rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm font-semibold';
 const primary = 'inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white';
+const kilometers = meters => (meters / 1000).toFixed(1);
+
+function distanceLabel(meters, source) {
+  const value = `${kilometers(meters)}km`;
+  if (source === 'road') return `도로 기준 약 ${value}`;
+  if (source === 'estimated') return `추정 약 ${value}`;
+  return value;
+}
 
 function RiderSelect({ label, value, onChange }) {
   return <label className="block text-sm">{label}
@@ -19,11 +29,52 @@ function RiderSelect({ label, value, onChange }) {
   </label>;
 }
 
-function RideForm({ ride, onSave, onCancel }) {
+function RideForm({ ledger, ride, onSave, onCancel }) {
   const [day, time] = kstTime(ride.timestamp).split('T');
-  const [draft, set] = useState({ ...ride, day, time, km: ride.distanceMeters == null ? '' : ride.distanceMeters / 1000 });
+  const [draft, set] = useState({ ...ride, day, time });
+  const [manualKm, setManualKm] = useState(() => ride.distanceMeters == null ||
+    ['road', 'estimated'].includes(ride.distanceSource) ? null : String(ride.distanceMeters / 1000));
+  const [road, setRoad] = useState(null);
+  const { boardStation, alightStation } = draft;
+  const routeNo = draft.routeNo.trim().toUpperCase();
+  const estimate = estimateLedgerDistance(boardStation, alightStation);
+  const sameRide = routeNo === ride.routeNo.trim().toUpperCase() && boardStation === ride.boardStation && alightStation === ride.alightStation;
+  const savedRoad = sameRide && ride.distanceSource === 'road' ? ride.distanceMeters : null;
+  const currentRoad = road?.routeNo === routeNo && road.boardStation === boardStation && road.alightStation === alightStation
+    ? road.meters : savedRoad;
+  const isAutomatic = manualKm === null;
+  const autoDistance = currentRoad ?? estimate;
+  const autoSource = currentRoad != null ? 'road' : 'estimated';
+  const km = isAutomatic ? autoDistance == null ? '' : kilometers(autoDistance) : manualKm;
+  const { day: date, time: clock, ...row } = draft;
+  const item = {
+    ...row,
+    timestamp: day === date && time === clock ? ride.timestamp : Date.parse(date + 'T' + clock + ':00+09:00'),
+    routeNo: row.routeNo.trim(),
+    distanceMeters: km === '' ? undefined : isAutomatic ? autoDistance : Math.round(Number(km) * 1000),
+    distanceSource: km === '' ? undefined : isAutomatic ? autoSource : 'manual',
+    amount: row.amount === '' || row.amount == null ? null : Number(row.amount),
+  };
+  const fare = previewRideFare(ledger, item);
+  const hasStops = hasSelectedRideStops(item);
   const form = useRef(null);
   useEffect(() => { form.current.scrollIntoView({ block: 'nearest' }); }, []);
+  useEffect(() => {
+    if (!isAutomatic || estimate == null || !routeNo || savedRoad != null) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const meters = await loadLedgerRoadDistance(routeNo, boardStation, alightStation, { signal: controller.signal });
+        if (!controller.signal.aborted && meters != null) setRoad({ routeNo, boardStation, alightStation, meters });
+      } catch {
+        // Keep the immediate estimate when a lookup fails.
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [routeNo, boardStation, alightStation, estimate, isAutomatic, savedRoad]);
   const field = (name, label, props) => (
     <label className="block min-w-0">{label}
       <input aria-label={label} className={control} value={draft[name] ?? ''} maxLength={80}
@@ -33,27 +84,47 @@ function RideForm({ ride, onSave, onCancel }) {
   return (
     <form ref={form} className={box + ' space-y-4 text-sm'} onSubmit={e => {
       e.preventDefault();
-      const { day: date, time: clock, km, ...row } = draft;
-      const timestamp = day === date && time === clock ? ride.timestamp : Date.parse(date + 'T' + clock + ':00+09:00');
-      onSave({ ...row, timestamp, routeNo: row.routeNo.trim(), distanceMeters: km === '' ? undefined : Math.round(Number(km) * 1000),
-        amount: row.amount === '' || row.amount == null ? null : Number(row.amount) });
+      onSave(item);
     }}>
       <h3 className="font-bold">{ride.id ? '탑승 기록 수정' : '탑승 기록 추가'}</h3>
       <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 md:grid-cols-3">
         {field('day', '탑승 날짜', { type: 'date', required: true, min: '2000-01-01', max: '9999-12-31' })}
         {field('time', '탑승 시각', { type: 'time', required: true })}
-        {field('routeNo', '노선번호', { required: true, maxLength: 24, placeholder: '예) 60' })}
-        {field('boardStop', '승차 정류장')}
-        {field('alightStop', '하차 정류장')}
+        {field('routeNo', '노선번호', { required: !hasStops, maxLength: 24, placeholder: hasStops ? '선택 · 예) 60' : '예) 60' })}
+        <StationPickerInput label="승차 정류장" value={draft.boardStop ?? ''} station={boardStation}
+          onChange={(boardStop, boardStation) => {
+            if (boardStation) setManualKm(null);
+            set(previous => ({ ...previous, boardStop, boardStation }));
+          }}
+          inputClass={control} buttonClass={button} />
+        <StationPickerInput label="하차 정류장" value={draft.alightStop ?? ''} station={alightStation}
+          onChange={(alightStop, alightStation) => {
+            if (alightStation) setManualKm(null);
+            set(previous => ({ ...previous, alightStop, alightStation }));
+          }}
+          inputClass={control} buttonClass={button} />
         <label>버스 유형<select aria-label="버스 유형" className={control} value={draft.routeType} onChange={e => set({ ...draft, routeType: e.target.value })}>
           {Object.entries(FARES).map(([type, fare]) => <option key={type} value={type}>{fare.label}</option>)}
         </select></label>
         <RiderSelect label="요금 유형" value={draft.rider} onChange={rider => set({ ...draft, rider })} />
-        {field('km', '이동 거리(km)', { type: 'number', min: 0, max: 1000, step: 0.001, placeholder: '선택' })}
+        <div>
+          <label className="block">이동 거리(km)
+            <input className={control} value={km} onChange={e => setManualKm(e.target.value)} type="number"
+              min={0} max={1000} step={0.001} placeholder="선택" />
+          </label>
+          {isAutomatic && autoDistance != null && <p role="status" className="mt-1 text-xs text-[var(--text-muted)]">
+            {distanceLabel(autoDistance, autoSource)}
+          </p>}
+          {!isAutomatic && estimate != null && <button type="button" className="mt-1 text-xs underline"
+            onClick={() => setManualKm(null)}>거리 자동 계산</button>}
+        </div>
         {field('amount', '요금', { type: 'number', min: 0, max: 9999999, step: 1, placeholder: '비우면 자동 계산' })}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="mr-auto flex items-center gap-2"><input type="checkbox" aria-label="환승" checked={!!draft.isTransfer} onChange={e => set({ ...draft, isTransfer: e.target.checked })} />환승</label>
+        {fare && <p data-ledger-fare-preview="" role="status" className="text-sm font-semibold">
+          {fare.isManualFare ? '입력 요금' : '예상 요금'} {money(fare.amount)}
+        </p>}
         <button type="button" className={button} onClick={onCancel}>취소</button>
         <button type="submit" className={primary}>저장</button>
       </div>
@@ -138,7 +209,7 @@ export function TransitLedgerPanel() {
         </div>
       </section>
       {error && <p role="alert" className="text-sm font-bold">{error}</p>}
-      {draft && <RideForm ride={draft} onCancel={() => setDraft(null)} onSave={save} />}
+      {draft && <RideForm ledger={ledger} ride={draft} onCancel={() => setDraft(null)} onSave={save} />}
       {!totals.count && <p className={box + ' text-center text-sm'}>이 달의 탑승 기록이 없습니다. 탑승을 확정하거나 직접 추가해 보세요.</p>}
       {[...totals.days].map(([date, rows]) => (
         <section key={date} className={box}>
@@ -150,6 +221,7 @@ export function TransitLedgerPanel() {
                 <b>{money(row.amount)}</b>
               </div>
               <p className="text-sm">{row.boardStop || '승차지 미입력'} → {row.alightStop || '하차지 미입력'}</p>
+              {row.distanceMeters != null && <p className="text-xs text-[var(--text-muted)]">{distanceLabel(row.distanceMeters, row.distanceSource)}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="mr-auto text-xs text-[var(--text-muted)]">{FARES[row.routeType].label} · {RIDERS[row.rider]} · {!row.isManualFare ? '예상 요금' : '직접 입력'}</span>
                 <button disabled={!!draft} className={button} onClick={() => setDraft(ledger.rows.find(r => r.id === row.id))}>수정</button>

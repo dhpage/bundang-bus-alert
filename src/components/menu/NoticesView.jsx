@@ -67,6 +67,7 @@ export function NoticesView() {
           <div className="mt-3 space-y-2 text-sm leading-relaxed">
             {item.content.split('\n').map((line, i) => <p key={i} className="whitespace-pre-wrap">{line}</p>)}
           </div>
+          {item.id === 'release-v4.9' && <a href="/privacy" className="mt-3 inline-block text-xs font-bold underline underline-offset-4">개인정보처리방침</a>}
         </article>
       ))}
     </div>

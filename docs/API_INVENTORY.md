@@ -1,6 +1,6 @@
 # API Inventory & Environment Variable Specification
 
-본 문서는 **분당 버스 알리미 v4.8 Dev (4.8.0)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
+본 문서는 **분당 버스 알리미 v4.9 Beta (4.9.0-beta.1)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
 
 ---
 
@@ -14,7 +14,10 @@
 | 환경변수명 | 제공 플랫폼 | 적용 API 수 | 상태 | 비고 |
 | --- | --- | :---: | :---: | --- |
 | `DATA_GO_KR_API_KEY` | 공공데이터포털 (data.go.kr) | **11개** | 승인 완료 | GBIS(5) · TOPIS(3) · TAGO(2) · 행안부/KLID(1) 공통 키 |
-| `ADMIN_PASSWORD` | 자체 관리자 인증 (`/admin`) | **내부 2개** | 운영 중 | 피드백 관리자 로그인 SHA-256 비교 및 HMAC 세션 토큰 서명용 (서버 전용) |
+| `SUPABASE_URL` | Supabase | 서버 전용 | Wave 4-A | 프로젝트 URL |
+| `SUPABASE_ANON_KEY` | Supabase | 서버 전용 | Wave 4-A | publishable 또는 기존 anon 키 |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase | 서버 전용 | Wave 4-A | secret 또는 기존 service_role 키. 관리자·계정 삭제와 제한된 계정 확인 |
+| `ADMIN_PASSWORD` | 자체 관리자 인증 (`/admin`) | **내부 관리 기능** | 운영 중 | 피드백 관리자 로그인 SHA-256 비교 및 HMAC 세션 토큰 서명용 (서버 전용) |
 | `SEOUL_TDATA_API_KEY` | 서울 T-Data (교통빅데이터플랫폼) | **1개** | 승인 완료 | V2X 실시간 신호 상태·잔여시간 |
 | `GYEONGGI_TRAFFIC_API_KEY` | 경기도 교통정보 (신청 예정) | **1개** | 신청 예정 | 경기도 도로 소통·돌발정보 |
 | `GEMINI_API_KEY` | Google Gemini REST API (`gemini-2.5-flash`) | **내부 1개** | **Wave 2 연동 (선택)** | `netlify/functions/ai-assistant.js` 서버 전용 (미설정 시 스마트 로컬 규칙 기반 AI 분석으로 자동 폴백) |
@@ -203,3 +206,16 @@ VITE_API_BASE_URL=
 ### 안내 중 통신
 
 기존 `gbis-arrival`에서 현재 승차 또는 하차 정류장과 순번에 맞는 도착 정보를 조회합니다. 재탐색 시 `route-plan`에 현재 GPS 출발 좌표와 원래 목적지를 보냅니다. 위치 이탈 계산과 소리 감지, 가계부 저장은 기기에서 처리합니다. 새로운 키 또는 추가 승인 서비스는 필요하지 않습니다.
+
+## v4.9 Beta · 4.9.0-beta.1
+
+세 환경변수는 로컬 .env와 Netlify Functions에만 설정합니다. Supabase SQL Editor에서 supabase/schema.sql을 실행한 뒤 이용합니다. 가입 이메일 확인을 사용하는 경우 Supabase Auth의 Site URL과 이메일 인증 설정을 실제 배포 도메인에 맞춥니다. 브라우저에 Supabase 키를 전달하지 않습니다.
+
+| 함수 | 요청 | 권한과 응답 |
+| --- | --- | --- |
+| auth | POST signup, login, refresh, logout · GET 본인 · PATCH profile, password · DELETE 탈퇴 | 로그인과 갱신은 세션과 사용자 정보를 반환합니다. 비밀번호 변경과 탈퇴는 기존 비밀번호를 다시 확인합니다. |
+| community | GET 목록 또는 id 상세 · POST post, comment, report, block, unblock · PATCH post, comment | 공개 조회, 로그인 후 작성과 본인 수정. DELETE는 403입니다. 목록은 offset으로 200건씩 조회합니다. |
+| community-admin | GET 목록·상세 또는 action=reports · POST post · PATCH post, report, ban · DELETE post, comment | 기존 관리자 HMAC Bearer가 없으면 401입니다. 타인 글·댓글 수정은 403입니다. |
+| gbis-station, gbis-route, gbis-route-shape | 가계부 정류장과 순방향 거리 조회 | 기존 directions=results와 도로 캐시를 재사용합니다. 좌표 추정은 기기에서 계산합니다. |
+
+계정·커뮤니티 요청은 공통 CORS의 Authorization과 Content-Type을 사용합니다. 운영자 인증과 사용자 세션은 별도입니다. 실시간 주행 GPS 궤적을 커뮤니티 DB에 저장하지 않습니다.

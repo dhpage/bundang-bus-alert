@@ -1,0 +1,46 @@
+.community {
+  color: var(--text-primary);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.community .panel {
+  border-radius: 1.1rem;
+  border: 1px solid var(--border-color);
+  background: var(--surface);
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.community .row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.community .stack { display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; }
+.community h2 { font-size: 1.35rem; font-weight: 900; letter-spacing: -.035em; }
+.community h3 { font-size: 1.1rem; font-weight: 800; }
+.community small { color: var(--text-muted); font-size: .8rem; }
+.community button, .community a { font-weight: 700; cursor: pointer; }
+.community button {
+  border-radius: .7rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-color);
+  padding: .48rem .85rem;
+  font-size: .85rem;
+}
+.community button:hover { border-color: #10b981; }
+.community button:disabled { opacity: .6; cursor: wait; }
+.community .primary, .community button[aria-pressed=true] { background: #047857; border-color: #047857; color: white; }
+.community .danger { color: #be123c; background: #fff1f2; border-color: #fecdd3; }
+.community .badge { color: #065f46; background: #d1fae5; font-weight: 750; font-size: .75rem; border-radius: .4rem; padding: .1rem .45rem; }
+.community .title { font-size: 1.05rem; text-align: left; background: transparent; padding: 0; border: none; }
+.community .title:hover, .community a { text-decoration: underline; text-underline-offset: 3px; }
+.community .field { display: grid; gap: .3rem; font-size: .83rem; font-weight: 700; flex: 1 1 12rem; min-width: 0; }
+.community :is(input:not([type=checkbox]),textarea,select) {
+  min-width: 0;
+  width: 100%;
+  padding: .65rem .8rem;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: .75rem;
+  font-size: 1rem;
+  font-weight: 400;
+}
+.community .divider { border-top: 1px solid var(--border-color); padding-top: 1rem; }
+.community .body { white-space: pre-wrap; line-height: 1.8; }

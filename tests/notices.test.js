@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { BlobsServer } from '@netlify/blobs/server';
@@ -66,7 +66,7 @@ for (const mode of ['local', 'Blobs v1']) {
       return JSON.parse(response.body).data?.notices;
     }
     const initial = await call('GET');
-    assert.equal(initial[0].tag, 'v4.8 Dev');
+    assert.equal(initial[0].tag, 'v4.9 Beta');
     for (let n = 0; n <= 8; n++) assert.ok(initial.some(item => item.tag.startsWith('v4.' + n)));
     const draft = { tag: '운영', title: '우회', content: '역 앞', pinned: true };
     await call('POST', { ...draft, title: '  ' }, 400);
@@ -75,7 +75,7 @@ for (const mode of ['local', 'Blobs v1']) {
     await call('PUT', { ...draft, id, title: '안내' });
     await call('PATCH', { id, pinned: false });
     const after = await call('GET');
-    assert.equal(after[0].tag, 'v4.8 Dev');
+    assert.equal(after[0].tag, 'v4.9 Beta');
     assert.equal(after.find(n => n.id === id).title, '안내');
     for (const row of after) await call('DELETE', { id: row.id });
     assert.deepEqual(await call('GET'), []);
@@ -86,3 +86,16 @@ for (const mode of ['local', 'Blobs v1']) {
     }
   });
 }
+
+test('기존 공지를 보존하고 베타 공지를 한 번만 추가한다', async t => {
+  const directory = await temporary(t);
+  const legacy = [{ id: randomUUID(), title: '학교 공지', tag: '학교', content: '안내', pinned: true }];
+  await writeFile(join(directory, 'notices-v1.json'), JSON.stringify(legacy));
+  const adminPassword = randomUUID();
+  const load = async () => JSON.parse((await executeNotices(event('GET'), { directory })).body).data.notices;
+  const [release, existing] = await load();
+  assert.equal(release.tag, 'v4.9 Beta');
+  assert.deepEqual(existing, legacy[0]);
+  await executeNotices(event('DELETE', { id: release.id }, createAdminToken(adminPassword)), { directory, adminPassword });
+  assert.deepEqual(await load(), legacy);
+});

@@ -1,6 +1,13 @@
 // Shared by the first server write and the offline reader.
 export const DEFAULT_NOTICES = [
   {
+    "id": "release-v4.9",
+    "tag": "v4.9 Beta",
+    "title": "분당 버스 알리미, 정식 베타로 승격했습니다",
+    "content": "Wave 4-A 계정과 자유 커뮤니티를 열었습니다. 로그인하면 노선 팁을 나누고 글과 댓글을 수정하거나 신고할 수 있어요.\n교통 가계부에서 승차·하차 정류장을 검색해 선택하면 이동 거리와 거리비례 요금을 계산합니다. 도로를 확인하기 어려운 구간은 추정으로 표시합니다.\n설정과 회원가입 화면에서 개인정보처리방침을 확인하세요. 베타 이용 중 불편한 점은 피드백 메뉴로 알려 주세요.",
+    "pinned": true
+  },
+  {
     "id": "release-v4.8",
     "tag": "v4.8 Dev",
     "title": "실제 버스 도로 경로와 통합 네비게이션",

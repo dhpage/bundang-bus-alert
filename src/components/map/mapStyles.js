@@ -1,7 +1,7 @@
 import { sanitizeDirectionText, sanitizeNextStationName } from '../../services/directionLabels.js';
 
 /**
- * 분당 버스 알리미 Dev 지도 스타일·유형별 색상·좌표 정규화 유틸리티
+ * 분당 버스 알리미 Beta 지도 스타일·유형별 색상·좌표 정규화 유틸리티
  *
  * 유료 API 키나 클라이언트 노출용 환경변수를 일절 사용하지 않고,
  * 무료 오픈소스 벡터 타일(CARTO / OpenFreeMap)과 내부 폴백 스타일만 정의합니다.

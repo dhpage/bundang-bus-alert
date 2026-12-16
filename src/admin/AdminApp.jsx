@@ -1,3 +1,4 @@
+import { CommunityManager } from './CommunityManager.jsx';
 import { NoticeManager } from './NoticeManager.jsx';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -70,7 +71,7 @@ function AdminThemeSwitcher({ mode, onChange }) {
 }
 
 export function AdminApp() {
-  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [adminTab, setAdminTab] = useState(0);
   const { mode, setMode } = useTheme();
   const [token, setToken] = useState(() => getStoredAdminToken());
   const [isAuthed, setIsAuthed] = useState(false);
@@ -94,7 +95,7 @@ export function AdminApp() {
   const selectedClientRef = useRef(selectedClientId);
   const detailVersionRef = useRef(0);
   selectedClientRef.current = selectedClientId;
-  const { typing, stop: stopTyping } = useTypingHeartbeat({ clientId: selectedClientId, role: 'admin', adminToken: token, active: isAuthed && !noticesOpen });
+  const { typing, stop: stopTyping } = useTypingHeartbeat({ clientId: selectedClientId, role: 'admin', adminToken: token, active: isAuthed && !adminTab });
 
   // Register admin service worker on mount
   useEffect(() => {
@@ -140,7 +141,7 @@ export function AdminApp() {
 
   // Poll rooms list when authed
   useEffect(() => {
-    if (noticesOpen || !isAuthed || !token) return undefined;
+    if (adminTab || !isAuthed || !token) return undefined;
 
     let isCancelled = false;
 
@@ -168,11 +169,11 @@ export function AdminApp() {
       isCancelled = true;
       clearInterval(intervalId);
     };
-  }, [isAuthed, token, noticesOpen]);
+  }, [isAuthed, token, adminTab]);
 
   // Poll room detail when selected
   useEffect(() => {
-    if (noticesOpen || !isAuthed || !token || !selectedClientId) {
+    if (adminTab || !isAuthed || !token || !selectedClientId) {
       setRoomDetail(null);
       return undefined;
     }
@@ -209,7 +210,7 @@ export function AdminApp() {
       controller.abort();
       clearInterval(intervalId);
     };
-  }, [isAuthed, token, selectedClientId, mobileShowChat, noticesOpen]);
+  }, [isAuthed, token, selectedClientId, mobileShowChat, adminTab]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -239,7 +240,7 @@ export function AdminApp() {
   };
 
   const handleLogout = () => {
-    setNoticesOpen(false);
+    setAdminTab(0);
     adminLogout();
     setToken(null);
     setIsAuthed(false);
@@ -322,7 +323,7 @@ export function AdminApp() {
               <Shield className="w-7 h-7" />
             </div>
             <h1 className="text-xl font-black text-[var(--text-primary)] tracking-tight">분당 버스 알리미 관리자</h1>
-            <p className="text-xs font-bold text-emerald-700 mt-1">v4.8 Dev</p>
+            <p className="text-xs font-bold text-emerald-700 mt-1">v4.9 Beta</p>
             <p className="text-xs text-[var(--text-muted)] mt-1">관리자 비밀번호를 입력해 주세요.</p>
           </div>
 
@@ -371,8 +372,8 @@ export function AdminApp() {
             관리
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.8 Dev</h1>
-            <p className="text-[11px] text-[var(--text-muted)]">피드백 및 공지사항 관리</p>
+            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.9 Beta</h1>
+            <p className="text-[11px] text-[var(--text-muted)]">피드백 · 공지사항 · 커뮤니티 관리</p>
           </div>
         </div>
 
@@ -397,16 +398,16 @@ export function AdminApp() {
         </div>
       </header>
 
-      <nav aria-label="관리 메뉴" className="flex shrink-0 gap-5 border-b border-[var(--border-color)] bg-[var(--surface)] px-4 sm:px-6">
-        {['피드백 관리', '공지사항 관리'].map((label, i) => (
-          <button key={label} aria-pressed={noticesOpen === Boolean(i)}
-            onClick={() => { stopTyping(); setNoticesOpen(Boolean(i)); }}
+      <nav aria-label="관리 메뉴" className="flex flex-wrap shrink-0 gap-x-4 border-b border-[var(--border-color)] bg-[var(--surface)] px-4 sm:px-6">
+        {['피드백 관리', '공지사항 관리', '커뮤니티 관리', '신고 · 계정 차단 관리'].map((label, i) => (
+          <button key={label} aria-pressed={adminTab === i}
+            onClick={() => { stopTyping(); setAdminTab(i); }}
             className="border-b-2 border-transparent py-2 text-sm font-bold text-[var(--text-muted)] aria-pressed:border-emerald-500 aria-pressed:text-[var(--text-primary)]">
             {label}
           </button>
         ))}
       </nav>
-      {noticesOpen ? <NoticeManager token={token} onExpired={handleLogout} /> : (
+      {adminTab >= 2 ? <CommunityManager token={token} reportsOnly={adminTab === 3} onExpired={handleLogout} /> : adminTab === 1 ? <NoticeManager token={token} onExpired={handleLogout} /> : (
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Rooms List */}
         <div

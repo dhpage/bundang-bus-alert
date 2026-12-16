@@ -7,7 +7,16 @@ import { connectBlobLambda, createBlobStore, readOptions } from './blobStore.js'
 import { DEFAULT_NOTICES } from '../../../src/services/defaultNotices.js';
 
 const name = 'bundang-bus-notices';
-const key = 'notices-v1.json';
+const legacyKey = 'notices-v1.json';
+const key = 'notices-v49.json';
+
+// Import v1 once. Never re-add a release removed by an administrator.
+function upgrade(legacy) {
+  if (legacy == null) return null;
+  if (!Array.isArray(legacy)) throw new Error('Invalid legacy notices');
+  const latest = DEFAULT_NOTICES[0];
+  return !legacy.length || legacy.some(n => n.id === latest.id) ? legacy : [structuredClone(latest), ...legacy];
+}
 
 function revise(previous, change) {
   // Missing key means first access. An intentionally emptied board stays empty.
@@ -32,7 +41,12 @@ async function local(directory, change) {
     let old = null;
     try { old = JSON.parse(await readFile(file, 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const next = revise(old, change);
+    let seed = old;
+    if (!old) {
+      try { seed = upgrade(JSON.parse(await readFile(join(directory, legacyKey), 'utf8'))); }
+      catch (e) { if (e.code !== 'ENOENT') throw e; }
+    }
+    const next = revise(seed, change);
     if (!old || change) {
       await writeFile(tmp, JSON.stringify(next));
       await rename(tmp, file);
@@ -52,7 +66,8 @@ export async function noticesStore(event, deps, change) {
   for (let attempt = 0; attempt < 20; attempt++) {
     const old = await store.getWithMetadata(key, { ...readOptions(store), type: 'json' });
     if (old && (!old.etag || !Array.isArray(old.data))) throw new Error('Invalid notices revision');
-    const next = revise(old?.data ?? null, change);
+    const seed = old ? old.data : upgrade((await store.getWithMetadata(legacyKey, { ...readOptions(store), type: 'json' }))?.data);
+    const next = revise(seed, change);
     if (old && !change) return next;
     const condition = old ? { onlyIfMatch: old.etag } : { onlyIfNew: true };
     const result = await store.setJSON(key, next, condition);

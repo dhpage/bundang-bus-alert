@@ -519,7 +519,7 @@ function createUserLocationMarkerDom() {
 }
 
 /**
- * 분당 버스 알리미 Dev MapLibre GL JS 지도 컴포넌트
+ * 분당 버스 알리미 Beta MapLibre GL JS 지도 컴포넌트
  *
  * 3단계 카카오버스형 뷰 모드(`IDLE` / `STATION` / `ROUTE`), 유형별 버스 색상,
  * 실시간/추정 속력 태그, 확대 시 교차로 3구 신호등(`zoom >= 15`)을 지원합니다.
@@ -2329,7 +2329,7 @@ export function BundangMap({
         typeof signal.remainSec === 'number' && Number.isFinite(signal.remainSec)
           ? `${Math.max(0, Math.round(signal.remainSec))}초`
           : null;
-      const modeBadgeText = signal.isSimulated === true ? 'Dev 주기 추정' : '실시간';
+      const modeBadgeText = signal.isSimulated === true ? 'Beta 주기 추정' : '실시간';
       const isInitiallySelected = selectedSignalKeyRef.current === sigKey;
 
       const rootEl = document.createElement('button');
@@ -3149,7 +3149,7 @@ export function BundangMap({
                 {selectedSignal.intersectionName || '교차로 신호등'}
               </p>
               <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-amber-300 border border-slate-700">
-                {selectedSignal.isSimulated === true ? 'Dev 주기 추정' : '실시간'}
+                {selectedSignal.isSimulated === true ? 'Beta 주기 추정' : '실시간'}
               </span>
             </div>
             <button

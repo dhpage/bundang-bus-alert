@@ -1,3 +1,4 @@
+import { CommunityView } from './components/community/CommunityView.jsx';
 import { TransitLedgerPanel } from './components/mobility/TransitLedgerPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Bus, ChevronDown, ChevronUp, Download, MapPin, RefreshCw, Route as RouteIcon } from 'lucide-react';
@@ -24,7 +25,6 @@ import {
   formatVersionLabel,
 } from './components/bus/index.js';
 import {
-  ComingSoonView,
   NoticesView,
   ResponsiveMenuBar,
   SettingsView,
@@ -127,10 +127,10 @@ function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState(() => ({ '#delete-account': 'community', '#feedback': 'feedback' }[window.location.hash] || 'home'));
   const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
   const { canInstall, promptInstall } = usePwaInstall();
-  const versionLabel = `${formatVersionLabel(version)} Dev`;
+  const versionLabel = `${formatVersionLabel(version)} Beta`;
   const { mode, theme, setMode } = useTheme();
 
   // 3-stage KakaoBus-style view mode: 'IDLE' | 'STATION' | 'ROUTE'
@@ -1467,11 +1467,7 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsView mode={mode} theme={theme} onModeChange={setMode} mobility={mobility} />
           )}
-          {activeTab === 'community' && (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1 flex items-center justify-center">
-              <ComingSoonView section={activeTab} />
-            </div>
-          )}
+          {activeTab === 'community' && <CommunityView />}
         </section>
       )}
 

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { SEONGNAM_CARRIERS } from '../../services/index.js';
 import { getArrivalWatchKey } from '../../engine/notification.js';
-import { BUS_TYPE_THEMES, DevBadge, getBusTypeTheme } from './busTheme.jsx';
+import { BUS_TYPE_THEMES, BetaBadge, getBusTypeTheme } from './busTheme.jsx';
 
 const LEGEND_ITEMS = [
   BUS_TYPE_THEMES.VILLAGE,
@@ -33,7 +33,7 @@ export function IdleMenuPanel({
 
   return (
     <section
-      aria-label="분당 버스 알리미 Dev 대기 메뉴"
+      aria-label="분당 버스 알리미 Beta 대기 메뉴"
       className={`space-y-3 ${className}`}
     >
       {typeof renderSearchBar === 'function' ? renderSearchBar() : null}
@@ -49,7 +49,7 @@ export function IdleMenuPanel({
               <h2 className="text-sm font-bold text-slate-900">
                 정류소 · 노선을 선택해 시작하세요
               </h2>
-              <DevBadge size="xs" />
+              <BetaBadge size="xs" />
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               지도에서 버스 정류장을 클릭하면 정차 노선과 도착 예정 시간이 표시됩니다

@@ -15,8 +15,14 @@ import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 import { createRouteShapeLookup, executeGbisRouteShape } from '../netlify/functions/gbis-route-shape.js';
 import { executeNotices } from '../netlify/functions/notices.js';
+import { executeAuth } from '../netlify/functions/auth.js';
+import { executeCommunity } from '../netlify/functions/community.js';
+import { executeCommunityAdmin } from '../netlify/functions/community-admin.js';
+import { createMemoryCommunityStore } from '../netlify/functions/_lib/supabaseMemory.js';
 
 import { gbisFixture, firstStops, lines, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
+import { checkCommunity49 } from './community49.e2e.js';
+import { checkLedger49 } from './ledger49.e2e.js';
 
 const WEEKDAY_MORNING = '2026-12-16T10:00:00+09:00';
 
@@ -49,6 +55,9 @@ const endpoints = {
   'feedback-room': executeFeedbackRoom,
   'feedback-typing': executeFeedbackTyping,
   'feedback-admin': executeFeedbackAdmin,
+  auth: executeAuth,
+  community: executeCommunity,
+  'community-admin': executeCommunityAdmin,
   notices: (event, { directory, adminPassword }) => executeNotices(event, { directory, adminPassword }),
   'route-plan': (event) => executeRoutePlan(event, browserRouteFixture()),
   'ai-assistant': (event) => executeAiAssistant(event, browserRouteFixture()),
@@ -58,15 +67,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.8.0');
+  assert.equal(pkg.version, '4.9.0-beta.1');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.8 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.8 Dev/);
+    assert.match(html, /<title>.*v4\.9 Beta<\/title>/);
+    assert.match(manifest.description, /v4\.9 Beta/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -82,12 +91,13 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
     for (const path of assets) {
       assert.ok(worker.includes(path));
       const content = await read(path.slice(1));
-      assert.doesNotMatch(content, /VITE_[A-Z_]*(?:KEY|TOKEN|PASSWORD)|ADMIN_PASSWORD|DATA_GO_KR_API_KEY|SEOUL_TDATA_API_KEY|GEMINI_API_KEY/);
+      assert.doesNotMatch(content, /VITE_[A-Z_]*(?:KEY|TOKEN|PASSWORD)|ADMIN_PASSWORD|DATA_GO_KR_API_KEY|SEOUL_TDATA_API_KEY|GEMINI_API_KEY|SUPABASE_(?:SERVICE_ROLE_KEY|SECRET_KEY)/);
     }
   }
 });
 
 function testFunctions(deps) {
+  deps.communityStore ??= createMemoryCommunityStore();
   let locationTick = 0;
   let timetableTestMode = 'off';
   return {
@@ -187,6 +197,54 @@ async function fits(page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 1, '가로 넘침 ' + overflow + 'px, 너비 ' + page.viewportSize().width);
 }
+
+async function browser49(t, deps) {
+  const server = await preview({
+    plugins: [testFunctions(deps)],
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  });
+  t.after(() => server.close());
+
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+    args: ['--enable-unsafe-swiftshader'],
+  });
+  t.after(() => browser.close());
+
+  const baseURL = 'http://127.0.0.1:' + server.httpServer.address().port;
+  const errors = [];
+  t.after(() => assert.deepEqual(errors, []));
+  return async function createPage() {
+    const context = await browser.newContext({
+      baseURL, locale: 'ko-KR', viewport: { width: 1366, height: 850 },
+      serviceWorkers: 'block',
+    });
+    context.setDefaultTimeout(10000);
+    await context.route(url => url.origin !== baseURL, route => route.fulfill({
+      json: { version: 8, sources: {}, layers: [{ id: 'test', type: 'background' }] },
+    }));
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    return page;
+  };
+}
+
+test('v4.9 Beta 커뮤니티 가입, 글·댓글 수정, 신고·차단, 관리자 조치와 회원 탈퇴', { timeout: 110000 }, async t => {
+  const deps = {
+    store: createMemoryFeedbackStore(),
+    communityStore: createMemoryCommunityStore(),
+    adminPassword: randomUUID(),
+  };
+  const createPage = await browser49(t, deps);
+  await checkCommunity49({ createPage, adminPassword: deps.adminPassword, visible, hidden, tab, fits });
+});
+
+test('v4.9 Beta 교통 가계부의 출발지·도착지 노선·정류장과 요금 검증', { timeout: 75000 }, async t => {
+  const createPage = await browser49(t, { store: createMemoryFeedbackStore(), adminPassword: randomUUID() });
+  const page = await createPage();
+  await page.goto('/');
+  await checkLedger49(page);
+});
 
 async function openYatapMigeumPlan(page) {
   await page.getByLabel('경로 찾기 모드 열기').click();
@@ -532,12 +590,13 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     }
     await user.setViewportSize({ width: 390, height: 844 });
   });
-  await t.test('Dev 공지, 테마 저장·새로고침, 시스템 색상 변경과 관리자·지도 동기화', async () => {
+  await t.test('Beta 공지, 테마 저장·새로고침, 시스템 색상 변경과 관리자·지도 동기화', async () => {
     const other = await userContext.newPage();
     await other.goto('/admin');
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.9 Beta', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.8 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
@@ -1142,7 +1201,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
       await hidden(adminNotice(revised));
       await hidden(publicTitle(revised));
-      await visible(publicNotices.getByText('v4.8 Dev', { exact: true }));
+      await visible(publicNotices.getByText('v4.9 Beta', { exact: true }));
     } finally {
       await noticeAdmin.close();
     }

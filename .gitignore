@@ -3,6 +3,7 @@
 .env.local
 .env.*
 !.env.example
+!.env.capacitor
 .netlify/
 
 # Python / Node 임시 및 패키지 폴더
@@ -12,3 +13,10 @@ venv/
 node_modules/
 dist/
 build/
+
+# Android Studio / Gradle local state
+android/.gradle/
+android/app/build/
+android/build/
+*.iml
+local.properties

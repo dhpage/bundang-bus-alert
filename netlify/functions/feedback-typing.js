@@ -1,3 +1,4 @@
+import { withCors } from './_lib/cors.js';
 import crypto from 'node:crypto';
 import { getRoom, updateRoom, listRooms, formatRoomView, connectFeedbackLambda } from './_lib/feedbackStore.js';
 import { getAdminPassword, verifyAdminPassword, createAdminToken, verifyAdminToken, extractBearerToken } from './_lib/adminAuth.js';
@@ -6,7 +7,7 @@ import { okEnvelope, errorEnvelope, validClientId, nextMessageTime, readTime, ha
 const parseBody = event => JSON.parse(event.body || '{}');
 const denied = now => errorEnvelope('UNAUTHORIZED', '관리자 권한이 필요합니다.', true, now, 401);
 const invalidId = now => errorEnvelope('INVALID_CLIENT_ID', '유효하지 않은 사용자 식별자입니다.', true, now, 400);
-export async function executeFeedbackTyping(event, deps = {}) {
+async function executeFeedbackTypingCore(event, deps = {}) {
   const now = Date.now();
   try {
     const method = (event.httpMethod || 'POST').toUpperCase();
@@ -27,7 +28,7 @@ export async function executeFeedbackTyping(event, deps = {}) {
     return okEnvelope({ clientId: id, isUserTyping: view.isUserTyping, isAdminTyping: view.isAdminTyping }, now);
   } catch (error) { return feedbackFailure(error, now); }
 }
-export async function executeFeedbackAdmin(event, deps = {}) {
+async function executeFeedbackAdminCore(event, deps = {}) {
   const now = Date.now();
   try {
     const method = (event.httpMethod || 'GET').toUpperCase();
@@ -86,9 +87,14 @@ export async function executeFeedbackAdmin(event, deps = {}) {
     return errorEnvelope('INVALID_ACTION', '지원하지 않는 요청입니다.', true, now, method === 'POST' ? 400 : 405);
   } catch (error) { return feedbackFailure(error, now); }
 }
+export const executeFeedbackAdmin = withCors(executeFeedbackAdminCore, 'GET, POST');
+
+export const executeFeedbackTyping = withCors(executeFeedbackTypingCore, 'POST');
+
 export const handler = async event => {
   try {
+    if (event?.httpMethod?.toUpperCase() === 'OPTIONS') return executeFeedbackTyping(event);
     const store = connectFeedbackLambda(event);
     return executeFeedbackTyping(event, store ? { store } : {});
-  } catch { return feedbackFailure(null, Date.now()); }
+  } catch { return withCors(async () => feedbackFailure(null, Date.now()), 'POST')(event); }
 };

@@ -1,5 +1,5 @@
+import { withCors } from './_lib/cors.js';
 import {
-  RESPONSE_HEADERS,
   errorEnvelope,
   fetchGbisOperation,
   handleEndpointError,
@@ -17,21 +17,9 @@ import {
  * Core handler logic for /api/gbis-location (supports DI for unit testing).
  * - ?routeId=<id> (required) -> NormalizedBus[]
  */
-export async function executeGbisLocation(event, deps = {}) {
+async function executeGbisLocationCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET') {
     return jsonResponse(
@@ -79,6 +67,8 @@ export async function executeGbisLocation(event, deps = {}) {
     return handleEndpointError(err, fetchedAt);
   }
 }
+
+export const executeGbisLocation = withCors(executeGbisLocationCore, 'GET');
 
 export async function handler(event) {
   return executeGbisLocation(event);

@@ -1,3 +1,4 @@
+import { withCors } from './_lib/cors.js';
 import { representativeDirectionFromRoutes } from '../../src/services/directionLabels.js';
 import {
   MOKRYEON_SK_STATION_ID,
@@ -7,7 +8,6 @@ import {
   isYatapHighSchoolStation,
 } from './_lib/stationGuidance.js';
 import {
-  RESPONSE_HEADERS,
   ROUTE_META_CACHE_TTL_MS,
   errorEnvelope,
   fetchGbisOperation,
@@ -213,21 +213,9 @@ function sortNormalizedArrivals(arrivals = []) {
  * - ?stationName=<hint> & ?mobileNo=<hint> (optional metadata hints)
  * - ?stationSeq=<sequence> (optional route-scoped visit hint)
  */
-export async function executeGbisArrival(event, deps = {}) {
+async function executeGbisArrivalCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET') {
     return jsonResponse(
@@ -405,6 +393,8 @@ export async function executeGbisArrival(event, deps = {}) {
     return handleEndpointError(err, fetchedAt);
   }
 }
+
+export const executeGbisArrival = withCors(executeGbisArrivalCore, 'GET');
 
 export async function handler(event) {
   return executeGbisArrival(event);

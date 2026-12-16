@@ -1,5 +1,5 @@
+import { withCors } from './_lib/cors.js';
 import {
-  RESPONSE_HEADERS,
   errorEnvelope,
   jsonResponse,
   okEnvelope,
@@ -58,22 +58,9 @@ function parseEndpointInput(obj, fallbackParams = {}, prefixList = []) {
 /**
  * Core handler logic for /api/route-plan (supports DI for unit testing).
  */
-export async function executeRoutePlan(event, deps = {}) {
+async function executeRoutePlanCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET' && method !== 'POST') {
     return jsonResponse(
@@ -139,6 +126,8 @@ export async function executeRoutePlan(event, deps = {}) {
     );
   }
 }
+
+export const executeRoutePlan = withCors(executeRoutePlanCore, 'GET, POST');
 
 export async function handler(event) {
   return executeRoutePlan(event);

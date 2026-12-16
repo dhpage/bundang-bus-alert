@@ -61,6 +61,8 @@ function adminMpaRewritePlugin() {
 }
 
 export default defineConfig({
+  // Only the public API origin is configurable in client builds.
+  envPrefix: 'VITE_API_BASE_URL',
   plugins: [react(), tailwindcss(), adminMpaRewritePlugin(), pwaBuildAssets()],
   build: {
     rolldownOptions: {

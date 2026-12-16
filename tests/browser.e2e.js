@@ -12,7 +12,7 @@ import { executeFeedbackTyping, executeFeedbackAdmin } from '../netlify/function
 import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 
-import { gbisFixture, firstStops, originRoutes, yatap, migeum } from './gbis-fixture.js';
+import { gbisFixture, firstStops, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
 
 const endpoints = {
   'feedback-room': executeFeedbackRoom,
@@ -26,15 +26,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.4.0');
+  assert.equal(pkg.version, '4.5.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.4 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.4 Dev/);
+    assert.match(html, /<title>.*v4\.5 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.5 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -246,6 +246,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.5 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
     await visible(user.getByText('v4.1 (Dev 승격)'));
@@ -570,6 +571,99 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await user.getByLabel('경로 찾기 닫기').click();
     await user.setViewportSize({ width: 390, height: 844 });
   });
+  await t.test('v4.5 실시간 탑승 설정과 시뮬레이션, 재탐색을 3개 화면 크기와 두 테마에서 확인한다', async () => {
+    const menu = user.getByRole('region', { name: '선택된 메뉴 화면' });
+    const popup = user.locator('aside[aria-label="실시간 속도계"]');
+    const button = (container, name) => container.getByRole('button', { name, exact: true });
+    const toggle = menu.getByLabel('버스 탑승 감지 및 속도계 팝업', { exact: true });
+    const mic = menu.getByLabel('교통카드 소리 감지 (실험실 베타)', { exact: true });
+    const exit = async () => {
+      await button(popup, '시뮬레이션 종료').click();
+      await hidden(popup);
+    };
+    const checkPopup = async () => {
+      await visible(popup.getByText('km/h', { exact: true }));
+      const box = await popup.boundingBox();
+      const viewport = user.viewportSize();
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width &&
+        box.y + box.height <= viewport.height, JSON.stringify({ box, viewport }));
+      await fits(user);
+    };
+    for (const [width, height] of [[390, 844], [820, 1180], [1366, 850]]) {
+      await user.setViewportSize({ width, height });
+      for (const mode of ['light', 'dark']) {
+        await tab(user, '설정');
+        await menu.locator('input[name=theme-mode][value=' + mode + ']').check();
+        await visible(user.locator('html[data-theme="' + mode + '"]'));
+        const expand = menu.getByRole('button', { name: /실시간 탑승 · 속도계 설정/ });
+        const widths = () => menu.locator('section').evaluateAll(els => els.map(el => el.offsetWidth));
+        const before = await widths();
+        await expand.click();
+        assert.deepEqual(await widths(), before);
+        assert.equal(await mic.isChecked(), false);
+        assert.equal(await toggle.isChecked(), true);
+        if (width === 390 && mode === 'light') {
+          // Exercise real AnalyserNode cleanup with a silent, synthetic stream.
+          await user.evaluate(() => {
+            window.testAudio = new AudioContext();
+            navigator.mediaDevices.getUserMedia = async () => {
+              const stream = window.testAudio.createMediaStreamDestination().stream;
+              window.testTrack = stream.getAudioTracks()[0];
+              return stream;
+            };
+          });
+          for (const end of ['off', 'pagehide']) {
+            await mic.check();
+            await user.waitForFunction(() => window.testTrack?.readyState === 'live');
+            if (end === 'off') await mic.uncheck();
+            else await user.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+            await user.waitForFunction(() => window.testTrack.readyState === 'ended');
+            assert.equal(await mic.isChecked(), false);
+          }
+          await user.evaluate(async () => {
+            delete navigator.mediaDevices.getUserMedia;
+            await window.testAudio.close();
+          });
+        }
+        await toggle.uncheck();
+        assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-enabled')), 'false');
+        await toggle.check();
+        assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-enabled')), 'true');
+        await button(menu, '겹치는 60·241번').click();
+        await checkPopup();
+        await visible(button(popup, '241번'));
+        await visible(button(popup, '60번'));
+        const use60 = mode === 'light';
+        await button(popup, use60 ? '60번' : '241번').click();
+        await popup.getByLabel('하차·환승 정류장 선택').selectOption({ label: use60 ? '판교역' : '서현역' });
+        await visible(popup.getByText(/정류장까지 약 \d+분 \(\d+정거장\)/));
+        await checkPopup();
+        await exit();
+        await button(menu, '환승').click();
+        await visible(popup.getByText(/환승하셨나요/));
+        await checkPopup();
+        await button(popup, '환승 확인').click();
+        await hidden(popup.getByText(/환승하셨나요/));
+        await exit();
+        await button(menu, '경로 이탈').click();
+        await visible(popup.getByText(/경로를 이탈했습니다/));
+        await checkPopup();
+        const request = user.waitForRequest(r => r.url().endsWith('/route-plan') && r.method() === 'POST');
+        await button(popup, '경로 다시 추천').click();
+        const params = (await request).postDataJSON();
+        assert.deepEqual(params.origin.position, { lat: 37.4114, lng: 127.1287 });
+        assert.equal(params.destination.stationId, '206000188');
+        await hidden(popup);
+        await visible(user.getByLabel('출발지 정류장 또는 장소 검색'));
+        await visible(user.locator('[data-route-marker="destination"]'));
+        await visible(button(user, '선택한 경로 안내 시작'));
+        await fits(user);
+        await user.getByLabel('경로 찾기 닫기').click();
+        assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-confirmed-events')), null);
+      }
+    }
+    await user.setViewportSize({ width: 390, height: 844 });
+  });
   await t.test('첫 작성·연속 전송·관리자 인증과 읽음·양방향 입력·차단 및 해제', async () => {
     await tab(user, '피드백');
     const name = user.locator('form:visible input[type=text]');
@@ -643,5 +737,75 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(user.locator('.bus-main'));
     await visible(second.locator('input[type=password]'));
   });
+  assert.deepEqual(errors, []);
+});
+
+test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 재탑승 기록', { timeout: 90000 }, async t => {
+  const server = await preview({
+    plugins: [testFunctions({ store: createMemoryFeedbackStore(), adminPassword: randomUUID() })],
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+    args: ['--enable-unsafe-swiftshader'],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    permissions: ['geolocation'], locale: 'ko-KR', viewport: { width: 1366, height: 850 },
+  });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.route('https://**/*', r => r.fulfill({
+    json: { version: 8, sources: {}, layers: [{ id: 'test', type: 'background' }] },
+  }));
+  // Deliver deterministic samples through the real browser bridge, outside the simulator.
+  await page.addInitScript(() => {
+    let id = 0, timestamp = Date.now();
+    const watches = new Map();
+    navigator.geolocation.watchPosition = callback => {
+      watches.set(++id, callback);
+      return id;
+    };
+    navigator.geolocation.clearWatch = key => watches.delete(key);
+    window.sendFix = ({ x, y }) => {
+      timestamp += 15000;
+      const coords = { latitude: y, longitude: x, speed: 4, heading: 175, accuracy: 5 };
+      for (const callback of watches.values()) callback({ coords, timestamp });
+    };
+  });
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
+  await page.getByLabel('경로 찾기 모드 열기').click();
+  for (const [field, text] of [['출발지', '야탑역'], ['도착지', '미금역']]) {
+    await page.getByLabel(field + ' 정류장 또는 장소 검색').fill(text);
+    await page.getByRole('region', { name: field + ' 정류장 검색 결과' }).getByRole('button').first().click();
+  }
+  await page.getByRole('list', { name: '추천 경로 목록' }).getByRole('listitem')
+    .filter({ hasText: /703.*704/ }).click();
+  const popup = page.locator('aside[aria-label="실시간 속도계"]');
+  const confirmAt = async (stop, prompt) => {
+    await page.evaluate(stop => window.sendFix(stop), stop);
+    await visible(popup.getByText(prompt));
+    await popup.getByRole('button', { name: '확인', exact: true }).click();
+  };
+  for (let i = 1; i <= 2; i++) {
+    await page.getByRole('button', { name: '선택한 경로 안내 시작' }).click();
+    await visible(page.getByRole('button', { name: '안내 종료' }));
+    await confirmAt(yatap, /승차하셨나요/);
+    await visible(popup.getByText(/서현역.*정류장까지 약 \d+분 \(1정거장\)/));
+    await confirmAt(seohyeon, /환승하셨나요/);
+    await confirmAt(seohyeon, /승차하셨나요/);
+    await visible(popup.getByText(/미금역.*정류장까지 약 \d+분 \(1정거장\)/));
+    await confirmAt(migeum, /하차하셨나요/);
+    await page.getByRole('button', { name: '안내 종료' }).click();
+    const events = await page.evaluate(() => JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events')));
+    assert.equal(events.length, i * 2);
+    assert.equal(new Set(events.map(event => event.id)).size, i * 2);
+    assert.deepEqual(events.slice(-2).map(e => [e.routeNo, e.boardStop, e.alightStop, e.isTransfer]), [
+      ['703', yatap.stationName, seohyeon.stationName, false],
+      ['704', seohyeon.stationName, migeum.stationName, true],
+    ]);
+  }
   assert.deepEqual(errors, []);
 });

@@ -337,7 +337,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 ## 9. 로컬 실행과 검증
 
-1. Node.js 22.12 이상 환경에서 `npm ci`로 의존성을 설치합니다. 기존 `.env`를 유지하고 누락된 항목만 `.env.example`에서 가져옵니다. `DATA_GO_KR_API_KEY`와 충분히 긴 무작위 `ADMIN_PASSWORD`는 Netlify에서도 Functions 환경변수로 지정하고 다시 배포합니다. 값은 Git에 추가하지 않습니다.
+1. Node.js 24 이상 환경에서 `npm ci`로 의존성을 설치합니다. 기존 `.env`를 유지하고 누락된 항목만 `.env.example`에서 가져옵니다. `DATA_GO_KR_API_KEY`와 충분히 긴 무작위 `ADMIN_PASSWORD`는 Netlify에서도 Functions 환경변수로 지정하고 다시 배포합니다. 값은 Git에 추가하지 않습니다.
 2. `npx netlify dev`로 Functions와 Vite를 함께 실행하고 `http://localhost:8888/`와 `http://localhost:8888/admin`을 엽니다. 사용자 피드백을 보내고 다른 브라우저에서 관리자로 로그인해 답장, 읽음, 작성 중 표시, 차단과 해제를 확인합니다.
 3. `npm test`로 기존 버스 회귀·저장소 검사와 Wave 1 단위 검사를 실행합니다. `npm run build` 후 `npm run test:e2e`로 두 진입점과 390·820·1024·1180·1366px 화면, 테마, 검색, 시점 시간표와 신호 마커의 줌별 투영을 검증합니다. Windows에서는 Edge, 그 외 환경에서는 Chrome을 사용하며 `BROWSER_CHANNEL`로 변경할 수 있습니다. 별도 브라우저 프로필과 임시 비밀번호를 사용하고 외부 지도와 버스 API 요청은 테스트 데이터로 대체합니다.
 4. 설치와 오프라인 진입은 프로덕션 빌드로 검사합니다. 로컬에서는 `npm run preview`로 정적 파일을 확인하고, 스마트폰에서는 HTTPS 배포 주소의 `/`와 `/admin`을 각각 브라우저에서 열어 설치합니다. 두 아이콘의 이름과 시작 화면이 구분되는지 확인합니다.
@@ -386,3 +386,24 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
   - 서버는 역·정류장 질의 시 단일 정류장만 보지 않고 상·하행 다중 후보 정류장을 탐색해 실제 경유 직통·환승 경로를 복구합니다.
   - 4대 핵심 질문 의도(① 현재 위치·출발지→도착지 빠른 경로, ② 택시 vs 버스 요금 비교, ③ 가장 빨리 오는 버스 추천 `fastestArrivals`, ④ 직통·환승 버스 안내)를 처리하고 `intentType`, `basisLabelKo`, `summaryBadges`, `fastestArrivals`, `suggestedPrompts`를 응답 카드·요약 배지·원클릭 후속 질문 칩으로 시각화합니다.
   - `PLAN_ROUTE` 액션은 `stationId`·좌표가 없어도 정류장명(`originQuery`/`destinationQuery`) 기반 엔드포인트를 유지해 `RouteFinderPanel` 자동 입력·탐색으로 매끄럽게 연결됩니다.
+
+## 13. Wave 3-A · v4.5 Dev
+
+### 웹과 Android
+
+웹은 `npm run build`로 두 HTML, 매니페스트, 정적 자산과 서비스 워커를 생성합니다. 두 진입점 모두 네이티브 실행 중에는 서비스 워커 등록을 건너뜁니다. 웹의 API 기본값은 같은 출처입니다. Android는 `npm run build:capacitor`로 공개 Netlify 주소를 넣은 뒤 `npx cap sync android`로 dist를 복사합니다. 두 명령을 묶은 `npm run cap:sync`를 사용하면 다른 모드의 dist를 잘못 복사하지 않습니다.
+
+Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.5.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
+
+### 주행 세션
+
+- `mobilityBridge.js`가 위치와 정확도, GPS 속도(km/h), 방향, 활동 상태를 전달합니다. ActivityRecognition 플러그인이 없으면 DeviceMotion과 GPS를 사용합니다. 위치 서비스 및 백그라운드 권한은 매니페스트에 선언했습니다. 이 버전의 감지는 화면을 열고 사용하는 상황을 기준으로 하며 상시 실행 서비스는 시작하지 않습니다.
+- `useRideData.js`는 GPS 주변의 가까운 정류장에서 실제 도착 목록을 읽고 최대 8개 노선의 경유 순서와 선형을 조회합니다. 화면에서 연 노선과 안내 중인 버스 구간을 함께 사용합니다. 선택한 하차 정류장의 도착 정보는 노선 ID와 방문 순번으로 20초마다 조회합니다. 테스트용 대체 데이터는 실시간 ETA에서 제외합니다.
+- `mobilityTracker.js`는 속도 지속 시간, 최근 이동 궤적, 정류장 감속과 보행 접근을 평가합니다. `useMobilitySession.js`가 센서 구독, 확인, 알림과 설정을 처리합니다. 경로 찾기에서 안내를 시작하면 승차·환승·하차 지점 접근과 계획선 이탈을 확인합니다. 250m 초과 이탈이 30초간 이어지면 재추천을 제안합니다. 수락하면 현재 좌표와 원래 목적지로 기존 경로 검색을 실행하고 새 결과를 지도에 표시합니다.
+- 실험실 소리 감지는 기본 OFF입니다. 사용자가 켜고 마이크를 허용하면 `audioCardDetector.js`가 기기 안에서만 AnalyserNode 주파수 피크를 검사합니다. 녹음 파일을 저장하거나 업로드하지 않습니다. 비프음은 주변 소음에 영향을 받으므로 사용자 확인 없이 승차를 기록하지 않습니다.
+
+### Wave 3-B 연결 지점
+
+`bundang-mobility-confirmed-events`는 기기별 localStorage에 최근 200건을 보관하는 JSON 배열입니다. `recordConfirmation`이 반환하는 탑승 기록은 `{ id, timestamp, routeNo, boardStop, alightStop, isTransfer }` 형태이며 시각은 Unix 밀리초입니다. 승차를 확인하면 한 건을 만들고 하차나 환승 확인 시 같은 id의 하차 정류장을 갱신합니다. 환승 후 새로 탄 버스에는 `isTransfer: true`를 표시합니다. 시뮬레이션 기록은 저장하지 않습니다. 가계부에서는 같은 id를 한 번만 집계하고, 계획 정류장과 실제 승하차 시점이 다를 수 있음을 고려합니다. 요금 집계와 결제 내역 연동은 이 버전에 포함하지 않습니다.
+
+검증할 때는 Android 동기화 완료 후 `npm run build`를 다시 실행하고 `npm run test:e2e`를 실행합니다. 두 빌드가 같은 dist를 갱신하므로 브라우저 테스트 중 다른 모드로 빌드하지 않습니다. 브라우저 테스트는 외부 GBIS 호출과 실제 마이크를 쓰지 않고, 모의 API·합성 오디오·위치 샘플로 계획 승차부터 환승 후 하차까지 두 차례 재생합니다.

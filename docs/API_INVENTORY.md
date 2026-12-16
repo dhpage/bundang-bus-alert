@@ -128,3 +128,15 @@ GEMINI_API_KEY=
 # [선택 - Capacitor 앱 전환 대비 공개 서버 도메인] 비밀 키가 아닌 공개 도메인만 허용 (웹 기본값: 빈 문자열 "")
 VITE_API_BASE_URL=
 ```
+
+## v4.5 Dev · Android와 웹 통신
+
+`.env.capacitor`에는 `VITE_API_BASE_URL=https://bundang-bus-alert.netlify.app` 한 줄만 둡니다. 웹 빌드는 기본 상대 경로를 사용합니다. 서버 인증 정보는 Netlify Functions 환경에만 설정합니다. 앱을 설치하기 전에 변경한 Functions를 해당 사이트에 배포해야 합니다.
+
+| 항목 | 동작 |
+| --- | --- |
+| 공통 CORS | `_lib/cors.js`에서 HTTPS·HTTP localhost, capacitor://localhost, 위 Netlify 사이트와 포트가 있는 로컬 루프백 개발 출처를 검사합니다. 허용 출처에만 일치하는 Origin을 반환합니다. |
+| 적용 범위 | gbis-arrival, gbis-location, gbis-route, gbis-station, traffic-signals, route-plan, ai-assistant, feedback-room, feedback-typing, feedback-admin |
+| 사전 요청 | OPTIONS는 204로 응답하며 Authorization과 Content-Type을 허용합니다. 실제 요청의 관리자 인증과 서버 입력 검증은 유지됩니다. |
+| 탑승 후보와 ETA | 기존 gbis-station, gbis-arrival, gbis-route를 사용합니다. 재추천에 동의하면 route-plan에 현재 위치와 목적지를 보냅니다. |
+| 센서 | Capacitor Geolocation 및 Local Notifications, 웹 Geolocation·DeviceMotion·Notification을 사용합니다. 마이크 주파수 분석과 확정 탑승 로그는 기기 내부에서 처리합니다. |

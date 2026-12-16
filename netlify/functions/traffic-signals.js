@@ -1,6 +1,6 @@
+import { withCors } from './_lib/cors.js';
 import {
   GbisError,
-  RESPONSE_HEADERS,
   errorEnvelope,
   getDataGoKrApiKey,
   handleEndpointError,
@@ -208,22 +208,10 @@ export function resetKlidSignalCooldown() {
  * Core handler logic for /api/traffic-signals (supports DI for unit testing).
  * - ?lat=<lat>&lng=<lng>&zoom=<zoom> (or minLat,maxLat,minLng,maxLng)
  */
-export async function executeTrafficSignals(event, deps = {}) {
+async function executeTrafficSignalsCore(event, deps = {}) {
   const nowMs = deps.nowMs ?? Date.now();
   const fetchedAt = toKstIsoString(nowMs);
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET') {
     return jsonResponse(
@@ -283,6 +271,8 @@ export async function executeTrafficSignals(event, deps = {}) {
     return handleEndpointError(err, fetchedAt);
   }
 }
+
+export const executeTrafficSignals = withCors(executeTrafficSignalsCore, 'GET');
 
 export async function handler(event) {
   return executeTrafficSignals(event);

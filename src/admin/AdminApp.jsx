@@ -10,6 +10,7 @@ import {
   setAdminRoomBlock,
 } from '../services/index.js';
 import { usePwaInstall, registerAdminServiceWorker } from '../hooks/usePwaInstall.js';
+import { Capacitor } from '@capacitor/core';
 import { useTheme } from '../hooks/useTheme.js';
 import { useTypingHeartbeat } from '../hooks/useTypingHeartbeat.js';
 import {
@@ -95,7 +96,7 @@ export function AdminApp() {
 
   // Register admin service worker on mount
   useEffect(() => {
-    registerAdminServiceWorker();
+    if (!Capacitor.isNativePlatform()) registerAdminServiceWorker();
   }, []);
 
   // Verify session on mount / token change

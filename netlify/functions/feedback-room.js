@@ -1,3 +1,4 @@
+import { withCors } from './_lib/cors.js';
 import crypto from 'node:crypto';
 import { getRoom, updateRoom, formatRoomView, connectFeedbackLambda } from './_lib/feedbackStore.js';
 
@@ -20,7 +21,7 @@ export function feedbackFailure(error, now) {
 export function reject(code, message, statusCode) { throw Object.assign(new Error(message), { code, statusCode, feedbackRejection: true }); }
 export const hasUnread = (room, role) => (room.messages || []).some(message =>
   message.role !== role && message.createdAt > (room[role === 'user' ? 'userLastReadAt' : 'adminLastReadAt'] || 0));
-export async function executeFeedbackRoom(event, deps = {}) {
+async function executeFeedbackRoomCore(event, deps = {}) {
   const now = Date.now();
   try {
     const method = (event.httpMethod || 'GET').toUpperCase();
@@ -66,9 +67,12 @@ export async function executeFeedbackRoom(event, deps = {}) {
     return errorEnvelope('METHOD_NOT_ALLOWED', '지원하지 않는 메서드입니다.', true, now, 405);
   } catch (error) { return feedbackFailure(error, now); }
 }
+export const executeFeedbackRoom = withCors(executeFeedbackRoomCore, 'GET, POST');
+
 export const handler = async event => {
   try {
+    if (event?.httpMethod?.toUpperCase() === 'OPTIONS') return executeFeedbackRoom(event);
     const store = connectFeedbackLambda(event);
     return executeFeedbackRoom(event, store ? { store } : {});
-  } catch { return feedbackFailure(null, Date.now()); }
+  } catch { return withCors(async () => feedbackFailure(null, Date.now()), 'GET, POST')(event); }
 };

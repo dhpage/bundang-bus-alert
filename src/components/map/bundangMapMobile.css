@@ -584,3 +584,18 @@
 :is(.bundang-map-root[data-theme='dark'], [data-theme='dark'] .bundang-map-root) .bundang-route-marker-pin {
   border-color: #f8fafc !important;
 }
+
+/* 승차 중 현재 위치와 목표 정류장 */
+.bundang-mobility-position { position: relative; width: 52px; height: 52px; display: grid; place-items: center; pointer-events: none; z-index: 48; }
+.bundang-mobility-ring { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #2563eb; background: rgba(37, 99, 235, .18); box-shadow: 0 0 0 5px rgba(37, 99, 235, .12); }
+.bundang-mobility-position[data-deviated='true'] .bundang-mobility-ring { border-color: #ef4444; background: rgba(239, 68, 68, .18); box-shadow: 0 0 0 5px rgba(239, 68, 68, .12); }
+.bundang-mobility-dot { width: 14px; height: 14px; border-radius: 50%; background: #2563eb; border: 3px solid white; box-shadow: 0 2px 6px #1e40af80; }
+.bundang-mobility-position[data-deviated='true'] .bundang-mobility-dot { background: #ef4444; }
+.bundang-mobility-heading { position: absolute; left: 50%; top: -8px; width: 100%; height: 58px; transform-origin: center; }
+.bundang-mobility-heading::before { content: ''; position: absolute; left: 50%; top: 0; transform: translateX(-50%); border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid #2563eb; }
+.bundang-mobility-position[data-deviated='true'] .bundang-mobility-heading::before { border-bottom-color: #ef4444; }
+.bundang-mobility-speed { position: absolute; top: 48px; padding: 2px 6px; border-radius: 999px; background: #0f172a; color: white; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.bundang-mobility-speed:empty { display: none; }
+.bundang-mobility-target { position: relative; width: 26px; height: 26px; display: grid; place-items: center; pointer-events: none; z-index: 49; }
+.bundang-mobility-target-dot { width: 20px; height: 20px; border-radius: 50%; border: 3px solid white; background: #f97316; box-shadow: 0 0 0 4px #f9731666, 0 2px 8px #0f172a66; }
+.bundang-mobility-target-label { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); padding: 3px 8px; border-radius: 999px; background: #9a3412; color: white; font-size: 11px; font-weight: 700; white-space: nowrap; }

@@ -5,6 +5,8 @@ import { useFavorites } from './hooks/useFavorites.js';
 import { distanceMeters, useNearbyFavoritePrompt } from './hooks/useNearbyFavoritePrompt.js';
 import { usePwaInstall } from './hooks/usePwaInstall.js';
 import { useTheme } from './hooks/useTheme.js';
+import { useRideData } from './hooks/useRideData.js';
+import { SpeedometerPopup } from './components/mobility/SpeedometerPopup.jsx';
 import {
   BUNDANG_CENTER,
   BundangMap,
@@ -200,6 +202,8 @@ export default function App() {
   const [routeFinderSeed, setRouteFinderSeed] = useState({ origin: null, destination: null });
   const [activeRoutePlan, setActiveRoutePlan] = useState(null);
   const [routeCandidates, setRouteCandidates] = useState([]);
+  const [guiding, setGuiding] = useState(false);
+  const [guidanceMessage, setGuidanceMessage] = useState('');
 
   // Concurrency / race guards & speed snapshot memory
   const viewModeRef = useRef(viewMode);
@@ -1057,8 +1061,55 @@ export default function App() {
     setRouteCandidates([]);
   }, []);
 
+  const handleReroute = useCallback((position, destination) => {
+    if (!position || !destination) return;
+    handleOpenRouteFinder({
+      origin: { stationName: '내 위치', position: { lat: position.lat, lng: position.lng } },
+      destination,
+    });
+    window.scrollTo(0, 0);
+  }, [handleOpenRouteFinder]);
+
+  const mobility = useRideData({
+    plan: guiding && isRouteFinderOpen ? activeRoutePlan : null,
+    route: overviewStatus === DATA_STATUS.LIVE ? route : null,
+    stations, polyline, nearbyStations,
+    onReroute: handleReroute, onLocation: handleUserLocationChange,
+  });
+
+  useEffect(() => {
+    if (!activeRoutePlan || !isRouteFinderOpen || !mobility.enabled) {
+      setGuiding(false);
+      setGuidanceMessage('');
+    }
+  }, [activeRoutePlan, isRouteFinderOpen, mobility.enabled]);
+
+  const toggleGuidance = async () => {
+    setGuidanceMessage('');
+    if (guiding) {
+      setGuiding(false);
+      return;
+    }
+    if (!mobility.enabled || mobility.simulation) {
+      setGuidanceMessage('설정에서 시뮬레이션을 종료하고 버스 탑승 감지를 켜 주세요.');
+      return;
+    }
+    if (mobility.permissions.location !== 'granted' &&
+        (await mobility.askPermissions())?.location !== 'granted') {
+      setGuidanceMessage('경로 안내를 사용하려면 위치 권한을 허용해 주세요.');
+      return;
+    }
+    setGuiding(true);
+  };
+
   const handlePlanRoute = useCallback(async (params) => {
-    const res = await planTransitRoute(params);
+    // The server resolves a named endpoint by keyword first. Keep GPS labels in the UI only.
+    const endpoint = value => !value?.stationId && value?.position &&
+      ['내 위치', '현재 위치', '선택 지점'].includes(value.stationName)
+      ? { position: value.position } : value;
+    const res = await planTransitRoute({
+      ...params, origin: endpoint(params.origin), destination: endpoint(params.destination),
+    });
     setRouteCandidates(res?.ok && !res.isFallback && Array.isArray(res.candidates) ? res.candidates : []);
     return res;
   }, []);
@@ -1436,7 +1487,7 @@ export default function App() {
             </div>
           )}
           {activeTab === 'settings' && (
-            <SettingsView mode={mode} theme={theme} onModeChange={setMode} />
+            <SettingsView mode={mode} theme={theme} onModeChange={setMode} mobility={mobility} />
           )}
           {activeTab === 'community' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1 flex items-center justify-center">
@@ -1482,6 +1533,9 @@ export default function App() {
                 onSearchStations={searchStations}
                 onPlanRoute={handlePlanRoute}
                 selectedCandidateId={activeRoutePlan?.id || null}
+                guiding={guiding}
+                guidanceMessage={guidanceMessage}
+                onToggleGuidance={toggleGuidance}
                 onSelectCandidate={setActiveRoutePlan}
                 favoriteRoutePlans={favorites.favoriteRoutePlans}
                 isFavoriteRoutePlan={favorites.isFavoriteRoutePlan}
@@ -1518,6 +1572,7 @@ export default function App() {
           <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-3 lg:h-full">
             <div className="bus-map-frame lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[clamp(460px,calc(100dvh-9.5rem),840px)]">
               <BundangMap
+                mobility={mobility.map}
                 theme={theme}
                 selectedStation={displayedStation}
                 viewMode={viewMode}
@@ -1630,6 +1685,8 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      <SpeedometerPopup mobility={mobility} />
 
       {/* 하단 푸터 */}
       {activeTab !== 'feedback' && <footer className="bg-white border-t border-slate-200/80 px-4 pt-4 pb-[calc(4rem+env(safe-area-inset-bottom,0px))] text-center text-xs text-slate-500">

@@ -1,6 +1,6 @@
+import { withCors } from './_lib/cors.js';
 import {
   DEFAULT_CACHE_TTL_MS,
-  RESPONSE_HEADERS,
   errorEnvelope,
   fetchGbisOperation,
   handleEndpointError,
@@ -25,21 +25,9 @@ const MAX_SEARCH_CANDIDATES = 25;
  * - ?keyword=<query> -> mode: "search" (filtered to 17 Seongnam carriers + Seongnam stops)
  * - ?routeId=<id>    -> mode: "detail"
  */
-export async function executeGbisRoute(event, deps = {}) {
+async function executeGbisRouteCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET') {
     return jsonResponse(
@@ -177,6 +165,8 @@ export async function executeGbisRoute(event, deps = {}) {
     return handleEndpointError(err, fetchedAt);
   }
 }
+
+export const executeGbisRoute = withCors(executeGbisRouteCore, 'GET');
 
 export async function handler(event) {
   return executeGbisRoute(event);

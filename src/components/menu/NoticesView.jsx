@@ -28,10 +28,15 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
-        {/* v4.4 Dev Hotfix Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
-          <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
-            새 소식
+          <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">새 소식</div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16"><span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">v4.5 Dev</span><h3 className="text-base font-bold text-slate-900">실시간 탑승 감지와 속도계</h3></div>
+          <ul className="space-y-2 text-xs text-slate-700 leading-relaxed"><li>이동 속도와 노선·정류장 패턴으로 탑승 후보를 안내하고 노선과 하차 정류장을 직접 선택할 수 있습니다.</li><li>환승·하차 확인, 경로 이탈 시 재추천과 개발용 주행 시뮬레이션을 제공합니다.</li><li>교통카드 소리 감지는 선택 동의가 필요한 실험실 베타이며, 웹 PWA와 Capacitor 안드로이드 앱에서 권한 상태를 확인할 수 있습니다.</li></ul>
+        </div>
+        {/* v4.4 Dev Hotfix Update */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            이전 소식
           </div>
           <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">

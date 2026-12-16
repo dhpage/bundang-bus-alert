@@ -60,6 +60,7 @@ import {
   syncRouteOverlayLayers,
   syncRouteOverlayMarkers,
 } from './routeOverlay.js';
+import { clearMobilityMarkers, mobilityCoordinate, syncMobilityLayer, syncMobilityMarkers } from './mobilityOverlay.js';
 
 const ROUTE_SOURCE_ID = 'bundang-route-source';
 const ROUTE_CASING_LAYER_ID = 'bundang-route-casing';
@@ -543,12 +544,13 @@ export function BundangMap({
   className = '',
   activeRoutePlan = null,
   isRouteFinderActive = undefined,
+  mobility = null,
 }) {
   const safeViewMode =
     viewMode === 'ROUTE' ? 'ROUTE' : viewMode === 'STATION' ? 'STATION' : 'IDLE';
   const hasValidRoutePlan = Boolean(activeRoutePlan?.legs?.length);
   const showRoutePlanOverlay =
-    hasValidRoutePlan && (isRouteFinderActive === undefined || Boolean(isRouteFinderActive));
+    hasValidRoutePlan && (Boolean(mobility?.tracking) || isRouteFinderActive === undefined || Boolean(isRouteFinderActive));
   const rawStations = useMemo(() => (Array.isArray(stations) ? stations : []), [stations]);
   const safeNearbyStations = useMemo(
     () =>
@@ -646,6 +648,11 @@ export function BundangMap({
   const signalMarkersRef = useRef([]);
   const incidentMarkersRef = useRef([]);
   const routeOverlayMarkersRef = useRef([]);
+  const mobilityMarkersRef = useRef({});
+  const mobilityRef = useRef(mobility);
+  mobilityRef.current = mobility;
+  const mobilityFollowRef = useRef(true);
+  const mobilityLastCenterRef = useRef(null);
 
   const onSelectStationRef = useRef(onSelectStation);
   onSelectStationRef.current = onSelectStation;
@@ -1330,6 +1337,7 @@ export function BundangMap({
         styleErrorCountRef.current = 0;
         syncRouteLayers();
         syncRoutePlanOverlayLayers();
+        syncMobilityLayer(map, mobilityRef.current, activeRoutePlanRef.current);
         syncNearbyStationsLayer();
       });
 
@@ -1563,6 +1571,8 @@ export function BundangMap({
         incidentMarkersRef.current = [];
 
         routeOverlayMarkersRef.current = clearRouteOverlayMarkers(routeOverlayMarkersRef.current);
+        mobilityMarkersRef.current = clearMobilityMarkers(mobilityMarkersRef.current);
+        mobilityLastCenterRef.current = null;
 
         isStyleReadyRef.current = false;
         mapRef.current = null;
@@ -1682,6 +1692,7 @@ export function BundangMap({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (mobility?.tracking) return;
     if (!map || !showRoutePlanOverlay || !activeRoutePlan) {
       lastFittedRoutePlanKeyRef.current = '';
       return;
@@ -1701,7 +1712,42 @@ export function BundangMap({
         lastFittedRoutePlanKeyRef.current = planKey;
       }
     }
-  }, [showRoutePlanOverlay, activeRoutePlan, retryCount]);
+  }, [showRoutePlanOverlay, activeRoutePlan, retryCount, mobility?.tracking]);
+
+  // 승차 중에는 마커와 이탈 연결선을 갱신하고 사용자의 수동 이동을 존중한다.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return undefined;
+    const stopFollow = (event) => {
+      if (event?.originalEvent) mobilityFollowRef.current = false;
+    };
+    map.on('dragstart', stopFollow);
+    return () => map.off('dragstart', stopFollow);
+  }, [retryCount]);
+
+  useEffect(() => {
+    if (!mobility?.tracking) {
+      mobilityFollowRef.current = true;
+      mobilityLastCenterRef.current = null;
+    }
+  }, [mobility?.tracking]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    mobilityMarkersRef.current = syncMobilityMarkers(map, maplibregl, mobility, mobilityMarkersRef.current);
+    syncMobilityLayer(map, mobility, activeRoutePlan);
+    const coord = mobility?.tracking ? mobilityCoordinate(mobility.position) : null;
+    if (!coord || !mobilityFollowRef.current) return;
+    const last = mobilityLastCenterRef.current;
+    const distance = last ? Math.hypot((coord[0] - last[0]) * Math.cos(coord[1] * Math.PI / 180), coord[1] - last[1]) * 111320 : Infinity;
+    if (distance >= 10) {
+      try {
+        map.easeTo({ center: coord, zoom: Math.max(map.getZoom(), 15), duration: 600 });
+        mobilityLastCenterRef.current = coord;
+      } catch { /* map disposed */ }
+    }
+  }, [mobility, activeRoutePlan, retryCount]);
 
   // 4A. STATION 모드: 선택된 정류소 1개만 강조 핀/라벨 DOM 마커로 렌더링 + 외부 변경 시 패닝
   useEffect(() => {
@@ -2495,7 +2541,7 @@ export function BundangMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !effectiveUserLocation) {
+    if (!map || !effectiveUserLocation || mobility?.tracking) {
       if (userLocationMarkerRef.current) {
         try {
           userLocationMarkerRef.current.remove();
@@ -2529,7 +2575,7 @@ export function BundangMap({
     })
       .setLngLat(lngLat)
       .addTo(map);
-  }, [effectiveUserLocation, retryCount]);
+  }, [effectiveUserLocation, retryCount, mobility?.tracking]);
 
   const hasExplicitHeight = /\b(?:h-|min-h-|max-h-|aspect-)/.test(className);
   const containerClassName = [

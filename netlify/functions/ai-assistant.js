@@ -1,3 +1,4 @@
+import { withCors } from './_lib/cors.js';
 import {
   LOCAL_SMART_MODE_NOTICE_KO,
   buildAiGroundingBundle,
@@ -5,7 +6,6 @@ import {
   parseAssistantRouteIntent,
 } from '../../src/services/aiAssistantLocal.js';
 import {
-  RESPONSE_HEADERS,
   errorEnvelope,
   jsonResponse,
   toKstIsoString,
@@ -94,22 +94,9 @@ async function callGeminiAssistant({ apiKey, fetchImpl, query, bundle }) {
 /**
  * Core handler logic for /api/ai-assistant (supports DI for unit testing).
  */
-export async function executeAiAssistant(event, deps = {}) {
+async function executeAiAssistantCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'POST').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'POST') {
     return jsonResponse(
@@ -252,6 +239,8 @@ export async function executeAiAssistant(event, deps = {}) {
     error: null,
   });
 }
+
+export const executeAiAssistant = withCors(executeAiAssistantCore, 'POST');
 
 export async function handler(event) {
   return executeAiAssistant(event);

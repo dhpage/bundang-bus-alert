@@ -1,7 +1,7 @@
+import { withCors } from './_lib/cors.js';
 import {
   DEFAULT_CACHE_TTL_MS,
   ROUTE_META_CACHE_TTL_MS,
-  RESPONSE_HEADERS,
   errorEnvelope,
   fetchGbisOperation,
   handleEndpointError,
@@ -108,21 +108,9 @@ function sortStationSearchResults(stations, keyword) {
  * - ?lat=<lat>&lng=<lng> -> mode: "around"
  * - ?keyword=<query>     -> mode: "search"
  */
-export async function executeGbisStation(event, deps = {}) {
+async function executeGbisStationCore(event, deps = {}) {
   const fetchedAt = toKstIsoString();
   const method = String(event?.httpMethod || 'GET').toUpperCase();
-
-  if (method === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: {
-        ...RESPONSE_HEADERS,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      },
-      body: '',
-    };
-  }
 
   if (method !== 'GET') {
     return jsonResponse(
@@ -213,6 +201,8 @@ export async function executeGbisStation(event, deps = {}) {
     return handleEndpointError(err, fetchedAt);
   }
 }
+
+export const executeGbisStation = withCors(executeGbisStationCore, 'GET');
 
 export async function handler(event) {
   return executeGbisStation(event);

@@ -301,6 +301,9 @@ export function RouteFinderPanel({
   onSearchStations,
   onPlanRoute,
   selectedCandidateId = null,
+  guiding = false,
+  guidanceMessage = '',
+  onToggleGuidance,
   onSelectCandidate,
   favoriteRoutePlans: externalFavoriteRoutePlans = null,
   isFavoriteRoutePlan: externalIsFavoriteRoutePlan = null,
@@ -411,8 +414,13 @@ export function RouteFinderPanel({
   useEffect(() => {
     if (origin && destination) {
       runPlanSearch(origin, destination, sortBy);
+    } else {
+      onSelectCandidate?.(null);
+      setCandidates([]);
+      setIsPlanning(false);
     }
-  }, [origin, destination, runPlanSearch, sortBy]);
+    return () => { planSeqRef.current += 1; };
+  }, [origin, destination, runPlanSearch, sortBy, onSelectCandidate]);
 
   const sortedCandidates = useMemo(
     () => sortRouteCandidates(candidates, sortBy),
@@ -755,6 +763,15 @@ export function RouteFinderPanel({
           })}
         </div>
       </div>
+
+      {selectedCandidateId && !isPlanning && onToggleGuidance && (
+        <button type="button" aria-pressed={guiding} onClick={onToggleGuidance}
+          className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white py-2.5 px-3 text-sm font-bold cursor-pointer">
+          {guiding ? '안내 종료' : '선택한 경로 안내 시작'}
+        </button>
+      )}
+
+      {guidanceMessage && <p role="status" className="text-xs text-slate-600">{guidanceMessage}</p>}
 
       {/* 결과 영역 */}
       {isPlanning ? (

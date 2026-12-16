@@ -34,6 +34,7 @@ import {
   USER_LOCATION_ZOOM,
   checkWebGLSupport,
   computeDeclutteredBusLayout,
+  busMarkerGeometry,
   getBusKeys,
   extractPlateLast4,
   extractRouteCoordinates,
@@ -1962,12 +1963,8 @@ export function BundangMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || safeViewMode === 'IDLE') {
-      busMarkersRef.current.forEach(({ marker }) => {
-        try {
-          marker.remove();
-        } catch {
-          // 무시
-        }
+      busMarkersRef.current.forEach(({ marker, rootEl }) => {
+        try { marker.remove(); } catch { rootEl.remove(); }
       });
       busMarkersRef.current.clear();
       return;
@@ -1985,10 +1982,27 @@ export function BundangMap({
     });
 
     const activeKeys = new Set();
+    // Badge, line and origin all live in the same MapLibre marker. Re-project
+    // the GeoJSON endpoint while the camera is moving, including fractional zoom.
+    function syncGeometry(entry) {
+      const { rootEl, item, badgeBtn, svgEl, lineEl, baseDot } = entry;
+      const { realCoord, displayCoord, dx, dy, connector } = busMarkerGeometry(item, map);
+      rootEl.dataset.realCoord = JSON.stringify(realCoord);
+      rootEl.dataset.displayCoord = JSON.stringify(displayCoord);
+      rootEl.dataset.offset = String(!!connector);
+      badgeBtn.style.left = dx + 'px';
+      badgeBtn.style.top = dy + 'px';
+      if (connector) {
+        lineEl.dataset.busConnector = JSON.stringify(connector);
+        if (svgEl.parentNode !== rootEl) rootEl.prepend(svgEl, baseDot);
+      } else {
+        svgEl?.remove();
+        baseDot?.remove();
+      }
+    }
 
     layouts.forEach((item) => {
-      const { key, bus, coord, dx, dy, isOffset } = item;
-      activeKeys.add(key);
+      const { key, bus, coord, dx, dy } = item;
 
       const isSelected = selectedBusKey === key;
       const crowdingMeta = getCrowdingMeta(bus.crowding);
@@ -2008,12 +2022,9 @@ export function BundangMap({
         try {
           marker.setLngLat(coord);
         } catch {
-          // 무시
+          // Drop this key in the sweep instead of showing the old location.
+          return;
         }
-        entry.svgEl?.remove();
-        entry.baseDot?.remove();
-        entry.svgEl = null;
-        entry.baseDot = null;
       } else {
         rootEl = document.createElement('div');
         // MapLibre owns the root's absolute positioning and transform.
@@ -2027,6 +2038,7 @@ export function BundangMap({
         marker = new maplibregl.Marker({
           element: rootEl,
           anchor: 'center',
+          subpixelPositioning: true,
         })
           .setLngLat(coord)
           .addTo(map);
@@ -2036,7 +2048,8 @@ export function BundangMap({
       }
 
       entry.coord = coord;
-      rootEl.dataset.offset = isOffset ? 'true' : 'false';
+      entry.item = item;
+      activeKeys.add(key);
       rootEl.style.zIndex = isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS;
 
       const ariaDesc = [
@@ -2057,30 +2070,34 @@ export function BundangMap({
       const pillText = isStationMode ? busRouteMeta.markerTextHex : crowdingMeta.textHex;
       const ringShadow = isStationMode ? 'rgba(15, 23, 42, 0.28)' : crowdingMeta.ringHex;
 
-      // 1) 실제 도로 기준점 및 SVG 연결선 (isOffset === true 일 때만 표시)
-      if (isOffset) {
+      // Build the next frame off-DOM. Large clusters can exceed 60 px in any direction.
+      entry.svgEl = entry.lineEl = entry.baseDot = null;
+      if (dx !== 0 || dy !== 0) {
         const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svgEl.setAttribute('width', '120');
-        svgEl.setAttribute('height', '120');
+        const padX = Math.max(60, Math.abs(dx) + 4);
+        const padY = Math.max(60, Math.abs(dy) + 4);
+        svgEl.setAttribute('width', String(2 * padX));
+        svgEl.setAttribute('height', String(2 * padY));
+        svgEl.setAttribute('viewBox', [60 - padX, 60 - padY, 2 * padX, 2 * padY].join(' '));
         svgEl.style.position = 'absolute';
-        svgEl.style.left = '-60px';
-        svgEl.style.top = '-60px';
+        svgEl.style.left = -padX + 'px';
+        svgEl.style.top = -padY + 'px';
         svgEl.style.overflow = 'visible';
         svgEl.style.pointerEvents = 'none';
         svgEl.style.zIndex = '1';
 
         const lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        lineEl.setAttribute('data-bus-connector', '');
+        entry.lineEl = lineEl;
         lineEl.setAttribute('x1', '60');
         lineEl.setAttribute('y1', '60');
         lineEl.setAttribute('x2', String(60 + dx));
         lineEl.setAttribute('y2', String(60 + dy));
         lineEl.setAttribute('stroke', busRouteMeta.colorHex || '#16a34a');
-        lineEl.setAttribute('stroke-width', '1.5');
+        lineEl.setAttribute('stroke-width', '2');
+        lineEl.style.filter = 'drop-shadow(0 0 1px white)';
         lineEl.setAttribute('stroke-dasharray', '3,2');
         lineEl.setAttribute('stroke-opacity', '0.85');
         svgEl.appendChild(lineEl);
-        rootEl.appendChild(svgEl);
         entry.svgEl = svgEl;
 
         const baseDot = document.createElement('div');
@@ -2095,7 +2112,6 @@ export function BundangMap({
         baseDot.style.boxShadow = '0 1px 4px rgba(15, 23, 42, 0.35)';
         baseDot.style.pointerEvents = 'none';
         baseDot.style.zIndex = '2';
-        rootEl.appendChild(baseDot);
         entry.baseDot = baseDot;
       }
 
@@ -2117,7 +2133,7 @@ export function BundangMap({
           setSelectedBusKey(key);
           try { map.easeTo({ center: entry.coord, duration: 400 }); } catch { /* map disposed */ }
         });
-        rootEl.appendChild(badgeBtn);
+
       }
       entry.isSelected = isSelected;
       badgeBtn.setAttribute('data-bus-badge', '');
@@ -2127,8 +2143,6 @@ export function BundangMap({
       badgeBtn.replaceChildren();
       badgeBtn.type = 'button';
       badgeBtn.style.position = 'absolute';
-      badgeBtn.style.left = `${dx}px`;
-      badgeBtn.style.top = `${dy}px`;
       badgeBtn.style.transform = 'translate(-50%, -50%)';
       badgeBtn.style.minWidth = '0';
       badgeBtn.style.minHeight = '0';
@@ -2261,7 +2275,8 @@ export function BundangMap({
       pointerTip.style.display = speedLabel !== null ? 'none' : 'block';
       pointerTip.style.pointerEvents = 'none';
       badgeBtn.appendChild(pointerTip);
-
+      rootEl.replaceChildren(badgeBtn);
+      syncGeometry(entry);
     });
 
     // 목록에서 사라진 버스 마커 정리
@@ -2270,12 +2285,19 @@ export function BundangMap({
         try {
           entry.marker.remove();
         } catch {
-          // 무시
+          entry.rootEl.remove();
         }
         busMarkersRef.current.delete(key);
       }
     });
-  }, [safeViewMode, visibleBuses, selectedBusKey, currentZoom, retryCount]);
+    const syncCamera = () => {
+      for (const entry of busMarkersRef.current.values()) {
+        if (entry.lineEl) syncGeometry(entry);
+      }
+    };
+    map.on('move', syncCamera);
+    return () => { map.off('move', syncCamera); };
+  }, [safeViewMode, visibleBuses, selectedBusKey, currentZoom, retryCount, theme]);
 
   // Only rebuild at the zoom threshold, not on every zoom frame.
   const showSignals = currentZoom >= SIGNAL_MIN_ZOOM;

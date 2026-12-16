@@ -539,3 +539,25 @@ export function computeDeclutteredBusLayout(buses, options = {}) {
       isOffset: dx !== 0 || dy !== 0, clusterSize: 1, clusterIndex: 0 };
   });
 }
+
+// Project one snapshot for both the HTML badge and its dashed LineString.
+// A failed projection must never leave a displaced badge behind.
+export function busMarkerGeometry({ key, coord, dx, dy }, map) {
+  const centered = { realCoord: coord, displayCoord: coord, dx: 0, dy: 0, connector: null };
+  if ((!dx && !dy) || !Number.isFinite(dx) || !Number.isFinite(dy)) return centered;
+  try {
+    const origin = map.project(coord);
+    const end = map.unproject([origin.x + dx, origin.y + dy]);
+    const displayCoord = [end.lng, end.lat];
+    if (!isValidLngLat(...displayCoord) || (end.lng === coord[0] && end.lat === coord[1])) return centered;
+    const projected = map.project(displayCoord);
+    if (!(Math.hypot(projected.x - origin.x - dx, projected.y - origin.y - dy) < 0.5)) return centered;
+    return {
+      realCoord: coord, displayCoord, dx, dy,
+      connector: {
+        type: 'Feature', id: key, properties: { busKey: key },
+        geometry: { type: 'LineString', coordinates: [coord, displayCoord] },
+      },
+    };
+  } catch { return centered; }
+}

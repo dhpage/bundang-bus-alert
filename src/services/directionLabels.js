@@ -105,3 +105,9 @@ export function representativeDirectionFromRoutes(routes = [], stationId) {
   const best = [...groups.values()].sort((a, b) => a.rank - b.rank || a.deviation - b.deviation || b.count - a.count || a.name.localeCompare(b.name, 'ko'))[0];
   return best ? formatDirectionLabel(best.name) : '';
 }
+
+export function searchResultDirection(station) {
+  const verified = pickSanitized([station.directionLabel, station.nextStationName, station.directionText]);
+  // Older search caches may contain several terminal names.
+  return formatDirectionLabel(verified.split(/\s*(?:·|,|\/|↔|\|)\s*/)[0]);
+}

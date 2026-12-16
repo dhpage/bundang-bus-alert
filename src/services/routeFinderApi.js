@@ -88,6 +88,10 @@ export async function planTransitRoute({
       origin: data.origin || null,
       destination: data.destination || null,
       sortBy: data.sortBy || sortBy,
+      departAt: data.departAt || null,
+      serviceStatus: data.serviceStatus || null,
+      firstDeparture: data.firstDeparture || null,
+      taxiAlternative: data.taxiAlternative || null,
       candidates: Array.isArray(data.candidates) ? data.candidates : [],
     };
   } catch (error) {

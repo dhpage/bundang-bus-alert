@@ -20,9 +20,11 @@ import {
   sortRouteCandidates,
 } from '../../engine/routeFinder.js';
 import { TAXI_FARE_DISCLAIMER_KO } from '../../engine/taxiFare.js';
+import { formatRouteTime, NO_RUNNING_BUS_KO, SCHEDULE_UNAVAILABLE_KO } from '../../engine/routeTime.js';
 import { getSearchSuggestionChips, parseSearchQuery } from '../../engine/search.js';
 import { useRouteFavorites, buildRoutePlanId } from '../../hooks/useRouteFavorites.js';
 import { isNonStopStation, searchStations } from '../../services/gbisApi.js';
+import { planTransitRoute } from '../../services/routeFinderApi.js';
 import { formatStationDirection, getBusTypeTheme } from '../bus/busTheme.jsx';
 
 const SORT_TABS = [
@@ -44,11 +46,13 @@ function formatDurationMin(seconds) {
   return `${mins}분`;
 }
 
-function formatWaitLabel(waitSec, isRealtimeWait) {
+function formatWaitLabel(waitSec, isRealtimeWait, waitSource) {
   const num = Number(waitSec);
-  if (!Number.isFinite(num) || num <= 0) return '곧 도착';
+  if (!Number.isFinite(num)) return '';
+  const source = isRealtimeWait ? '실시간' : waitSource === 'TIMETABLE' ? '시간표 기준' : '예상';
+  if (num <= 0) return `${source} 곧 승차`;
   const mins = Math.max(1, Math.round(num / 60));
-  return isRealtimeWait ? `실시간 대기 약 ${mins}분` : `예상 대기 약 ${mins}분`;
+  return `${source} 대기 약 ${mins}분`;
 }
 
 function mergeStationCandidates(...lists) {
@@ -326,6 +330,8 @@ export function RouteFinderPanel({
   );
 
   const [sortBy, setSortBy] = useState(ROUTE_SORT_OPTIONS.FASTEST);
+  const [timeMode, setTimeMode] = useState('NOW');
+  const [specifiedTime, setSpecifiedTime] = useState('');
   const [passengerType, setPassengerType] = useState('ADULT');
   const [candidates, setCandidates] = useState([]);
   const [internalSelectedId, setInternalSelectedId] = useState(null);
@@ -333,6 +339,7 @@ export function RouteFinderPanel({
   const [isLocating, setIsLocating] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [planError, setPlanError] = useState(false);
+  const [planDetails, setPlanDetails] = useState(null);
 
   const planSeqRef = useRef(0);
   const activeSelectedId = selectedCandidateId ?? internalSelectedId;
@@ -363,37 +370,27 @@ export function RouteFinderPanel({
       setPlanError(false);
 
       try {
-        let rawList = [];
-        let failed = false;
-
-        if (typeof onPlanRoute === 'function') {
-          try {
-            const res = await onPlanRoute({
-              origin: nextOrigin,
-              destination: nextDestination,
-              sortBy: nextSortBy,
-              departAt: new Date().toISOString(),
-            });
-            rawList = Array.isArray(res?.candidates)
-              ? res.candidates
-              : Array.isArray(res?.data?.candidates)
-                ? res.data.candidates
-                : Array.isArray(res)
-                  ? res
-                  : [];
-            failed = res?.ok === false || Boolean(res?.isFallback ?? res?.data?.isFallback);
-            if (failed) rawList = [];
-          } catch {
-            failed = true;
-          }
-        } else {
-          failed = true;
+        const request = onPlanRoute || planTransitRoute;
+        let res;
+        try {
+          res = await request({
+            origin: nextOrigin,
+            destination: nextDestination,
+            sortBy: nextSortBy,
+            departAt: timeMode === 'SPECIFIED' ? `${specifiedTime}+09:00` : null,
+          });
+        } catch {
+          res = { ok: false };
         }
+        const details = res?.data || res;
+        const failed = res?.ok === false || Boolean(details?.isFallback);
+        const rawList = failed ? [] : Array.isArray(details?.candidates) ? details.candidates : Array.isArray(res) ? res : [];
 
         if (seq !== planSeqRef.current) return;
         const sorted = sortRouteCandidates(rawList, nextSortBy);
         setCandidates(sorted);
         setPlanError(failed);
+        setPlanDetails(failed ? null : details);
 
         if (sorted.length > 0) {
           setInternalSelectedId(sorted[0].id);
@@ -408,19 +405,20 @@ export function RouteFinderPanel({
         }
       }
     },
-    [onPlanRoute, onSelectCandidate, sortBy]
+    [onPlanRoute, onSelectCandidate, sortBy, specifiedTime, timeMode]
   );
 
   useEffect(() => {
-    if (origin && destination) {
+    if (origin && destination && (timeMode === 'NOW' || specifiedTime)) {
       runPlanSearch(origin, destination, sortBy);
     } else {
       onSelectCandidate?.(null);
       setCandidates([]);
+      setPlanDetails(null);
       setIsPlanning(false);
     }
     return () => { planSeqRef.current += 1; };
-  }, [origin, destination, runPlanSearch, sortBy, onSelectCandidate]);
+  }, [origin, destination, runPlanSearch, sortBy, onSelectCandidate, specifiedTime, timeMode]);
 
   const sortedCandidates = useMemo(
     () => sortRouteCandidates(candidates, sortBy),
@@ -715,6 +713,25 @@ export function RouteFinderPanel({
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="출발 시각 기준" className="inline-flex rounded-xl bg-slate-100 p-0.5">
+          {[['NOW', '현재 시각'], ['SPECIFIED', '시간 지정']].map(([mode, label]) => (
+            <button key={mode} type="button" aria-pressed={timeMode === mode} onClick={() => setTimeMode(mode)}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold ${timeMode === mode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {timeMode === 'SPECIFIED' && (
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600">
+            한국 시간
+            <input type="datetime-local" aria-label="출발 시각 (한국 시간)" value={specifiedTime}
+              onChange={(event) => setSpecifiedTime(event.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-900" />
+          </label>
+        )}
+      </div>
+
       {/* 정렬 탭 & 성인/청소년 요금 토글 */}
       <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
         <div role="tablist" aria-label="경로 정렬 기준" className="inline-flex rounded-xl bg-slate-100 p-0.5">
@@ -779,17 +796,33 @@ export function RouteFinderPanel({
           <Loader2 className="w-4 h-4 animate-spin text-emerald-600" aria-hidden="true" />
           <span>최적 버스 경로와 택시비 비교를 계산하고 있습니다...</span>
         </div>
+      ) : origin && destination && timeMode === 'SPECIFIED' && !specifiedTime ? (
+        <p role="status" className="text-xs text-slate-600">출발 날짜와 시각을 선택해 주세요.</p>
       ) : origin && destination && sortedCandidates.length === 0 ? (
-        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-center space-y-1">
+        <div data-service-status={planDetails?.serviceStatus || undefined} role="status"
+          className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 text-center space-y-1">
           <p className="text-xs font-semibold text-slate-700">
-            {planError ? '실제 버스 경로를 검증할 수 없습니다. 잠시 후 다시 시도해 주세요.' : '선택한 출발지와 도착지를 잇는 직통·1회 환승 경로를 찾지 못했습니다.'}
+            {planDetails?.serviceStatus === 'OUT_OF_SERVICE' ? NO_RUNNING_BUS_KO
+              : planDetails?.serviceStatus === 'SCHEDULE_UNAVAILABLE' ? SCHEDULE_UNAVAILABLE_KO
+                : planError ? '실제 버스 경로를 검증할 수 없습니다. 잠시 후 다시 시도해 주세요.'
+                  : '선택한 출발지와 도착지를 잇는 직통·1회 환승 경로를 찾지 못했습니다.'}
           </p>
-          <p className="text-[11px] text-slate-500">
-            인접한 큰 역 정류장(예: 야탑역, 서현역, 판교역, 정자역)으로 바꿔 다시 검색해 보세요.
-          </p>
+          {planDetails?.firstDeparture && (
+            <div aria-label="가장 빠른 첫차" className="text-xs text-slate-700">
+              <p>가장 빠른 첫차 {formatRouteTime(planDetails.firstDeparture.boardingAt)} · {planDetails.firstDeparture.routeName}번 · {planDetails.firstDeparture.stationName}</p>
+            </div>
+          )}
+          {planDetails?.taxiAlternative && (
+            <div aria-label="택시 대안" className="space-y-1 text-xs text-slate-700">
+              <p>택시 예상 약 {planDetails.taxiAlternative.estimatedTaxiFareKrw.toLocaleString('ko-KR')}원 · 약 {planDetails.taxiAlternative.estimatedTaxiDurationMin}분
+                {planDetails.taxiAlternative.isLateNight ? ' · 심야 30% 할증 반영' : ''}
+              </p>
+              <p className="text-[10px] text-slate-500">{planDetails.taxiAlternative.disclaimerKo}</p>
+            </div>
+          )}
         </div>
       ) : sortedCandidates.length > 0 ? (
-        <div className="space-y-2.5">
+        <div data-service-status={planDetails?.serviceStatus || undefined} className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
             <span>추천 경로 {sortedCandidates.length}건 (카드를 누르면 지도에 표시됩니다)</span>
 
@@ -938,9 +971,12 @@ export function RouteFinderPanel({
                       <p className="text-[11px] text-slate-500">
                         {candidate.totalStops}정거장
                         {firstBusLeg
-                          ? ` · ${formatWaitLabel(firstBusLeg.waitSec, firstBusLeg.isRealtimeWait)}`
+                          ? ` · ${formatWaitLabel(firstBusLeg.waitSec, firstBusLeg.isRealtimeWait, firstBusLeg.waitSource)}`
                           : ''}
                       </p>
+                      {candidate.estimatedArrivalAt && (
+                        <p className="text-[11px] font-semibold text-slate-600">예상 도착 {formatRouteTime(candidate.estimatedArrivalAt)}</p>
+                      )}
                     </div>
                   </div>
 
@@ -978,6 +1014,9 @@ export function RouteFinderPanel({
                             {leg.alightStation?.stationName}
                           </span>
                           <span className="text-slate-500">({leg.stopCount}정거장)</span>
+                          {legIdx > (candidate.legs || []).indexOf(firstBusLeg) && leg.waitSource && (
+                            <span className="text-slate-500">{formatWaitLabel(leg.waitSec, leg.isRealtimeWait, leg.waitSource)}</span>
+                          )}
                         </span>
                       );
                     })}

@@ -1,6 +1,6 @@
 # API Inventory & Environment Variable Specification
 
-본 문서는 **분당 버스 알리미** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
+본 문서는 **분당 버스 알리미 v4.7 Dev (4.7.0)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
 
 ---
 
@@ -45,9 +45,9 @@
 | `route-plan` *(v4.2 Wave 2)* | 출발지·도착지(정류장 ID·이름·좌표)와 정렬 기준(`FASTEST` / `MIN_TRANSFER` / `LOWEST_FARE`)을 받아 GBIS 실시간 도착 보강 및 성남·분당 핵심 노선 그래프 폴백으로 **직통 및 1회 환승 경로(`candidates[]`)**와 성남시 중형택시 요금 비교(`taxiComparison`)를 `StandardEnvelope`로 반환합니다. |
 | `ai-assistant` *(v4.4 보강)* | 자연어 교통 질문(`query`)과 앱 컨텍스트(`selectedStation`, `selectedRoute`, `arrivals`, `routeCandidates`, `activeRoutePlan`, `userLocation`, `mapCenter`, `departAt`)를 받아 `netlify/functions/_lib/` 서버 직접 호출 및 상·하행 다중 후보 정류장 탐색으로 4대 질문 의도(빠른 경로·택시 vs 버스 비교·곧 도착 버스 추천·직통/환승 안내)를 검증합니다. `answerKo`, `highlights`, `intentType`, `basisLabelKo`, `summaryBadges`, `comparison`, `recommendedRoute`, `fastestArrivals`, `suggestedPrompts`, `actions`를 반환하며 `GEMINI_API_KEY` 미설정·호출 실패 시 `LOCAL_SMART`로 자동 폴백합니다. |
 
-GBIS 검색·주변 원본에는 방향 필드가 없을 수 있습니다. 원본 필드가 있으면 `'차고지대기(미정차)'`, `'배차대기'`, `'가상정류소(경유)'` 등 비정상·미정차 문구를 공용 정제 헬퍼(`directionLabels.js`)로 제거한 뒤 우선 사용하고, 없으면 정류장별 경유 노선의 행선지 빈도로 대표 방면을 두 곳까지 표시합니다. 경유 노선이 3개 이하이고 신뢰할 수 있는 모든 방문이 같은 다음 정류장을 가리킬 때만 경유 목록에서 `nextStationName`을 보완합니다. 도착 응답(`gbis-arrival`)과 노선 경유 목록(`gbis-route`)에도 동일한 비정상 방면 정제가 적용됩니다. 미확인 필드는 빈 문자열입니다. 방면은 노선별 다음 정차장과 다를 수 있습니다.
+GBIS 응답에 방향이 없으면 신뢰할 수 있는 경유 순서와 좌표로 직진 우선 대표 방면 한 곳을 계산합니다. 근거가 없으면 확인하지 못한 방향으로 표시합니다.
 
-한 요청에서 최대 12개 정류장의 경유 노선을 조회하고 이 중 최대 4개 정류장의 경유 순서를 상세 확인합니다. 보완 작업은 최대 1.8초만 기다립니다. 일부 외부 요청이 실패해도 기본 검색 목록은 반환합니다. 검색어 해석과 자모 비교는 브라우저에서 실행되며 별도 AI API 키가 필요하지 않습니다.
+방향 조회의 동시성 제한과 캐싱은 아래 v4.7 규격을 따릅니다. 검색어 해석과 자모 비교는 브라우저에서 실행됩니다.
 
 #### 2) 서울특별시 교통정보과 (TOPIS / 서울 버스) — 3개 (분당↔서울 광역·간선 환승 연계)
 | No. | 구분 | API 역할 | 주요 활용 데이터 | 정규화 타깃 규격 |
@@ -149,3 +149,35 @@ VITE_API_BASE_URL=
 | 공식 보완 (`_lib/gbisPublic.js`) | 공공데이터포털 노선·정류장 API가 일일 한도 초과(`code 22`) 또는 오류를 반환할 때 서버 전용으로 경기버스정보 공식 엔드포인트(`schBusAPI.action`)를 조회해 노선 시간표·경유 정류장을 보완합니다. `DATA_GO_KR_API_KEY`는 외부로 전달하지 않습니다. |
 | 장기 캐싱 및 중복 제거 | 노선 메타데이터(`ROUTE_META_CACHE_TTL_MS`)를 3시간 인메모리 캐시하고 동시 요청 중복 제거(`pendingRouteBundles`)로 한도 재소진을 방지합니다. 일시 조회 실패 번들은 캐시하지 않습니다. |
 | 시간표 상태 스키마 | `arrival.schedule.status`는 `available`(`source`: `fixed` / `interval_estimated` / `official_fallback`), `quota_or_fetch_failed`(재시도 가능 조회 지연), `unavailable_upstream`(원본 운행 정보 미등록) 3가지로 구분하며 모든 응답에 `_lib/cors.js` 헤더를 유지합니다. |
+
+## v4.7 Dev · 4.7.0
+
+### 경로와 정류장
+
+| 호출 | v4.7 계약 |
+| --- | --- |
+| `route-plan` GET·POST | `departAt`은 선택적 ISO 날짜·시각입니다. 시간대 생략 시 KST, 값 생략 시 현재 시각을 사용합니다. 잘못된 날짜는 400입니다. |
+| `route-plan` 결과 | `serviceStatus`는 AVAILABLE, OUT_OF_SERVICE, SCHEDULE_UNAVAILABLE, NO_ROUTE 중 하나입니다. 후보마다 `estimatedArrivalAt`, 버스 구간마다 `boardingAt`, `waitSec`, `waitSource`(REALTIME 또는 TIMETABLE)를 반환합니다. 종료 후에는 가능한 경우 `firstDeparture`와 `taxiAlternative`를 제공합니다. |
+| `ai-assistant` | 경로 의도에 대한 기준 시각을 해석해 같은 검증 도구에 전달합니다. 실시간 조회는 출발 후보 4곳과 환승 후보 4곳까지이며, 같은 정류장 반복 방문은 순번으로 구분합니다. |
+| `gbis-station` GET | 자동완성은 `directions=none`, 제출 검색은 `directions=results`입니다. 제출 결과를 12개 단위로 나눠 경유 목록은 최대 4곳, 노선 상세는 최대 3개씩 동시에 조회합니다. 기본 조회는 4곳만 보완합니다. 1.8초 한도 안에서 검증된 경유 목록과 원본 필드를 사용합니다. |
+| GBIS 공식 보완 | 공공 API가 일시적으로 제한되면 기존 GBIS 공식 검색·경유·운행 정보로 보완합니다. 공개 조회에 인증키를 보내지 않으며 방향 보완 캐시에는 노선 ID와 정적 정류장 정보만 둡니다. |
+
+### 공지사항
+
+`/.netlify/functions/notices`는 웹과 Capacitor에서 `buildFunctionUrl`로 호출합니다. 모든 응답에 공통 CORS와 `Cache-Control: no-store`를 적용합니다. 성공 데이터는 `data.notices[]`입니다.
+
+| 메서드 | 인증 및 본문 |
+| --- | --- |
+| GET | 공개 목록을 고정 우선, 같은 그룹은 최신 등록 순으로 반환합니다. |
+| POST | 관리자가 `tag`(1~40자), `title`(1~120자), `content`(1~5000자), `pinned`(선택, 불리언)를 전송합니다. |
+| PUT·PATCH | ID와 전체 내용 또는 바뀐 필드만 보냅니다. |
+| DELETE | 삭제 대상 ID를 본문 또는 쿼리의 `id`로 전달합니다. |
+| OPTIONS | 허용 출처에 Authorization, Content-Type 헤더와 사용 가능한 메서드를 안내합니다. |
+
+쓰기는 `feedback-admin` 로그인으로 발급한 12시간 HMAC Bearer 토큰을 `_lib/adminAuth.js`에서 검증합니다. 인증 실패 401, 잘못된 입력 400, 없는 ID 404, 저장소 오류 503을 반환합니다. 비밀값은 Netlify Functions 환경에만 둡니다. Capacitor의 공개 `VITE_API_BASE_URL` 설정을 그대로 사용합니다.
+
+`_lib/blobStore.js`에서 Functions v1 연결과 읽기 일관성을 피드백과 공유합니다. `bundang-bus-notices`의 `notices-v1.json`에 최초 접근할 때만 v4.7부터 v0.1까지 기본 공지를 저장합니다. 빈 배열은 유효한 목록입니다. ETag 조건부 쓰기로 동시 변경을 보호하고 로컬 독립 실행에서는 임시 디렉터리에 잠금과 파일 교체를 적용합니다. 운영 연결 실패 시 파일로 우회하지 않습니다.
+
+### 교통 가계부
+
+외부 결제 API를 호출하지 않습니다. [경기도 G-Bus 요금표](https://web1.gg.go.kr/contents/contents.do?ciIdx=629&menuId=2344)와 [성남시 마을버스 요금 안내](https://www.newsis.com/view/NISX20251014_0003361522)를 기준으로 `src/engine/fareLedger.js`에 성인·청소년·어린이 카드 요금을 분리했습니다. [수도권 통합요금제 안내](https://web1.gg.go.kr/contents/contents.do?ciIdx=1226&menuId=2989)에 따라 같은 노선 재승차를 제외하고 30분 이내, 야간 21시~다음 날 7시에는 60분 이내 최대 4회 환승을 계산합니다. 높은 기본요금의 차액과 10km 또는 30km를 초과한 누적 거리 5km당 할증을 반영합니다. 시내 단독 승차는 거리비례로 추정하며 노선별 단일요금, 조조 할인이나 별도 할인에 따른 차이는 개별 금액으로 수정합니다.

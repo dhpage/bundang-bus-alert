@@ -1,7 +1,8 @@
 import { withCors } from './_lib/cors.js';
-import { searchPublicStations } from './_lib/gbisPublic.js';
+import { searchPublicStations, getPublicStationBundle, getPublicRouteBundle } from './_lib/gbisPublic.js';
 import {
   DEFAULT_CACHE_TTL_MS,
+  registerCacheClearHook,
   ROUTE_META_CACHE_TTL_MS,
   errorEnvelope,
   fetchGbisOperation,
@@ -10,69 +11,111 @@ import {
   okEnvelope,
   toKstIsoString,
 } from './_lib/gbisClient.js';
-import { cleanStr, getRouteMetadataBundle, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
+import { cleanStr, getRouteMetadataBundle, normalizeRouteStations, normalizeStationList, shouldExcludeNonStopStation } from './_lib/normalizers.js';
 import { isSeongnamStation } from './_lib/seongnamCarriers.js';
-import { representativeDirectionFromRoutes, sanitizeNextStationName } from '../../src/services/directionLabels.js';
+import { formatDirectionLabel, representativeDirectionFromRoutes, sanitizeNextStationName } from '../../src/services/directionLabels.js';
 
-// Limit optional enrichment so a broad nearby search cannot trigger unbounded GBIS calls.
-async function enrichStationDirections(stations, deps) {
-  const targets = stations.slice(0, 12);
-  for (const station of stations) { station.directionLabel = ''; station.directionText = ''; station.nextStationName = ''; }
-  const detailCandidates = [];
+// Public station results contain live arrivals too. Cache only immutable route IDs
+// and ordered stops here, never the vehicle data.
+const directionCache = new Map();
+registerCacheClearHook(() => directionCache.clear());
+function cachedPublic(key, load) {
+  const previous = directionCache.get(key);
+  if (previous?.until > Date.now()) return previous.value;
+  if (directionCache.size >= 500) directionCache.delete(directionCache.keys().next().value);
+  const value = load().catch(error => {
+    if (directionCache.get(key)?.value === value) directionCache.delete(key);
+    throw error;
+  });
+  directionCache.set(key, { value, until: Date.now() + ROUTE_META_CACHE_TTL_MS });
+  return value;
+}
+
+async function enrichStationDirections(stations, deps, { publicSource = false, submitted = false } = {}) {
+  // Limit both levels of fan-out. Shared routes are requested once per batch.
   let expired = false;
-  async function processVia(station) {
-    try {
-      const fetchVia = (operation) => fetchGbisOperation({
-        servicePath: 'busstationservice/v2', operation, params: { stationId: station.stationId },
+  async function pool(items, size, task) {
+    let index = 0;
+    async function worker() {
+      while (!expired && index < items.length) {
+        try { await task(items[index++]); } catch { /* Preserve verified fields on a partial outage. */ }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  }
+  const targets = stations.filter(station => !station.isNonStopException);
+  const details = new Map();
+  const bundles = new Map();
+  const publicOptions = { fetchImpl: deps.publicFetchImpl, timeoutMs: 1600 };
+  const canUsePublic = Boolean(deps.publicFetchImpl || deps.allowPublicFallback || !deps.fetchImpl);
+  async function via(station) {
+    const id = station.stationId;
+    let publicOnly = publicSource;
+    let routes;
+    if (!publicOnly) {
+      const lookup = operation => fetchGbisOperation({
+        servicePath: 'busstationservice/v2', operation, params: { stationId: id },
         listKey: ['busRouteList', 'busStationViaRouteList'], cacheTtlMs: ROUTE_META_CACHE_TTL_MS, ...deps,
       });
-      const via = await fetchVia('getBusStationViaRouteListv2')
-        .catch((error) => expired || (error?.code === 'GATEWAY_ERROR' && String(error.upstreamCode) === '22')
-          ? { items: [] } : fetchVia('getBusStationRouteListv2'));
-      if (expired) return;
-      const routeIds = [...new Set(via.items.map((item) => cleanStr(item.routeId)).filter(Boolean))];
-      if (routeIds.length) detailCandidates.push({ station, routeIds });
-    } catch {
-      // Direction is optional; leave unknown values empty on upstream failure.
-    }
-  }
-  async function processDetail({ station, routeIds }) {
-    try {
-      const bundles = await Promise.all(routeIds.map((id) => getRouteMetadataBundle(id, deps).catch(() => null)));
-      if (expired || bundles.some((bundle) => !bundle)) return;
-      if (bundles.some((bundle) => !(bundle.stations || []).some((stop) => stop.stationId === station.stationId))) return;
-      const visits = bundles.flatMap((bundle) => (bundle.stations || []).filter((stop) => stop.stationId === station.stationId));
-      if (!visits.length || visits.some((stop) => !stop.hasReliableStationSequence)) return;
-      const names = [...new Set(visits.map((stop) => sanitizeNextStationName(stop.nextStationName)).filter(Boolean))];
-      // A terminal or repeated visit with no next stop makes the direction ambiguous.
-      if (names.length === 1 && visits.every((stop) => sanitizeNextStationName(stop.nextStationName))) {
-        station.nextStationName ||= names[0];
+      try {
+        const response = await lookup('getBusStationViaRouteListv2').catch(error => {
+          if (expired || String(error.upstreamCode) === '22') throw error;
+          return lookup('getBusStationRouteListv2');
+        });
+        routes = response.items;
+      } catch (error) {
+        if (expired || !canUsePublic || error.code === 'MISSING_API_KEY') return;
+        publicOnly = true;
       }
-      station.directionLabel = representativeDirectionFromRoutes(bundles, station.stationId);
-      station.directionText = station.directionLabel;
-    } catch {
-      // Direction is optional; leave unknown values empty on upstream failure.
     }
+    const ids = rows => [...new Set(rows.map(row => cleanStr(row.routeId)).filter(Boolean))];
+    const routeIds = publicOnly ? await cachedPublic('stop:' + id,
+      async () => ids((await getPublicStationBundle(id, publicOptions)).viaItems)) : ids(routes);
+    if (!expired && routeIds.length) details.set(station, { routeIds, publicOnly });
   }
-  async function runBounded(items, concurrency, fn) {
-    let cursor = 0;
-    async function worker() {
-      while (!expired && cursor < items.length) await fn(items[cursor++]);
+  async function loadDetails(batch) {
+    await pool(batch, 4, via);
+    if (expired) return;
+    const jobs = new Map();
+    // Interleave stations so a busy transfer hub does not monopolize the budget.
+    for (const station of batch) {
+      const detail = details.get(station);
+      if (!detail) continue;
+      detail.routeIds.forEach((id, order) => {
+        if (!bundles.has(id) && (!jobs.has(id) || jobs.get(id).order > order)) {
+          jobs.set(id, { id, order, publicOnly: detail.publicOnly });
+        }
+      });
     }
-    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+    await pool([...jobs.values()].sort((a, b) => a.order - b.order), 3, async ({ id, publicOnly }) => {
+      const bundle = publicOnly ? await cachedPublic('route:' + id, async () => {
+        const result = await getPublicRouteBundle(id, publicOptions);
+        return { stations: normalizeRouteStations(result.rawStations) };
+      }) : await getRouteMetadataBundle(id, deps);
+      if (!expired && bundle?.stations) bundles.set(id, bundle);
+    });
   }
-  const work = (async () => {
-    await runBounded(targets, 9, processVia);
-    if (!expired) await runBounded(detailCandidates.slice(0, 4), 2, processDetail);
-  })();
+  async function work() {
+    const limit = submitted ? targets.length : Math.min(4, targets.length);
+    for (let i = 0; i < limit && !expired; i += 12) await loadDetails(targets.slice(i, Math.min(i + 12, limit)));
+  }
   let timer;
-  try {
-    await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, 1800); })]);
-  } finally {
-    expired = true;
-    clearTimeout(timer);
-  }
-  return stations.map((station) => ({ ...station }));
+  try { await Promise.race([work(), new Promise(resolve => { timer = setTimeout(resolve, 1800); })]); }
+  finally { expired = true; clearTimeout(timer); }
+  return stations.map(station => {
+    const ids = details.get(station)?.routeIds;
+    if (!ids) return station;
+    const relevant = ids.map(id => bundles.get(id)).filter(bundle =>
+      bundle?.stations.some(stop => stop.stationId === station.stationId && stop.hasReliableStationSequence));
+    const visits = relevant.flatMap(bundle => bundle.stations.filter(stop => stop.stationId === station.stationId));
+    const names = new Set(visits.map(stop => sanitizeNextStationName(stop.nextStationName)));
+    const common = relevant.length === ids.length && names.size === 1 && visits.every(stop => stop.hasReliableStationSequence)
+      ? [...names][0] : '';
+    const nextStationName = common || station.nextStationName;
+    const directionLabel = representativeDirectionFromRoutes(relevant, station.stationId) ||
+      formatDirectionLabel(nextStationName) || station.directionLabel;
+    return { ...station, nextStationName, directionLabel, directionText: directionLabel };
+  });
 }
 
 function parseOptionalCoord(value) {
@@ -196,9 +239,11 @@ async function executeGbisStationCore(event, deps = {}) {
         );
 
     const sorted = sortStationSearchResults(filtered, keyword);
-    const stations = searchRes.publicSource
-      ? sorted.map((station) => ({ ...station, metadataProvider: 'GBIS_PUBLIC' }))
-      : await enrichStationDirections(sorted, deps);
+    const rows = searchRes.publicSource
+      ? sorted.map(station => ({ ...station, metadataProvider: 'GBIS_PUBLIC' })) : sorted;
+    const stations = query.directions === 'none' ? rows : await enrichStationDirections(rows, deps, {
+      publicSource: !!searchRes.publicSource, submitted: query.directions === 'results',
+    });
 
     return jsonResponse(
       200,

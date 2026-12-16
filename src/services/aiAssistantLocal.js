@@ -1,3 +1,10 @@
+import {
+  formatRouteTime,
+  NO_RUNNING_BUS_KO,
+  SCHEDULE_UNAVAILABLE_KO,
+  toRouteKstIso,
+} from '../engine/routeTime.js';
+
 // Only server-verified route plans and GBIS arrivals may be used as evidence.
 export const LOCAL_SMART_MODE_NOTICE_KO = '실제 버스 경로 확인 결과';
 
@@ -166,9 +173,23 @@ function resolveContextCurrentOrigin(context = {}) {
 /**
  * Parses natural language query and client context into a structured transit intent.
  */
-export function parseAssistantRouteIntent(query = '', context = {}) {
-  const q = String(query || '').trim().replace(/\s+/g, ' ');
-  const departAt = cleanStr(context?.departAt) || null;
+export function parseAssistantRouteIntent(query = '', context = {}, nowMs = Date.now()) {
+  const queryText = String(query || '').trim().replace(/\s+/g, ' ');
+  const isoTime = queryText.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?/i);
+  const koreanTime = queryText.match(/(?:(오늘|내일|모레)\s*)?(?:(오전|오후|새벽|아침|저녁|밤)\s*)?(\d{1,2})\s*시(?!간)\s*(?:(\d{1,2})\s*분|(반))?(?:\s*에)?/);
+  let departAt = cleanStr(context?.departAt) || isoTime?.[0] || null;
+  if (!departAt && koreanTime) {
+    const [, relativeDay, period, hourText, minuteText, half] = koreanTime;
+    let hour = Number(hourText);
+    if (period === '오전' && hour === 12) hour = 0;
+    if (['오후', '저녁', '밤'].includes(period) && hour >= 1 && hour <= 11) hour += 12;
+    const minute = half ? 30 : Number(minuteText || 0);
+    const delta = relativeDay === '모레' ? 2 : relativeDay === '내일' ? 1 : 0;
+    const date = toRouteKstIso(nowMs + delta * 86400000).slice(0, 10);
+    departAt = `${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+09:00`;
+  }
+  const matchedTime = isoTime?.[0] || koreanTime?.[0];
+  const q = (matchedTime ? queryText.replace(matchedTime, ' ') : queryText).replace(/\s+/g, ' ').trim();
   const wantsTaxiComparison = TAXI_INTENT_RE.test(q);
   const directOnly = /직통|한\s*번에\s*가는|환승\s*없이/.test(q);
   const isArrivalCandidate = ARRIVAL_INTENT_RE.test(q);
@@ -542,6 +563,10 @@ export function buildAiGroundingBundle({
     originName: plan?.origin?.name || intent?.origin?.stationName || '',
     destName: plan?.destination?.name || intent?.destination?.stationName || '',
     routeCandidates: orderedCandidates,
+    departAt: plan?.departAt || null,
+    serviceStatus: plan?.serviceStatus || null,
+    firstDeparture: plan?.firstDeparture || null,
+    taxiAlternative: plan?.taxiAlternative || null,
     directCandidates,
     recommendedRoute,
     fastestArrivals: Array.isArray(fastestArrivals) ? fastestArrivals : [],
@@ -564,6 +589,18 @@ export function buildLocalSmartAnswerKo(bundle) {
 
   if (bundle.failureCode === 'UPSTREAM_ERROR') {
     return '일시적인 경기도 버스정보(GBIS) 응답 지연으로 실시간 경로를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+
+  if (bundle.failureCode === 'INVALID_DEPARTURE_TIME') {
+    return '출발 날짜와 시각을 확인해 주세요.';
+  }
+  if (bundle.serviceStatus === 'SCHEDULE_UNAVAILABLE') return SCHEDULE_UNAVAILABLE_KO;
+  if (bundle.serviceStatus === 'OUT_OF_SERVICE') {
+    const first = bundle.firstDeparture;
+    const taxi = bundle.taxiAlternative;
+    const firstText = first ? ` 가장 빠른 첫차는 ${formatRouteTime(first.boardingAt)} ${first.stationName}의 ${first.routeName}번입니다.` : '';
+    const taxiText = taxi ? ` 택시 예상 요금은 약 ${taxi.estimatedTaxiFareKrw.toLocaleString('ko-KR')}원(약 ${taxi.estimatedTaxiDurationMin}분)입니다.${taxi.isLateNight ? ' 심야 30% 할증을 반영했습니다.' : ''}` : '';
+    return `${NO_RUNNING_BUS_KO}.${firstText}${taxiText}`;
   }
 
   if (bundle.intentType === 'TAXI_VS_BUS' && !bundle.recommendedRoute && !bundle.failureCode) {
@@ -605,7 +642,6 @@ export function buildLocalSmartAnswerKo(bundle) {
   }
 
   const legs = route.legs.filter((leg) => leg.mode === 'BUS');
-  const firstLeg = legs[0];
   const legText = legs
     .map((leg) => `${leg.routeName}번 (${leg.boardStation?.stationName} → ${leg.alightStation?.stationName})`)
     .join(' → ');
@@ -633,11 +669,13 @@ export function buildLocalSmartAnswerKo(bundle) {
     }
   }
 
-  let waitText = '';
-  if (firstLeg?.isRealtimeWait && Number.isFinite(firstLeg.waitSec)) {
-    const waitMin = Math.max(1, Math.ceil(firstLeg.waitSec / 60));
-    waitText = ` 첫 버스는 약 ${waitMin}분 후 도착 예정이며,`;
-  }
+  const waitText = legs.filter((leg) => leg.waitSource && Number.isFinite(leg.waitSec)).map((leg, index) => {
+    const waitMin = Math.ceil(leg.waitSec / 60);
+    const source = leg.isRealtimeWait ? '실시간' : '시간표 기준';
+    const stop = index === 0 && route.totalWalkSec > 0 ? '승차 정류장 도착 후 ' : '';
+    return `${leg.routeName}번 ${source} ${stop}${waitMin > 0 ? `약 ${waitMin}분 대기` : '곧 승차'}`;
+  }).join(', ');
+  const arrivalText = route.estimatedArrivalAt ? ` 예상 도착은 ${formatRouteTime(route.estimatedArrivalAt)}입니다.` : '';
 
   let taxiText = '';
   if (taxi) {
@@ -653,7 +691,7 @@ export function buildLocalSmartAnswerKo(bundle) {
     }
   }
 
-  return `${prefixParts.join(' ')} ${legText}${directExtra}.${waitText} 예상 소요 시간은 약 ${route.totalDurationMin}분입니다.${taxiText}`;
+  return `${prefixParts.join(' ')} ${legText}${directExtra}.${waitText ? ` ${waitText}.` : ''} 예상 소요 시간은 약 ${route.totalDurationMin}분입니다.${arrivalText}${taxiText}`;
 }
 
 export function buildLocalAiAssistantPayload({ query = '', isNetworkFallback = false } = {}) {

@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { normalizeArrivals, normalizeRouteStations } from '../netlify/functions/_lib/normalizers.js';
@@ -11,30 +13,59 @@ import { executeFeedbackRoom } from '../netlify/functions/feedback-room.js';
 import { executeFeedbackTyping, executeFeedbackAdmin } from '../netlify/functions/feedback-typing.js';
 import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
+import { executeNotices } from '../netlify/functions/notices.js';
 
-import { gbisFixture, firstStops, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
+import { gbisFixture, firstStops, lines, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
+
+const WEEKDAY_MORNING = '2026-12-16T10:00:00+09:00';
+
+function browserRouteFixture() {
+  const scheduledLines = lines.map(line => ({
+    ...line,
+    upFirstTime: line.routeName === '704' ? '05:15' : '05:20',
+    upLastTime: '22:50', downFirstTime: '05:20', downLastTime: '22:50',
+    peekAlloc: 12, nPeekAlloc: 15,
+  }));
+  const fixture = gbisFixture(scheduledLines);
+  return {
+    ...fixture,
+    now: WEEKDAY_MORNING,
+    async fetchImpl(input) {
+      const response = await fixture.fetchImpl(input);
+      if (!new URL(input).pathname.endsWith('/getBusArrivalListv2')) return response;
+      const body = await response.json();
+      // 704 runs on a timetable. The other lines have two observed arrivals,
+      // so a transfer can still be available after their first bus has passed.
+      body.msgBody.busArrivalList = body.msgBody.busArrivalList
+        .filter(arrival => arrival.routeName !== '704')
+        .map(arrival => ({ ...arrival, predictTime2: 35, locationNo2: 9 }));
+      return Response.json(body);
+    },
+  };
+}
 
 const endpoints = {
   'feedback-room': executeFeedbackRoom,
   'feedback-typing': executeFeedbackTyping,
   'feedback-admin': executeFeedbackAdmin,
-  'route-plan': (event) => executeRoutePlan(event, gbisFixture()),
-  'ai-assistant': (event) => executeAiAssistant(event, gbisFixture()),
+  notices: (event, { directory, adminPassword }) => executeNotices(event, { directory, adminPassword }),
+  'route-plan': (event) => executeRoutePlan(event, browserRouteFixture()),
+  'ai-assistant': (event) => executeAiAssistant(event, browserRouteFixture()),
 };
 
 test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 정적 리소스를 사용한다', async () => {
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.6.0');
+  assert.equal(pkg.version, '4.7.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.6 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.6 Dev/);
+    assert.match(html, /<title>.*v4\.7 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.7 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -155,9 +186,86 @@ async function fits(page) {
   assert.ok(overflow <= 1, '가로 넘침 ' + overflow + 'px, 너비 ' + page.viewportSize().width);
 }
 
+async function openYatapMigeumPlan(page) {
+  await page.getByLabel('경로 찾기 모드 열기').click();
+  const region = page.getByRole('region', { name: '경로 찾기 및 택시비 비교' });
+  for (const [field, text] of [['출발지', '야탑역'], ['도착지', '미금역']]) {
+    await region.getByLabel(field + ' 정류장 또는 장소 검색').fill(text);
+    await region.getByRole('region', { name: field + ' 정류장 검색 결과' }).getByRole('button').first().click();
+  }
+  return region;
+}
+
+const routeTransfer = region => region.getByRole('list', { name: '추천 경로 목록' })
+  .getByRole('listitem').filter({ hasText: /703.*704/ });
+
+const routePlanResponse = response => response.url().endsWith('/route-plan') && response.request().method() === 'POST';
+
+test('주간 2구간 운행과 실시간·시간표 대기, 심야 마지막 운행 이후 첫차와 택시비', { timeout: 65000 }, async t => {
+  const server = await preview({
+    plugins: [testFunctions({ store: createMemoryFeedbackStore(), adminPassword: randomUUID() })],
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+    args: ['--enable-unsafe-swiftshader'],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'ko-KR', viewport: { width: 1024, height: 768 } });
+  page.setDefaultTimeout(10000);
+  await page.clock.setFixedTime(new Date(WEEKDAY_MORNING));
+  await page.route('https://**/*', route => route.fulfill({
+    json: { version: 8, sources: {}, layers: [{ id: 'test', type: 'background' }] },
+  }));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
+  const weekday = page.waitForResponse(routePlanResponse);
+  const region = await openYatapMigeumPlan(page);
+  const { data: day } = await (await weekday).json();
+  assert.equal(day.serviceStatus, 'AVAILABLE');
+  const transfer = day.candidates.find(candidate => candidate.legs.filter(leg => leg.mode === 'BUS')
+    .map(leg => leg.routeName).join(',') === '703,704');
+  assert.ok(transfer, JSON.stringify(day.candidates));
+  const legs = transfer.legs.filter(leg => leg.mode === 'BUS');
+  assert.deepEqual(legs.map(leg => leg.waitSource), ['REALTIME', 'TIMETABLE']);
+  assert.equal(legs[0].waitSec, 240);
+  assert.ok(legs[1].waitSec >= 0);
+  for (const value of [day.departAt, legs[0].boardingAt, legs[1].boardingAt, transfer.estimatedArrivalAt]) {
+    assert.match(value, /\+09:00$/);
+  }
+  assert.ok(Date.parse(day.departAt) < Date.parse(legs[0].boardingAt));
+  assert.ok(Date.parse(legs[0].boardingAt) < Date.parse(legs[1].boardingAt));
+  assert.ok(Date.parse(legs[1].boardingAt) < Date.parse(transfer.estimatedArrivalAt));
+  const card = routeTransfer(region);
+  await card.click();
+  await visible(card.getByText(/실시간 대기 약 4분/));
+  await visible(card.getByText(/시간표 기준 대기 약 \d+분/));
+
+  await region.getByRole('button', { name: '시간 지정', exact: true }).click();
+  const nightTime = '2026-12-16T02:00';
+  const late = page.waitForResponse(response => routePlanResponse(response) &&
+    response.request().postDataJSON()?.departAt?.startsWith(nightTime));
+  await region.getByLabel('출발 시각 (한국 시간)').fill(nightTime);
+  const { data: night } = await (await late).json();
+  assert.equal(night.serviceStatus, 'OUT_OF_SERVICE');
+  assert.deepEqual(night.candidates, []);
+  assert.ok(Date.parse(night.firstDeparture.boardingAt) > Date.parse(night.departAt));
+  assert.ok(night.taxiAlternative.estimatedTaxiFareKrw > 4800);
+  assert.equal(night.taxiAlternative.isLateNight, true);
+  const status = region.locator('[data-service-status=OUT_OF_SERVICE]');
+  await visible(status.getByText('현재 시각 기준 운행 중인 버스가 없습니다', { exact: true }));
+  await visible(region.getByLabel('가장 빠른 첫차').filter({ hasText: night.firstDeparture.boardingAt.slice(11, 16) }));
+  await visible(region.getByLabel('택시 대안').getByText(new RegExp(night.taxiAlternative.estimatedTaxiFareKrw.toLocaleString('ko-KR') + '원')));
+  await hidden(region.getByRole('list', { name: '추천 경로 목록' }));
+  await fits(page);
+});
+
 test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를 독립 브라우저 환경에서 확인한다', { timeout: 240000 }, async t => {
   // Leading and trailing spaces are part of the configured password.
-  const deps = { store: createMemoryFeedbackStore(), adminPassword: ' ' + randomUUID() + ' ' };
+  const directory = await mkdtemp(join(tmpdir(), 'bundang-e2e-notices-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const feedbackStore = createMemoryFeedbackStore();
+  const deps = { store: feedbackStore, adminPassword: ' ' + randomUUID() + ' ', directory };
   const server = await preview({
     plugins: [testFunctions(deps)],
     preview: { host: '127.0.0.1', port: 0, open: false },
@@ -187,6 +295,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
   const adminContext = await device(false);
   const user = await userContext.newPage();
   const admin = await adminContext.newPage();
+  await user.clock.install({ time: new Date(WEEKDAY_MORNING) });
   admin.on('dialog', dialog => dialog.accept());
   await user.goto('/');
   await admin.goto('/admin?from=test');
@@ -213,11 +322,11 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     }
     await tab(user, '홈');
   });
-  await t.test('320·390·768·1366px 메뉴 5개와 홈 복귀', async () => {
+  await t.test('320·390·768·1366px 메뉴 6개와 홈 복귀', async () => {
     for (const width of [320, 390, 768, 1366]) {
       await user.setViewportSize({ width, height: width === 320 ? 568 : 844 });
-      assert.equal(await user.locator('nav:visible button').count(), 5);
-      for (const name of ['공지사항', '커뮤니티', '설정', '피드백', '홈']) {
+      assert.equal(await user.locator('nav:visible button').count(), 6);
+      for (const name of ['공지사항', '커뮤니티', '교통 가계부', '설정', '피드백', '홈']) {
         await tab(user, name);
         if (name === '홈') await visible(user.locator('.bus-main'));
         else await hidden(user.locator('.bus-main'));
@@ -246,26 +355,80 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await tab(user, '설정');
     await tab(user, '홈');
     const dispersed = user.locator('[data-bus-marker][data-offset=true]');
-    async function checkConnector() {
+    async function checkConnector(expectedPosition) {
       await visible(user.locator('[data-bus-badge]').first());
       await user.waitForFunction(() => document.querySelectorAll('[data-bus-connector]').length >= 2);
-      const distances = await dispersed.evaluateAll(roots => roots.map(root => {
-        const line = root.querySelector('[data-bus-connector]');
-        const tip = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM());
-        const rect = root.querySelector('[data-bus-badge]').getBoundingClientRect();
-        return Math.hypot(rect.x + rect.width / 2 - tip.x, rect.y + rect.height / 2 - tip.y);
+      if (expectedPosition) {
+        await user.waitForFunction(position => Array.from(document.querySelectorAll('[data-bus-marker]'))
+          .every(root => root.dataset.realCoord && JSON.parse(root.dataset.realCoord)[1] === position.lat), expectedPosition);
+      }
+      assert.equal(await user.locator('[data-bus-marker]').count(), 3);
+      assert.equal(await user.locator('[data-bus-connector]').count(), await dispersed.count());
+      const anchored = await user.locator('[data-bus-marker][data-offset=false]').evaluateAll(roots => roots.map(root => {
+        const anchor = root.getBoundingClientRect();
+        const badge = root.querySelector('[data-bus-badge]').getBoundingClientRect();
+        return {
+          connectors: root.querySelectorAll('[data-bus-connector]').length,
+          pixelError: Math.hypot(anchor.x - badge.x - badge.width / 2, anchor.y - badge.y - badge.height / 2),
+        };
       }));
-      assert.ok(distances.length >= 2 && distances.every(d => d < 1), JSON.stringify(distances));
+      assert.equal(anchored.length, 1);
+      assert.ok(anchored.every(marker => marker.connectors === 0 && marker.pixelError < 1));
+      const markers = await dispersed.evaluateAll(roots => roots.map(root => {
+        const lines = root.querySelectorAll('[data-bus-connector]');
+        const line = lines[0];
+        const matrix = line.getScreenCTM();
+        const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(matrix);
+        const end = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(matrix);
+        const anchor = root.getBoundingClientRect();
+        const badge = root.querySelector('[data-bus-badge]').getBoundingClientRect();
+        return {
+          count: lines.length,
+          dash: line.getAttribute('stroke-dasharray'),
+          feature: JSON.parse(line.dataset.busConnector),
+          real: JSON.parse(root.dataset.realCoord),
+          display: JSON.parse(root.dataset.displayCoord),
+          startError: Math.hypot(anchor.x - start.x, anchor.y - start.y),
+          endError: Math.hypot(badge.x + badge.width / 2 - end.x, badge.y + badge.height / 2 - end.y),
+        };
+      }));
+      assert.ok(markers.length >= 2);
+      for (const marker of markers) {
+        assert.equal(marker.count, 1);
+        assert.match(marker.dash, /\d+[, ]\d+/);
+        assert.equal(marker.feature.type, 'Feature');
+        assert.equal(marker.feature.geometry.type, 'LineString');
+        assert.deepEqual(marker.feature.geometry.coordinates, [marker.real, marker.display]);
+        assert.notDeepEqual(marker.real, marker.display);
+        assert.equal(marker.real[0], 127.1553833);
+        assert.ok(Math.abs(marker.real[1] - 37.4058667) < .00011);
+        if (expectedPosition) assert.deepEqual(marker.real, [expectedPosition.lng, expectedPosition.lat]);
+        assert.ok(marker.startError < 1 && marker.endError < 1, JSON.stringify(marker));
+      }
     }
     await checkConnector();
     for (const zoom of ['in', 'out']) {
+      const before = await dispersed.first().getAttribute('data-display-coord');
       await user.locator('.maplibregl-ctrl-zoom-' + zoom).click();
+      await user.waitForFunction(coord => {
+        const marker = document.querySelector('[data-bus-marker][data-offset=true]');
+        return marker?.dataset.displayCoord && marker.dataset.displayCoord !== coord;
+      }, before);
       await checkConnector();
       const update = user.waitForResponse(response => response.url().includes('/gbis-location?'));
       await user.getByLabel('실시간 위치 및 도착 정보 새로고침').click();
-      await update;
+      const { data } = await (await update).json();
       await user.waitForFunction(() => !document.querySelector('[aria-label="실시간 위치 및 도착 정보 새로고침"]:disabled'));
-      await checkConnector();
+      await checkConnector(data[0].position);
+    }
+    const poll = user.waitForResponse(response => response.url().includes('/gbis-location?'), { timeout: 30000 });
+    await user.clock.runFor(16000);
+    const { data } = await (await poll).json();
+    await checkConnector(data[0].position);
+    for (const colorScheme of ['dark', 'light']) {
+      await user.emulateMedia({ colorScheme });
+      await visible(user.locator('.bundang-map-root[data-theme=' + colorScheme + '] .maplibregl-canvas'));
+      await checkConnector(data[0].position);
     }
     for (const plate of ['1001', '1002', '1003']) {
       const marker = user.locator('button[aria-label*="차량 테스트' + plate + '"]');
@@ -281,6 +444,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
@@ -415,6 +579,19 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     assert.doesNotMatch(await results.innerText(), /시내버스|마을버스/);
   });
   const panel = user.locator('section[aria-labelledby=station-arrival-heading]');
+  await t.test('정류장 Enter 결과는 통합·정류장 이름 탭에서 방향을 한 줄로 제공한다', async () => {
+    for (const mode of ['통합', '정류장 이름']) {
+      await user.getByRole('tab', { name: mode, exact: true }).click();
+      await input.fill('선경아파트');
+      await input.press('Enter');
+      const result = results.getByRole('button').filter({ hasText: '선경아파트' }).first();
+      const direction = result.locator('[data-station-direction]');
+      await visible(direction);
+      assert.equal(await direction.count(), 1);
+      assert.match((await direction.innerText()).trim(), /^(?:[^\n]+) 방면$/);
+      assert.equal(((await result.innerText()).match(/방면/g) || []).length, 1);
+    }
+  });
   await t.test('50·60번 선경아파트 시점 잠금, 독립 카드 펼침과 지도 이름 전용 표시', async () => {
     await user.setViewportSize({ width: 1024, height: 768 });
     await user.getByRole('tab', { name: '통합', exact: true }).click();
@@ -808,6 +985,73 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(user.locator('form:visible input:enabled'));
     await fits(user);
   });
+  await t.test('/admin 로그인부터 공지 추가·수정·삭제가 열린 메인 공지에 반영된다', async () => {
+    const noticeAdmin = await userContext.newPage();
+    try {
+      const noticesApi = '/.netlify/functions/notices';
+      const preflight = (origin) => noticeAdmin.request.fetch(noticesApi, {
+        method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'PATCH' },
+      });
+      const allowed = await preflight('https://localhost');
+      assert.equal(allowed.status(), 204);
+      assert.equal(allowed.headers()['access-control-allow-origin'], 'https://localhost');
+      assert.match(allowed.headers()['access-control-allow-methods'], /PATCH/);
+      const disallowed = await preflight('https://example.invalid');
+      assert.equal(disallowed.headers()['access-control-allow-origin'], undefined);
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+        const denied = await noticeAdmin.request.fetch(noticesApi, { method, data: {} });
+        assert.equal(denied.status(), 401);
+      }
+      await noticeAdmin.setViewportSize({ width: 1366, height: 850 });
+      await noticeAdmin.goto('/admin');
+      const password = noticeAdmin.locator('input[type=password]');
+      await password.fill(deps.adminPassword);
+      await password.press('Enter');
+      await noticeAdmin.getByRole('button', { name: '공지사항 관리', exact: true }).click();
+      await tab(user, '공지사항');
+      const publicNotices = user.getByRole('region', { name: '선택된 메뉴 화면' });
+      const title = '검증용 공지 ' + randomUUID();
+      const revised = title + ' 수정';
+      const publicTitle = text => publicNotices.getByText(text, { exact: true });
+      const adminNotice = text => noticeAdmin.locator('article').filter({ has: noticeAdmin.getByText(text, { exact: true }) });
+      const formField = name => noticeAdmin.getByLabel(name, { exact: true });
+      const button = name => noticeAdmin.getByRole('button', { name, exact: true });
+
+      await button('공지 추가').click();
+      await formField('버전/태그').fill('E2E');
+      await formField('제목').fill(title);
+      await formField('내용').fill('메인에서 확인할 검증 공지입니다.');
+      await formField('상단 고정').check();
+      await button('저장').click();
+      await visible(adminNotice(title));
+      await visible(publicTitle(title));
+      await visible(publicNotices.getByText('메인에서 확인할 검증 공지입니다.', { exact: true }));
+
+      await adminNotice(title).getByRole('button', { name: '수정', exact: true }).click();
+      await formField('제목').fill(revised);
+      await formField('내용').fill('수정한 본문입니다.');
+      await formField('상단 고정').uncheck();
+      await button('저장').click();
+      await visible(adminNotice(revised));
+      await visible(publicTitle(revised));
+      await visible(publicNotices.getByText('수정한 본문입니다.', { exact: true }));
+      await hidden(publicTitle(title));
+
+      noticeAdmin.once('dialog', async dialog => {
+        assert.equal(dialog.type(), 'confirm');
+        await dialog.dismiss();
+      });
+      await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
+      await visible(publicTitle(revised));
+      noticeAdmin.once('dialog', dialog => dialog.accept());
+      await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
+      await hidden(adminNotice(revised));
+      await hidden(publicTitle(revised));
+      await visible(publicNotices.getByText('v4.7 Dev', { exact: true }));
+    } finally {
+      await noticeAdmin.close();
+    }
+  });
   await t.test('같은 기기에 두 서비스 워커 활성화, 독립 캐시와 오프라인 재실행', async () => {
     const second = await userContext.newPage();
     await second.goto('/admin');
@@ -833,7 +1077,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
   assert.deepEqual(errors, []);
 });
 
-test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 재탑승 기록', { timeout: 90000 }, async t => {
+test('GPS 안내 두 구간의 재탑승 기록, 이용자별 환승 요금과 가계부의 월 교체 및 기록 관리', { timeout: 140000 }, async t => {
   const server = await preview({
     plugins: [testFunctions({ store: createMemoryFeedbackStore(), adminPassword: randomUUID() })],
     preview: { host: '127.0.0.1', port: 0, open: false },
@@ -845,7 +1089,8 @@ test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 
   });
   t.after(() => browser.close());
   const page = await browser.newPage({
-    permissions: ['geolocation'], locale: 'ko-KR', viewport: { width: 1366, height: 850 },
+    permissions: ['geolocation'], locale: 'ko-KR', timezoneId: 'America/Los_Angeles',
+    viewport: { width: 1366, height: 850 },
   });
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -853,6 +1098,7 @@ test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 
   await page.route('https://**/*', r => r.fulfill({
     json: { version: 8, sources: {}, layers: [{ id: 'test', type: 'background' }] },
   }));
+  await page.clock.install({ time: new Date('2026-12-31T23:55:00+09:00') });
   // Deliver deterministic samples through the real browser bridge, outside the simulator.
   await page.addInitScript(() => {
     let id = 0, timestamp = Date.now();
@@ -869,20 +1115,29 @@ test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 
     };
   });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
-  await page.getByLabel('경로 찾기 모드 열기').click();
-  for (const [field, text] of [['출발지', '야탑역'], ['도착지', '미금역']]) {
-    await page.getByLabel(field + ' 정류장 또는 장소 검색').fill(text);
-    await page.getByRole('region', { name: field + ' 정류장 검색 결과' }).getByRole('button').first().click();
-  }
-  await page.getByRole('list', { name: '추천 경로 목록' }).getByRole('listitem')
-    .filter({ hasText: /703.*704/ }).click();
+  const ledger = page.locator('[data-ledger]');
+  const field = name => ledger.getByLabel(name, { exact: true });
+  const button = name => ledger.getByRole('button', { name, exact: true });
+  const rows = ledger.locator('[data-ledger-row]');
+  const total = ledger.locator('[data-ledger-total]');
+  const saving = ledger.locator('[data-ledger-saving]');
+  const month = field('조회 월');
+  const openLedger = () => tab(page, '교통 가계부');
+  const waitForCount = n => page.waitForFunction(n => document.querySelectorAll('[data-ledger] [data-ledger-row]').length === n, n);
+  const amount = (locator, fare) => locator.filter({ hasText: new RegExp(`(?:^|[^0-9,])${fare.toLocaleString('ko-KR')}원`) });
   const popup = page.locator('aside[aria-label="실시간 속도계"]');
   const confirmAt = async (stop, prompt) => {
     await page.evaluate(stop => window.sendFix(stop), stop);
     await visible(popup.getByText(prompt));
     await popup.getByRole('button', { name: '확인', exact: true }).click();
   };
-  for (let i = 1; i <= 2; i++) {
+  let accumulatedFare = 0;
+  for (const [index, [fareType, fare]] of [['adult', 1650], ['youth', 1160], ['child', 830]].entries()) {
+    await openLedger();
+    await field('기본 요금 유형').selectOption(fareType);
+    await tab(page, '홈');
+    const start = page.getByRole('button', { name: '선택한 경로 안내 시작' });
+    if (!await start.isVisible()) await routeTransfer(await openYatapMigeumPlan(page)).click();
     await page.getByRole('button', { name: '선택한 경로 안내 시작' }).click();
     await visible(page.getByRole('button', { name: '안내 종료' }));
     await confirmAt(yatap, /승차하셨나요/);
@@ -893,12 +1148,67 @@ test('GPS 안내 중 두 구간의 승차·환승·하차, ETA와 동일 경로 
     await confirmAt(migeum, /하차하셨나요/);
     await page.getByRole('button', { name: '안내 종료' }).click();
     const events = await page.evaluate(() => JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events')));
-    assert.equal(events.length, i * 2);
-    assert.equal(new Set(events.map(event => event.id)).size, i * 2);
+    assert.equal(events.length, (index + 1) * 2);
+    assert.equal(new Set(events.map(event => event.id)).size, (index + 1) * 2);
     assert.deepEqual(events.slice(-2).map(e => [e.routeNo, e.boardStop, e.alightStop, e.isTransfer]), [
       ['703', yatap.stationName, seohyeon.stationName, false],
       ['704', seohyeon.stationName, migeum.stationName, true],
     ]);
+    await openLedger();
+    assert.equal(await month.inputValue(), '2026-12');
+    await waitForCount((index + 1) * 2);
+    accumulatedFare += fare;
+    await visible(amount(total, accumulatedFare));
+    await visible(amount(saving, accumulatedFare));
+    await visible(rows.filter({ hasText: '703' }).getByText(fare.toLocaleString('ko-KR') + '원', { exact: true }));
+    assert.equal(await rows.filter({ hasText: '704' }).getByText('0원', { exact: true }).count(), index + 1);
   }
+
+  // Keep the ledger open as Korea crosses into January while the browser's
+  // local timezone remains on December 31. No reload or focus event is needed.
+  const january = new Date('2027-01-01T00:00:00+09:00').getTime();
+  const remaining = january - await page.evaluate(() => Date.now());
+  assert.ok(remaining > 0);
+  await page.clock.fastForward(remaining + 1000);
+  await page.waitForFunction(() => document.querySelector('[aria-label="조회 월"]')?.value === '2027-01');
+  await waitForCount(0);
+  await visible(amount(total, 0));
+
+  await button('기록 추가').click();
+  await field('탑승 날짜').fill('2027-01-01');
+  await field('탑승 시각').fill('09:32');
+  await field('노선번호').fill('997');
+  await field('승차 정류장').fill('수동 승차 정류장');
+  await field('하차 정류장').fill('수동 하차 정류장');
+  await field('요금 유형').selectOption('adult');
+  await field('요금').fill('1800');
+  await button('저장').click();
+  const manual = text => rows.filter({ hasText: text });
+  await visible(manual('997').getByText('1,800원', { exact: true }));
+  await manual('997').getByRole('button', { name: '수정', exact: true }).click();
+  await field('노선번호').fill('998');
+  await field('요금').fill('1900');
+  await button('저장').click();
+  await visible(manual('998').getByText('1,900원', { exact: true }));
+  await hidden(manual('997'));
+  await page.reload();
+  await openLedger();
+  assert.equal(await month.inputValue(), '2027-01');
+  await visible(manual('998').getByText('1,900원', { exact: true }));
+  const deletion = page.waitForEvent('dialog');
+  const clickDelete = manual('998').getByRole('button', { name: '삭제', exact: true }).click();
+  const dialog = await deletion;
+  assert.equal(dialog.type(), 'confirm');
+  await dialog.accept();
+  await clickDelete;
+  await waitForCount(0);
+  await visible(amount(total, 0));
+  await month.selectOption('2026-12');
+  await waitForCount(6);
+  await visible(amount(total, 3640));
+  await month.selectOption('2027-01');
+  await waitForCount(0);
+  await visible(amount(total, 0));
+  await fits(page);
   assert.deepEqual(errors, []);
 });

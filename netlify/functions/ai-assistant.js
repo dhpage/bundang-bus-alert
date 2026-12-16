@@ -1,4 +1,5 @@
 import { withCors } from './_lib/cors.js';
+import { parseRouteDeparture } from '../../src/engine/routeTime.js';
 import {
   LOCAL_SMART_MODE_NOTICE_KO,
   buildAiGroundingBundle,
@@ -129,7 +130,8 @@ async function executeAiAssistantCore(event, deps = {}) {
   }
 
   const context = body?.context && typeof body.context === 'object' ? body.context : {};
-  const intent = parseAssistantRouteIntent(query, context);
+  const nowMs = deps.now == null ? Date.now() : new Date(deps.now).getTime();
+  const intent = parseAssistantRouteIntent(query, context, nowMs);
 
   let plan = null;
   let fastestArrivals = null;
@@ -153,6 +155,8 @@ async function executeAiAssistantCore(event, deps = {}) {
     } catch {
       failureCode = 'UPSTREAM_ERROR';
     }
+  } else if (intent.departAt && !Number.isFinite(parseRouteDeparture(intent.departAt))) {
+    failureCode = 'INVALID_DEPARTURE_TIME';
   } else if (intent.origin && intent.destination) {
     try {
       const routeResult = await planMultiCandidateTransitRoutes({
@@ -160,7 +164,7 @@ async function executeAiAssistantCore(event, deps = {}) {
         destInput: intent.destination,
         sortBy: intent.sortBy,
         departAt: intent.departAt,
-        deps,
+        deps: { ...deps, now: nowMs },
       });
       plan = routeResult.plan;
       failureCode = routeResult.failureCode;
@@ -226,6 +230,10 @@ async function executeAiAssistantCore(event, deps = {}) {
       modeNoticeKo,
       intentType: bundle.intentType,
       failureCode: bundle.failureCode,
+      departAt: bundle.departAt,
+      serviceStatus: bundle.serviceStatus,
+      firstDeparture: bundle.firstDeparture,
+      taxiAlternative: bundle.taxiAlternative,
       basisLabelKo: bundle.basisLabelKo,
       answerKo,
       highlights: bundle.highlights,

@@ -159,6 +159,7 @@ test('경로 탐색 순수 엔진(routeFinder.js) & 지도 오버레이(routeOve
   const directRoutes = findTransitRoutes({
     origin: yatap,
     destination: pangyo,
+    departAt: '2026-12-16T10:00:00+09:00',
     routesCatalog: Object.values(MOCK_ROUTE_CATALOG),
     stationsCatalog: MOCK_SEONGNAM_STATIONS,
     sortBy: ROUTE_SORT_OPTIONS.FASTEST,
@@ -170,6 +171,7 @@ test('경로 탐색 순수 엔진(routeFinder.js) & 지도 오버레이(routeOve
   const transferRoutes = findTransitRoutes({
     origin: yatap,
     destination: migeum,
+    departAt: '2026-12-16T10:00:00+09:00',
     routesCatalog: Object.values(MOCK_ROUTE_CATALOG),
     stationsCatalog: MOCK_SEONGNAM_STATIONS,
     sortBy: ROUTE_SORT_OPTIONS.MIN_TRANSFER,

@@ -7,6 +7,7 @@ import {
 } from './_lib/gbisClient.js';
 import { cleanStr, toFiniteCoord } from './_lib/normalizers.js';
 import { planMultiCandidateTransitRoutes } from './_lib/aiTransitTools.js';
+import { parseRouteDeparture } from '../../src/engine/routeTime.js';
 
 function tryParseJson(value) {
   if (!value || typeof value !== 'string') return null;
@@ -106,6 +107,11 @@ async function executeRoutePlanCore(event, deps = {}) {
     ? sortByRaw
     : 'FASTEST';
   const departAt = cleanStr(mergedParams.departAt) || null;
+  if (departAt && !Number.isFinite(parseRouteDeparture(departAt))) {
+    return jsonResponse(400, errorEnvelope(
+      'INVALID_DEPARTURE_TIME', '출발 시각을 올바른 ISO 날짜와 시간으로 입력해 주세요.', false, fetchedAt
+    ));
+  }
 
   try {
     const result = await planMultiCandidateTransitRoutes({

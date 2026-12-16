@@ -1,3 +1,4 @@
+import { searchResultDirection } from '../../services/directionLabels.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './busMobile.css';
 import {
@@ -132,7 +133,7 @@ export function RouteSearchBar({
       try {
         const prefix = text.slice(0, Math.max(2, text.length - 1));
         const [stationRes, routeRes] = await Promise.all([
-          (onSearchStations || searchStations)(prefix),
+          (onSearchStations || searchStations)(prefix, { directions: 'none' }),
           /\d/.test(prefix) ? (onSearch || searchBusRoutes)(prefix) : Promise.resolve(null),
         ]);
         if (!cancelled && seq === suggestionSeqRef.current) setSuggestionCandidates([...(stationRes?.stations || []), ...(routeRes?.routes || [])]);
@@ -207,7 +208,7 @@ export function RouteSearchBar({
       const findStations = onSearchStations || searchStations;
       const findRoutes = onSearch || searchBusRoutes;
       const stationRes = (naturalPlace || activeTab !== 'route')
-        ? await findStations(naturalPlace ? parsed.place : trimmed) : null;
+        ? await findStations(naturalPlace ? parsed.place : trimmed, { directions: 'results' }) : null;
       if (seq !== searchSeqRef.current) return;
       const rawStations = Array.isArray(stationRes?.stations) ? stationRes.stations : Array.isArray(stationRes) ? stationRes : [];
       const sList = rawStations.filter((st) => !isNonStopStation(st));
@@ -599,8 +600,11 @@ export function RouteSearchBar({
                                   <p className="text-xs font-semibold text-slate-900 truncate">
                                     {station.stationName}
                                   </p>
+                                  <p data-station-direction="" className="mt-0.5 text-xs font-bold text-emerald-700">
+                                    {searchResultDirection(station) || '방면 정보 미확인'}
+                                  </p>
                                   <p className="text-[11px] text-slate-500 truncate">
-                                    {formatStationDirection(station)}{station.mobileNo ? ` · ${station.mobileNo}` : ''}{station.searchDistanceMeters != null ? ` · 직선거리 ${station.searchDistanceMeters}m` : ''}
+                                    {station.mobileNo || ''}{station.searchDistanceMeters != null ? ` · 직선거리 ${station.searchDistanceMeters}m` : ''}
                                     {station.regionName ? ` · ${station.regionName}` : ''}
                                   </p>
                                 </div>

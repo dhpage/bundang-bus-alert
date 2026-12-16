@@ -1,6 +1,6 @@
 # System Architecture & Multi-Agent Collaboration Spec
 
-본 문서는 **분당 버스 알리미**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
+본 문서는 **분당 버스 알리미 v4.7 Dev (4.7.0)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
 
 ---
 
@@ -393,7 +393,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 웹은 `npm run build`로 두 HTML, 매니페스트, 정적 자산과 서비스 워커를 생성합니다. 두 진입점 모두 네이티브 실행 중에는 서비스 워커 등록을 건너뜁니다. 웹의 API 기본값은 같은 출처입니다. Android는 `npm run build:capacitor`로 공개 Netlify 주소를 넣은 뒤 `npx cap sync android`로 dist를 복사합니다. 두 명령을 묶은 `npm run cap:sync`를 사용하면 다른 모드의 dist를 잘못 복사하지 않습니다.
 
-Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.6.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
+Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.7.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
 
 ### 주행 세션
 
@@ -404,7 +404,7 @@ Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm ru
 
 ### Wave 3-B 연결 지점
 
-`bundang-mobility-confirmed-events`는 기기별 localStorage에 최근 200건을 보관하는 JSON 배열입니다. `recordConfirmation`이 반환하는 탑승 기록은 `{ id, timestamp, routeNo, boardStop, alightStop, isTransfer }` 형태이며 시각은 Unix 밀리초입니다. 승차를 확인하면 한 건을 만들고 하차나 환승 확인 시 같은 id의 하차 정류장을 갱신합니다. 환승 후 새로 탄 버스에는 `isTransfer: true`를 표시합니다. 시뮬레이션 기록은 저장하지 않습니다. 가계부에서는 같은 id를 한 번만 집계하고, 계획 정류장과 실제 승하차 시점이 다를 수 있음을 고려합니다. 요금 집계와 결제 내역 연동은 이 버전에 포함하지 않습니다.
+`bundang-mobility-confirmed-events`는 기기별 localStorage에 최근 200건을 보관하는 JSON 배열입니다. `recordConfirmation`이 반환하는 탑승 기록은 `{ id, timestamp, routeNo, boardStop, alightStop, isTransfer }` 형태이며 시각은 Unix 밀리초입니다. 승차를 확인하면 한 건을 만들고 하차나 환승 확인 시 같은 id의 하차 정류장을 갱신합니다. 환승 후 새로 탄 버스에는 `isTransfer: true`를 표시합니다. 시뮬레이션 기록은 저장하지 않습니다. 가계부에서는 같은 id를 한 번만 집계하고, 계획 정류장과 실제 승하차 시점이 다를 수 있음을 고려합니다. v4.7에서 이 기록을 요금 집계에 사용합니다.
 
 검증할 때는 Android 동기화 완료 후 `npm run build`를 다시 실행하고 `npm run test:e2e`를 실행합니다. 두 빌드가 같은 dist를 갱신하므로 브라우저 테스트 중 다른 모드로 빌드하지 않습니다. 브라우저 테스트는 외부 GBIS 호출과 실제 마이크를 쓰지 않고, 모의 API·합성 오디오·위치 샘플로 계획 승차부터 환승 후 하차까지 두 차례 재생합니다.
 
@@ -419,3 +419,29 @@ Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm ru
   - 노선 메타데이터 캐시(`ROUTE_META_CACHE_TTL_MS`)를 3시간으로 유지하고 동시 요청 중복 제거(`pendingRouteBundles`)를 적용하며, 조회 실패(`quota_or_fetch_failed`) 상태는 장기 캐시하지 않습니다.
 - **3단계 시간표 상태 및 출처 투명성 UI (`ArrivalCard.jsx`, `StationArrivalPanel.jsx`)**:
   - `schedule.status`를 `available` (`source`: `fixed` | `interval_estimated` | `official_fallback`), `quota_or_fetch_failed` (`"시간표 조회가 일시 지연되었어요"` + `다시 시도` 버튼), `unavailable_upstream` (`"원본 시간표 미제공"`)으로 명확히 구분해 안내합니다.
+
+## 15. v4.7 Dev · 4.7.0
+
+### Wave 3-B 교통 가계부
+
+- `useMobilitySession`에서 실제 승차·환승·하차를 확정하면 Wave 3-A 로그에 같은 ID로 하차 시각과 노선 정보를 보완합니다. 확인된 계획 구간의 거리 또는 두 정류장 사이의 정차 순서에 따른 추정 거리를 사용합니다. 시뮬레이션은 기록에서 제외합니다.
+- `fareLedger.js`가 `bundang-mobility-confirmed-events`를 기기별 `bundang-transit-ledger:v1`에 병합합니다. 원본 200건 제한과 별개로 월별 기록을 보존합니다. 수정한 금액과 정류장은 유지하며 삭제한 원본 ID는 로그에서 빠질 때까지 다시 가져오지 않습니다.
+- `TransitLedgerPanel`에서 기본 권종, 개별 탑승 날짜·시각·노선·승하차지·버스 유형·거리·환승 여부와 결제액을 관리합니다. 금액이 비어 있으면 추정하고 직접 입력한 0원도 유지합니다. 이전 하차 시각을 알 수 없는 기록은 승차 시각으로 환승 간격을 추정합니다.
+- 전체 기록을 시간순으로 계산한 뒤 KST 날짜로 그룹화해 월 경계의 환승을 유지합니다. 한국 시각 자정과 앱 복귀 시 이번 달을 다시 계산합니다. 저장소를 비우면 기기 기록이 삭제되며 기기 간 동기화나 교통카드 결제 조회는 제공하지 않습니다.
+
+### 운행 시간과 경로
+
+`routeTime.js`에서 현재 시각과 지정 시각을 KST로 처리합니다. `routeFinder.js`와 서버의 `transitGraph.js`가 같은 승차 판정 함수를 사용합니다. 경유 순번을 검증한 후 첫 정류장까지의 도보, 대기, 탑승, 환승 도보 순으로 누적해 두 번째 승차 가능 여부를 판정합니다. 지정 시각에는 현재의 도착 예보를 사용하지 않습니다. 정류장별 시간이 없을 때 방향별 기점 시각에 경유 시간을 더하며 배차 간격이 범위로 주어지면 중간값을 사용합니다. 고정 시간표·배차가 없고 실시간 예보도 없으면 출발 시각을 임의로 만들지 않습니다.
+
+`route-plan`과 AI가 `aiTransitTools.js`의 검증 경로를 공유합니다. 운행 종료와 근거 부족을 구별하고, 종료 시 검증된 다음 첫차와 택시비를 안내합니다. 시각이 있는 일반 경로의 요금 비교는 가계부의 카드 요금을 사용합니다. 별도 운임인 공항버스는 기존 비교 규칙을 유지합니다.
+
+### 지도와 검색
+
+- 실제 좌표에 고정한 MapLibre 마커 안에서 `busMarkerGeometry`가 만든 GeoJSON LineString과 동일한 픽셀 오프셋으로 SVG 점선과 HTML 배지를 표시합니다. 긴 선도 SVG 영역에 포함하고 카메라 이동 중 끝점을 재투영합니다. 변환 실패 시 오프셋을 0으로 돌리고 좌표 갱신에 실패하거나 필터에서 빠진 마커를 제거합니다.
+- 엔터 제출 결과는 신뢰할 수 있는 경유 순번에서 직진 우선 방면을 한 개만 선택합니다. 검색 중 추천은 이름 색상을 유지하고 지도 정류장 라벨에는 이름만 표시합니다.
+
+### 공지사항과 배포
+
+`/admin`에서 피드백과 공지사항을 별도 탭으로 관리합니다. 공지 탭을 보는 동안 대화방을 읽음 처리하지 않습니다. 두 앱은 `notices`와 공통 HMAC 세션을 사용합니다. 메인 앱은 공지를 열거나 포커스를 되찾을 때, 온라인 복귀 시, 열려 있는 동안 15초마다 갱신합니다. 같은 출처의 탭은 저장 이벤트로도 갱신합니다. 오프라인에서는 마지막 성공 목록 또는 기본 공지를 표시합니다.
+
+검증 순서는 `npm.cmd test`, `npm.cmd run build:capacitor`, `npm.cmd run build`, `npm.cmd run test:e2e`, `git diff --check`입니다. Android는 `versionCode 40700`과 `versionName "4.7.0"`을 사용합니다. 웹 배포본과 Android 빌드가 같은 dist를 사용하므로 실제 기기 동기화 직전에 Capacitor 모드로 다시 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.

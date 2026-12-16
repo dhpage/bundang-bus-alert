@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createMobilityState,
+  distanceMeters,
   updateMobility,
   selectRoute as chooseRoute,
   normalizeRoute,
@@ -13,6 +14,7 @@ import {
   recordConfirmation,
   matchingVehicleEta,
 } from '../engine/mobilityTracker.js';
+import { EVENTS_KEY, updateLedger } from '../engine/fareLedger.js';
 import { startAudioCardDetector } from '../engine/audioCardDetector.js';
 import {
   isNativePlatform,
@@ -23,7 +25,31 @@ import {
 } from '../native/mobilityBridge.js';
 
 const KEY = 'bundang-mobility-enabled';
-const EVENTS_KEY = 'bundang-mobility-confirmed-events';
+
+// Enrich the confirmed event without changing the Wave 3-A recordConfirmation contract.
+function addFareDetails(event, route, state, type, plan, now) {
+  const meta = route?.route || route;
+  const leg = (plan?.legs || []).filter(l => l.mode === 'BUS')[state.planBusIndex || 0];
+  const matchesLeg = leg && String(leg.routeId) === String(state.selectedRouteId);
+  event.routeType = meta?.routeType || event.routeType || (matchesLeg ? leg.routeType : undefined);
+  event.routeTypeLabel = meta?.routeTypeLabel || event.routeTypeLabel;
+  if (type === 'board') return;
+  event.alightedAt = now;
+  if (matchesLeg && leg.boardStation?.stationName === event.boardStop &&
+      leg.alightStation?.stationName === event.alightStop && leg.distanceMeters > 0) {
+    event.distanceMeters = leg.distanceMeters;
+    return;
+  }
+  const stops = route?.stops || [];
+  const start = stops.findIndex(stop => stop.id === state.boardStop?.id);
+  const end = stops.findIndex((stop, i) => i > start && stop.name === event.alightStop &&
+    stop.id === (state.prompt?.stop?.id || state.targetStopId));
+  if (start < 0 || end <= start) return;
+  let meters = 0;
+  for (let i = start + 1; i <= end; i++) meters += distanceMeters(stops[i - 1], stops[i]);
+  if (Number.isFinite(meters)) event.distanceMeters = Math.round(meters);
+}
+
 const simulationRoutes = [
   {
     id: 'sim-60',
@@ -298,20 +324,32 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
             type === 'board'
               ? { ...next, activeTripId: s.activeTripId, nextRideIsTransfer: s.nextRideIsTransfer }
               : s;
+          const now = Date.now();
           const result = recordConfirmation(
             Array.isArray(saved) ? saved : [],
             recordState,
             type,
             activeRoutes,
             plan,
+            now,
           );
+          const id = type === 'board' ? result.activeTripId : s.activeTripId;
+          const event = result.events.find(row => row.id === id) ||
+            (result.events.at(-1)?.timestamp === now ? result.events.at(-1) : null);
+          if (event) {
+            const route = activeRoutes.map(normalizeRoute).find(r => r.id === recordState.selectedRouteId) ||
+              recordState.candidates.find(r => r.id === recordState.selectedRouteId);
+            addFareDetails(event, route, recordState, type, plan, now);
+          }
           localStorage.setItem(EVENTS_KEY, JSON.stringify(result.events));
           next = {
             ...next,
             activeTripId: result.activeTripId,
             nextRideIsTransfer: type === 'board' ? false : next.nextRideIsTransfer,
           };
-        } catch {}
+          try { updateLedger(localStorage); }
+          finally { window.dispatchEvent(new Event('ledgerchange')); }
+        } catch { /* If the archive is full, the panel can retry from the sensor log. */ }
       }
       return next;
     });

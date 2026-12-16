@@ -1,3 +1,4 @@
+import { NoticeManager } from './NoticeManager.jsx';
 import { useEffect, useRef, useState } from 'react';
 import {
   getStoredAdminToken,
@@ -69,6 +70,7 @@ function AdminThemeSwitcher({ mode, onChange }) {
 }
 
 export function AdminApp() {
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const { mode, setMode } = useTheme();
   const [token, setToken] = useState(() => getStoredAdminToken());
   const [isAuthed, setIsAuthed] = useState(false);
@@ -92,7 +94,7 @@ export function AdminApp() {
   const selectedClientRef = useRef(selectedClientId);
   const detailVersionRef = useRef(0);
   selectedClientRef.current = selectedClientId;
-  const { typing, stop: stopTyping } = useTypingHeartbeat({ clientId: selectedClientId, role: 'admin', adminToken: token, active: isAuthed });
+  const { typing, stop: stopTyping } = useTypingHeartbeat({ clientId: selectedClientId, role: 'admin', adminToken: token, active: isAuthed && !noticesOpen });
 
   // Register admin service worker on mount
   useEffect(() => {
@@ -138,7 +140,7 @@ export function AdminApp() {
 
   // Poll rooms list when authed
   useEffect(() => {
-    if (!isAuthed || !token) return undefined;
+    if (noticesOpen || !isAuthed || !token) return undefined;
 
     let isCancelled = false;
 
@@ -166,11 +168,11 @@ export function AdminApp() {
       isCancelled = true;
       clearInterval(intervalId);
     };
-  }, [isAuthed, token]);
+  }, [isAuthed, token, noticesOpen]);
 
   // Poll room detail when selected
   useEffect(() => {
-    if (!isAuthed || !token || !selectedClientId) {
+    if (noticesOpen || !isAuthed || !token || !selectedClientId) {
       setRoomDetail(null);
       return undefined;
     }
@@ -207,7 +209,7 @@ export function AdminApp() {
       controller.abort();
       clearInterval(intervalId);
     };
-  }, [isAuthed, token, selectedClientId, mobileShowChat]);
+  }, [isAuthed, token, selectedClientId, mobileShowChat, noticesOpen]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -237,6 +239,7 @@ export function AdminApp() {
   };
 
   const handleLogout = () => {
+    setNoticesOpen(false);
     adminLogout();
     setToken(null);
     setIsAuthed(false);
@@ -319,7 +322,7 @@ export function AdminApp() {
               <Shield className="w-7 h-7" />
             </div>
             <h1 className="text-xl font-black text-[var(--text-primary)] tracking-tight">분당 버스 알리미 관리자</h1>
-            <p className="text-xs font-bold text-emerald-700 mt-1">v4.3 Dev</p>
+            <p className="text-xs font-bold text-emerald-700 mt-1">v4.7 Dev</p>
             <p className="text-xs text-[var(--text-muted)] mt-1">관리자 비밀번호를 입력해 주세요.</p>
           </div>
 
@@ -368,8 +371,8 @@ export function AdminApp() {
             관리
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.3 Dev</h1>
-            <p className="text-[11px] text-[var(--text-muted)]">피드백 대화 관리</p>
+            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.7 Dev</h1>
+            <p className="text-[11px] text-[var(--text-muted)]">피드백 및 공지사항 관리</p>
           </div>
         </div>
 
@@ -394,7 +397,16 @@ export function AdminApp() {
         </div>
       </header>
 
-      {/* Main Dashboard Layout */}
+      <nav aria-label="관리 메뉴" className="flex shrink-0 gap-5 border-b border-[var(--border-color)] bg-[var(--surface)] px-4 sm:px-6">
+        {['피드백 관리', '공지사항 관리'].map((label, i) => (
+          <button key={label} aria-pressed={noticesOpen === Boolean(i)}
+            onClick={() => { stopTyping(); setNoticesOpen(Boolean(i)); }}
+            className="border-b-2 border-transparent py-2 text-sm font-bold text-[var(--text-muted)] aria-pressed:border-emerald-500 aria-pressed:text-[var(--text-primary)]">
+            {label}
+          </button>
+        ))}
+      </nav>
+      {noticesOpen ? <NoticeManager token={token} onExpired={handleLogout} /> : (
       <div className="flex-1 flex overflow-hidden">
         {/* Left: Rooms List */}
         <div
@@ -640,6 +652,7 @@ export function AdminApp() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -2,43 +2,21 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
-import { getStore, connectLambda } from '@netlify/blobs';
+import { connectBlobLambda, createBlobStore, readOptions } from './blobStore.js';
 
 const dir = path.join(os.tmpdir(), 'bundang-bus-feedback-v4-rooms');
 const legacyFile = path.join(os.tmpdir(), 'bundang-bus-feedback-v4.json');
 const queues = new WeakMap();
-const consistencyByStore = new WeakMap();
-function createBlobStore() {
-  const encoded = globalThis.netlifyBlobsContext || process.env.NETLIFY_BLOBS_CONTEXT;
-  let context = {};
-  try { context = JSON.parse(Buffer.from(encoded || '', 'base64').toString('utf8')); } catch { /* SDK reports invalid context */ }
-  const strong = !context.edgeURL || Boolean(context.uncachedEdgeURL);
-  const store = getStore({ name: 'bundang-bus-feedback', consistency: strong ? 'strong' : 'eventual' });
-  consistencyByStore.set(store, strong);
-  return store;
-}
-const readOptions = store => consistencyByStore.get(store) === false ? {} : { consistency: 'strong' };
+const storeName = 'bundang-bus-feedback';
 const key = id => `rooms/${id}`;
 const legacyKey = id => `room:${id}`;
 const file = id => path.join(dir, `${id}.json`);
 const parse = value => value == null ? null : typeof value === 'string' ? JSON.parse(value) : structuredClone(value);
-export function connectFeedbackLambda(event) {
-  if (!event?.blobs) return null;
-  // connectLambda writes process-global context. Capture a configured store while
-  // it is installed, then restore the previous context for the next invocation.
-  const previous = process.env.NETLIFY_BLOBS_CONTEXT;
-  try {
-    connectLambda(event);
-    return createBlobStore();
-  } finally {
-    if (previous === undefined) delete process.env.NETLIFY_BLOBS_CONTEXT;
-    else process.env.NETLIFY_BLOBS_CONTEXT = previous;
-  }
-}
+export const connectFeedbackLambda = event => connectBlobLambda(event, storeName);
 function backend(deps) {
   if (deps.store) return deps.store;
   return process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT || globalThis.netlifyBlobsContext
-    ? createBlobStore() : null;
+    ? createBlobStore(storeName) : null;
 }
 export function createMemoryFeedbackStore() {
   const values = new Map();

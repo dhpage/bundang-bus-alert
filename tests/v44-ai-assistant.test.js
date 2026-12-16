@@ -139,7 +139,8 @@ test('다중 후보 정류장 상·하행 매칭: 반대 방향 첫 정류장·�
   assert.equal(busLeg.boardStation.stationId, '206009003');
   assert.equal(busLeg.alightStation.stationId, '206009011');
   assert.equal(busLeg.isRealtimeWait, true);
-  assert.equal(busLeg.waitSec, 180);
+  const accessWalkSec = cand.legs.slice(0, cand.legs.indexOf(busLeg)).reduce((sum, leg) => sum + leg.durationSec, 0);
+  assert.equal(busLeg.waitSec + accessWalkSec, 180);
 });
 
 test('직통 질문 응답 및 직통 미존재 시 1회 환승 대안 안내(NO_DIRECT_ROUTE_FALLBACK_TRANSFER)', async () => {

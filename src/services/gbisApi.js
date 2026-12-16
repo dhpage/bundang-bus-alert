@@ -368,7 +368,7 @@ export async function searchStations(keyword = '', options = {}) {
 
   const result = await fetchServerlessEnvelope(
     'gbis-station',
-    { keyword: trimmed },
+    { keyword: trimmed, directions: options.directions },
     options
   );
 

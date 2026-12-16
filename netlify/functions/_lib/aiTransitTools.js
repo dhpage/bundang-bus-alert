@@ -5,6 +5,7 @@ import {
   fetchGbisOperation,
   getCachedStationMeta,
   getDataGoKrApiKey,
+  parseGbisTimestampToKstIso,
   registerCacheClearHook,
 } from './gbisClient.js';
 import {
@@ -13,13 +14,16 @@ import {
   haversineDistanceMeters,
   mapRouteType,
   normalizeStationList,
+  normalizeRouteInfo,
   shouldExcludeNonStopStation,
   toFiniteCoord,
   toOptionalInt,
 } from './normalizers.js';
 import { isSeongnamStation, runWithConcurrency } from './seongnamCarriers.js';
+import { getPublicStationBundle, searchPublicStations } from './gbisPublic.js';
 import { planLocalTransitRoutes } from './transitGraph.js';
 import { isInvalidDirectionOrStopName } from '../../../src/services/directionLabels.js';
+import { parseRouteDeparture, toRouteKstIso } from '../../../src/engine/routeTime.js';
 
 const MAX_ENDPOINT_CANDIDATES = 4;
 const MAX_ROUTE_BUNDLES = 6;
@@ -136,9 +140,25 @@ function createUpstreamError(cause, message = 'GBIS API 호출 중 오류가 발
   return new GbisError('UPSTREAM_ERROR', message, { retryable: true, statusCode: 502 });
 }
 
+function allowOfficialFallback(deps, error) {
+  return error?.code !== 'MISSING_API_KEY' && (deps.publicFetchImpl || deps.allowPublicFallback || !deps.fetchImpl);
+}
+
 async function fetchViaRoutesForStation(stationId, gbisDeps) {
-  const fetchArrivalFallback = () =>
-    fetchGbisOperation({
+  try {
+    return await lookupViaRoutes(stationId, gbisDeps);
+  } catch (error) {
+    if (!allowOfficialFallback(gbisDeps, error)) throw error;
+    const result = await getPublicStationBundle(stationId, {
+      fetchImpl: gbisDeps.publicFetchImpl, timeoutMs: ARRIVAL_TIMEOUT_MS,
+    });
+    return { items: result.viaItems, publicArrivals: result.arrivalItems };
+  }
+}
+
+async function lookupViaRoutes(stationId, gbisDeps) {
+  const fetchArrivalFallback = async () => ({
+    ...await fetchGbisOperation({
       servicePath: 'busarrivalservice/v2',
       operation: 'getBusArrivalListv2',
       params: { stationId },
@@ -146,7 +166,9 @@ async function fetchViaRoutesForStation(stationId, gbisDeps) {
       cacheTtlMs: 15000,
       timeoutMs: Math.min(ARRIVAL_TIMEOUT_MS, gbisDeps.timeoutMs ?? ARRIVAL_TIMEOUT_MS),
       ...gbisDeps,
-    });
+    }),
+    isArrivalResponse: true,
+  });
 
   if (isViaServiceBlocked()) {
     return fetchArrivalFallback();
@@ -419,6 +441,9 @@ export async function resolveStationCandidates(
         cacheTtlMs: DEFAULT_CACHE_TTL_MS,
         timeoutMs: deps.timeoutMs ?? REQUEST_TIMEOUT_MS,
         ...gbisDeps,
+      }).catch(async error => {
+        if (!allowOfficialFallback(gbisDeps, error)) throw error;
+        return { items: await searchPublicStations(kw, { fetchImpl: gbisDeps.publicFetchImpl }) };
       });
       return prioritizeSeongnamStations(normalizeStationList(res.items || []));
     };
@@ -558,6 +583,17 @@ function selectTargetRouteIds(fromByRoute, toByRoute, maxBundles = MAX_ROUTE_BUN
   return selected;
 }
 
+function viaStopTimetable(item) {
+  return {
+    firstTime: item?.firstTime || item?.firstBusTime,
+    lastTime: item?.lastTime || item?.lastBusTime,
+  };
+}
+
+function viaStop(station, stationSeq, item) {
+  return { ...station, stationSeq, hasReliableStationSequence: true, stopTimetable: viaStopTimetable(item) };
+}
+
 function buildSynthesizedDirectRoutes({ fromByRoute, toByRoute, stationLookup, coveredRouteIds }) {
   const extraRoutes = [];
   const extraStationsMap = new Map();
@@ -582,11 +618,11 @@ function buildSynthesizedDirectRoutes({ fromByRoute, toByRoute, stationLookup, c
 
         sampleItem = sampleItem || f.item || t.item;
         if (!validStopsBySeq.has(f.staOrder)) {
-          validStopsBySeq.set(f.staOrder, { ...fSt, stationSeq: f.staOrder, hasReliableStationSequence: true });
+          validStopsBySeq.set(f.staOrder, viaStop(fSt, f.staOrder, f.item));
           extraStationsMap.set(fSt.stationId, fSt);
         }
         if (!validStopsBySeq.has(t.staOrder)) {
-          validStopsBySeq.set(t.staOrder, { ...tSt, stationSeq: t.staOrder, hasReliableStationSequence: true });
+          validStopsBySeq.set(t.staOrder, viaStop(tSt, t.staOrder, t.item));
           extraStationsMap.set(tSt.stationId, tSt);
         }
       }
@@ -604,7 +640,8 @@ function buildSynthesizedDirectRoutes({ fromByRoute, toByRoute, stationLookup, c
       routeId,
       routeName: cleanStr(sampleItem.routeName || sampleItem.routeNm) || routeId,
       routeType,
-      intervalSec: 600,
+      routeInfo: normalizeRouteInfo(sampleItem, routeId),
+      turnSeq: toOptionalInt(sampleItem.turnSeq),
       isViaSynthesized: true,
       stations: orderedStops,
     });
@@ -713,11 +750,12 @@ async function synthesizeHubTransferRoutes({
           routeId,
           routeName: cleanStr(f.item.routeName || f.item.routeNm) || routeId,
           routeType,
-          intervalSec: 600,
+          routeInfo: normalizeRouteInfo(f.item, routeId),
+          turnSeq: toOptionalInt(f.item.turnSeq),
           isViaSynthesized: true,
           stations: [
-            { ...fSt, stationSeq: f.staOrder, hasReliableStationSequence: true },
-            { ...hubSt, stationSeq: hMatch.seq, hasReliableStationSequence: true },
+            viaStop(fSt, f.staOrder, f.item),
+            viaStop(hubSt, hMatch.seq, hMatch.item),
           ],
         });
         firstLegCount += 1;
@@ -746,11 +784,12 @@ async function synthesizeHubTransferRoutes({
           routeId,
           routeName: cleanStr(t.item.routeName || t.item.routeNm) || routeId,
           routeType,
-          intervalSec: 600,
+          routeInfo: normalizeRouteInfo(hMatch.item, routeId),
+          turnSeq: toOptionalInt(hMatch.item.turnSeq),
           isViaSynthesized: true,
           stations: [
-            { ...hubSt, stationSeq: hMatch.seq, hasReliableStationSequence: true },
-            { ...tSt, stationSeq: t.staOrder, hasReliableStationSequence: true },
+            viaStop(hubSt, hMatch.seq, hMatch.item),
+            viaStop(tSt, t.staOrder, t.item),
           ],
         });
         secondLegCount += 1;
@@ -779,6 +818,28 @@ function parseArrivalWait(item) {
   return null;
 }
 
+function collectRouteArrivals(arrivalsByStop, stationId, response, nowMs) {
+  const observedMs = Date.parse(parseGbisTimestampToKstIso(response.queryTime, toRouteKstIso(nowMs)));
+  if (!Number.isFinite(observedMs) || observedMs < nowMs - 60000 || observedMs > nowMs + 60000) return;
+  for (const item of response.items || []) {
+    const routeId = cleanStr(item?.routeId);
+    if (!routeId || item?.isLinkedArrival || ['STOP', 'WAIT'].includes(cleanStr(item.flag).toUpperCase())) continue;
+    const seq = toOptionalInt(item.staOrder) ?? '';
+    const times = [1, 2].flatMap((suffix) => {
+      const seconds = toOptionalInt(item[`predictTimeSec${suffix}`]);
+      const minutes = toOptionalInt(item[`predictTime${suffix}`]);
+      if (seconds !== null && seconds >= 0) return [observedMs + seconds * 1000];
+      if (minutes !== null && (minutes > 0 || (minutes === 0 && (item[`plateNo${suffix}`] ||
+        toOptionalInt(item[`locationNo${suffix}`]) === 0)))) return [observedMs + minutes * 60000];
+      return [];
+    });
+    if (times.length) {
+      const key = `${stationId}:${routeId}:${seq}`;
+      arrivalsByStop.set(key, [...new Set([...(arrivalsByStop.get(key) || []), ...times])].sort((a, b) => a - b));
+    }
+  }
+}
+
 /**
  * Plans GBIS-verified transit routes supporting single explicit stationId,
  * multi-candidate station resolution (up to 8x8), bounded route metadata fetch (<=6)
@@ -801,6 +862,11 @@ export async function planMultiCandidateTransitRoutes({
   }
 
   const gbisDeps = { ...deps, apiKey };
+  const nowMs = deps.now == null ? Date.now() : new Date(deps.now).getTime();
+  const useLive = departAt == null;
+  const departureMs = useLive ? nowMs : parseRouteDeparture(departAt);
+  if (!Number.isFinite(departureMs)) throw new Error('INVALID_DEPARTURE_TIME');
+  const departureIso = toRouteKstIso(departureMs);
   const budgetDeadline = Date.now() + ENRICH_BUDGET_MS;
 
   const [originResolution, destResolution] = await Promise.all([
@@ -833,11 +899,10 @@ export async function planMultiCandidateTransitRoutes({
   await runWithConcurrency(allStationIds, MAX_CONCURRENCY, async (stationId) => {
     try {
       const res = await fetchViaRoutesForStation(stationId, gbisDeps);
-      viaResults.set(stationId, res.items || []);
+      viaResults.set(stationId, res);
       viaSuccessCount += 1;
     } catch (err) {
       viaError = viaError || err;
-      viaResults.set(stationId, []);
     }
   });
 
@@ -848,11 +913,8 @@ export async function planMultiCandidateTransitRoutes({
   const fromByRoute = new Map();
   const toByRoute = new Map();
 
-  const preloadedWaits = {};
-  const stationsWithPreloadedWaits = new Set();
-
   for (const st of originResolution.candidates) {
-    const items = viaResults.get(st.stationId) || [];
+    const items = viaResults.get(st.stationId)?.items || [];
     for (const item of items) {
       const routeId = cleanStr(item?.routeId);
       if (!routeId) continue;
@@ -860,16 +922,11 @@ export async function planMultiCandidateTransitRoutes({
       const list = fromByRoute.get(routeId) || [];
       list.push({ stationId: st.stationId, staOrder: staOrder && staOrder > 0 ? staOrder : null, item });
       fromByRoute.set(routeId, list);
-      const parsedWait = parseArrivalWait(item);
-      if (parsedWait) {
-        preloadedWaits[`${st.stationId}:${routeId}`] = parsedWait;
-        stationsWithPreloadedWaits.add(st.stationId);
-      }
     }
   }
 
   for (const st of destResolution.candidates) {
-    const items = viaResults.get(st.stationId) || [];
+    const items = viaResults.get(st.stationId)?.items || [];
     for (const item of items) {
       const routeId = cleanStr(item?.routeId);
       if (!routeId) continue;
@@ -923,7 +980,7 @@ export async function planMultiCandidateTransitRoutes({
   }
 
   const extraRoutes = [];
-  const extraStations = [];
+  const extraStations = [...stationLookup.values()];
   const coveredRouteIds = new Set();
 
   for (const bundle of bundles) {
@@ -938,13 +995,18 @@ export async function planMultiCandidateTransitRoutes({
     coveredRouteIds.add(bundle.routeInfo.routeId);
     const stations = bundle.stations.filter(
       (s) => !s.isNonStop && !s.isNonStopException && !shouldExcludeNonStopStation(s)
-    );
+    ).map((station) => {
+      const found = viaResults.get(station.stationId)?.items?.find((item) =>
+        cleanStr(item.routeId) === bundle.routeInfo.routeId && toOptionalInt(item.staOrder) === station.stationSeq);
+      return found ? { ...station, stopTimetable: viaStopTimetable(found) } : station;
+    });
     extraStations.push(...stations);
     extraRoutes.push({
       routeId: bundle.routeInfo.routeId,
       routeName: bundle.routeInfo.routeName,
       routeType: bundle.routeInfo.routeType,
-      intervalSec: bundle.routeInfo.peekAlloc ? bundle.routeInfo.peekAlloc * 60 : 600,
+      routeInfo: bundle.routeInfo,
+      turnSeq: bundle.turnSeq,
       stations,
     });
   }
@@ -990,19 +1052,19 @@ export async function planMultiCandidateTransitRoutes({
         ...(allowAirportPriority ? { allowAirportPriority: true } : {}),
       };
 
-  let plan = planLocalTransitRoutes({
+  const graphOptions = {
     origin: graphOrigin,
     destination: graphDest,
     sortBy,
-    departAt,
+    departAt: departureIso,
     extraStations,
     extraRoutes,
-    realtimeWaits: preloadedWaits,
     verifiedOnly: true,
-  });
+  };
+  let discovery = planLocalTransitRoutes({ ...graphOptions, discover: true });
 
-  // If no direct or bundle-transfer route was found, synthesize 1-transfer options via Bundang major hubs using via-routes.
-  if (plan.candidates.length === 0) {
+  // Preserve the verified connection between endpoints when the main route bundle is unavailable.
+  if (discovery.candidates.length === 0) {
     const hubSynthesized = await synthesizeHubTransferRoutes({
       originInputName: originResolution.inputName,
       destInputName: destResolution.inputName,
@@ -1015,86 +1077,52 @@ export async function planMultiCandidateTransitRoutes({
     if (hubSynthesized.extraRoutes.length > 0) {
       extraRoutes.push(...hubSynthesized.extraRoutes);
       extraStations.push(...hubSynthesized.extraStations);
-      plan = planLocalTransitRoutes({
-        origin: graphOrigin,
-        destination: graphDest,
-        sortBy,
-        departAt,
-        extraStations,
-        extraRoutes,
-        realtimeWaits: {},
-        verifiedOnly: true,
-      });
+      discovery = planLocalTransitRoutes({ ...graphOptions, discover: true });
     }
   }
 
-  if (!plan.origin || !plan.destination) {
+  if (!discovery.origin || !discovery.destination) {
     return {
       ok: false,
-      failureCode:
-        originResolution.exactStationId || destResolution.exactStationId
-          ? 'STATION_NOT_FOUND'
-          : 'NO_ROUTE_FOUND',
+      failureCode: 'STATION_NOT_FOUND',
       originResolution,
       destResolution,
-      plan,
+      plan: discovery,
     };
   }
 
-  // Query live arrivals ONLY for up to 3 boarding stations used by top recommended candidates.
-  const boardingStationIds = originResolution.exactStationId
-    ? [plan.origin.stationId]
-    : [
-        ...new Set(
-          plan.candidates
-            .slice(0, 4)
-            .map((cand) => cand.legs?.find((l) => l.mode === 'BUS')?.boardStation?.stationId)
-            .filter(Boolean)
-        ),
-      ].slice(0, 3);
-
-  const realtimeWaits = { ...preloadedWaits };
-  const missingArrivalStationIds = boardingStationIds.filter((stId) => !stationsWithPreloadedWaits.has(stId));
-  if (missingArrivalStationIds.length > 0 && plan.candidates.length > 0) {
-    await runWithConcurrency(missingArrivalStationIds, 3, async (stId) => {
+  const arrivalsByStop = new Map();
+  if (useLive && discovery.boardingStops) {
+    const { primary, transfer } = discovery.boardingStops;
+    const stationIds = [...new Set([...primary.slice(0, 4), ...transfer.slice(0, 4)])];
+    await runWithConcurrency(stationIds, MAX_CONCURRENCY, async (stationId) => {
+      const cached = viaResults.get(stationId);
+      if (cached?.publicArrivals) {
+        collectRouteArrivals(arrivalsByStop, stationId, { items: cached.publicArrivals }, nowMs);
+        return;
+      }
+      if (cached?.isArrivalResponse) {
+        collectRouteArrivals(arrivalsByStop, stationId, cached, nowMs);
+        return;
+      }
       try {
         const arrivals = await fetchGbisOperation({
+          ...gbisDeps,
           servicePath: 'busarrivalservice/v2',
           operation: 'getBusArrivalListv2',
-          params: { stationId: stId },
+          params: { stationId },
           listKey: 'busArrivalList',
           cacheTtlMs: 0,
           timeoutMs: Math.min(ARRIVAL_TIMEOUT_MS, gbisDeps.timeoutMs ?? ARRIVAL_TIMEOUT_MS),
-          ...gbisDeps,
         });
-        for (const item of arrivals.items || []) {
-          const parsedWait = parseArrivalWait(item);
-          if (parsedWait && item.routeId) {
-            realtimeWaits[`${stId}:${cleanStr(item.routeId)}`] = parsedWait;
-          }
-        }
+        collectRouteArrivals(arrivalsByStop, stationId, arrivals, nowMs);
       } catch {
-        // Real-time arrival wait is optional enrichment.
+        // Continue with GBIS timetable data when live arrivals cannot be retrieved.
       }
     });
-
-    if (Object.keys(realtimeWaits).length > 0 && missingArrivalStationIds.length > 0) {
-      const refreshedPlan = planLocalTransitRoutes({
-        origin: graphOrigin,
-        destination: graphDest,
-        sortBy,
-        departAt,
-        extraStations,
-        extraRoutes,
-        realtimeWaits,
-        verifiedOnly: true,
-      });
-      if (refreshedPlan.origin && refreshedPlan.destination) {
-        plan = refreshedPlan;
-      }
-    }
   }
 
+  const plan = planLocalTransitRoutes({ ...graphOptions, arrivalsByStop });
   if (plan.candidates.length > 0) {
     const topBusLegs = (plan.candidates[0]?.legs || []).filter((l) => l.mode === 'BUS');
     const topBoard = topBusLegs[0]?.boardStation;
@@ -1117,11 +1145,10 @@ export async function planMultiCandidateTransitRoutes({
 
   return {
     ok: plan.candidates.length > 0,
-    failureCode: plan.candidates.length > 0 ? null : 'NO_ROUTE_FOUND',
+    failureCode: plan.candidates.length > 0 ? null : plan.serviceStatus === 'NO_ROUTE' ? 'NO_ROUTE_FOUND' : plan.serviceStatus,
     originResolution,
     destResolution,
     plan,
-    realtimeWaits,
   };
 }
 

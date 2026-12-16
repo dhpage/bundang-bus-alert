@@ -19,7 +19,7 @@ export const lines = [
 
 export function gbisFixture(routes = lines) {
   return {
-    apiKey: 'test', geminiApiKey: '',
+    apiKey: 'test', geminiApiKey: '', now: '2026-12-16T12:00:00+09:00',
     fetchImpl: async input => {
       const url = new URL(input);
       const operation = url.pathname.split('/').at(-1);
@@ -35,7 +35,14 @@ export function gbisFixture(routes = lines) {
         getBusStationRouteListv2: { busRouteList: via },
         getBusRouteInfoItemv2: { busRouteInfoItem: route },
         getBusRouteStationListv2: { busRouteStationList: route?.stops.slice().reverse() },
-        getBusArrivalListv2: { busArrivalList: via.map(v => ({ ...v, predictTime1: 4, locationNo1: 2 })) },
+        getBusArrivalListv2: { busArrivalList: via.map(v => ({
+          ...v,
+          predictTime1: 4,
+          locationNo1: 2,
+          ...(v.routeName === '704' || v.routeName === '705'
+            ? { predictTime2: v.routeName === '704' ? 16 : 35, locationNo2: 10 }
+            : {}),
+        })) },
       }[operation];
       if (!body) throw new Error('Unexpected request for ' + operation);
       return Response.json({ msgHeader: { resultCode: 0 }, msgBody: body });

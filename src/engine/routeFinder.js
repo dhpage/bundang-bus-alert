@@ -6,6 +6,7 @@
 
 import { evaluateTransferOption } from './transfer.js';
 import { compareTaxiAndBus } from './taxiFare.js';
+import { createRouteTimetable, getRouteBoarding, parseRouteDeparture, toRouteKstIso } from './routeTime.js';
 
 export const ROUTE_SORT_OPTIONS = Object.freeze({
   FASTEST: 'FASTEST',
@@ -197,79 +198,38 @@ function computeWalkSeconds(walkMeters) {
   return Math.max(30, Math.round(walkMeters / WALK_SPEED_MPS));
 }
 
-function getHeadwaySeconds(route) {
-  const peek = Number(route?.peekAlloc);
-  const nPeek = Number(route?.nPeekAlloc);
-  const allocMin = Number.isFinite(peek) && peek > 0
-    ? peek
-    : Number.isFinite(nPeek) && nPeek > 0
-      ? nPeek
-      : 12;
-  return Math.max(180, Math.min(1800, Math.round(allocMin * 60)));
-}
-
-function estimateWaitInfo({ routeEntry, boardStop, arrivalsByStationId }) {
-  const routeId = routeEntry.route.routeId;
-  const stationArrivals = arrivalsByStationId?.[boardStop.stationId];
-
-  if (Array.isArray(stationArrivals)) {
-    const matched = stationArrivals.find(
-      (arr) =>
-        arr &&
-        !arr.isLinkedArrival &&
-        String(arr.routeId) === routeId &&
-        (boardStop.stationSeq == null ||
-          arr.staOrder == null ||
-          Number(arr.staOrder) === Number(boardStop.stationSeq))
-    ) || stationArrivals.find((arr) => arr && !arr.isLinkedArrival && String(arr.routeId) === routeId);
-
-    const eta1 = Number(matched?.firstBus?.rawEtaSec);
-    if (matched?.firstBus && Number.isFinite(eta1) && eta1 >= 0) {
-      const eta2 = Number(matched?.secondBus?.rawEtaSec);
-      return {
-        waitSec: Math.round(eta1),
-        secondWaitSec: Number.isFinite(eta2) && eta2 > eta1 ? Math.round(eta2) : null,
-        isRealtimeWait: true,
-      };
-    }
-  }
-
-  const secPerStop =
-    routeEntry.route.routeType === 'WIDE' ||
-    routeEntry.route.routeType === 'EXPRESS' ||
-    routeEntry.route.routeType === 'AIRPORT'
-      ? 120
-      : 90;
-
-  if (Array.isArray(routeEntry.buses) && routeEntry.buses.length > 0 && boardStop.stationSeq != null) {
-    const boardSeq = Number(boardStop.stationSeq);
-    const totalStops = routeEntry.stations.length;
-    const etas = routeEntry.buses
-      .map((bus) => {
-        const curSeq = Number(bus?.currentStationSeq);
-        if (!Number.isFinite(curSeq)) return null;
-        const diff = boardSeq - curSeq;
-        const stopsAway = diff > 0 ? diff : totalStops + diff;
-        return Math.max(1, stopsAway) * secPerStop;
-      })
-      .filter((v) => v !== null)
-      .sort((a, b) => a - b);
-
-    if (etas.length > 0) {
-      return {
-        waitSec: Math.round(etas[0]),
-        secondWaitSec: etas[1] ? Math.round(etas[1]) : null,
-        isRealtimeWait: false,
-      };
-    }
-  }
-
-  const headway = getHeadwaySeconds(routeEntry.route);
-  return {
-    waitSec: Math.round(headway / 2),
-    secondWaitSec: Math.round(headway * 1.5),
-    isRealtimeWait: false,
-  };
+function getTimedWait({ routeEntry, boardStop, arrivalsByStationId, readyMs, currentMs }) {
+  const route = routeEntry.route;
+  const inbound = route.turnSeq != null && boardStop.stationSeq > route.turnSeq;
+  const stops = routeEntry.stations;
+  const stopIndex = stops.indexOf(boardStop);
+  const originIndex = inbound ? stops.findIndex((stop) => stop.stationSeq >= route.turnSeq) : 0;
+  const offsetSec = stopIndex > originIndex ? estimateSegmentRide({
+    route, stations: stops, fromIdx: originIndex, toIdx: stopIndex,
+  }).rideSec : 0;
+  const timetable = createRouteTimetable({
+    firstTime: inbound ? route.downFirstTime : route.upFirstTime ?? route.firstTime,
+    lastTime: inbound ? route.downLastTime : route.upLastTime ?? route.lastTime,
+    fixedTimes: inbound ? route.downFixedTimes : route.fixedTimes,
+    peekAlloc: route.peekAlloc,
+    nPeekAlloc: route.nPeekAlloc,
+    offsetSec,
+  });
+  const liveTimes = currentMs == null ? [] : (arrivalsByStationId[boardStop.stationId] || [])
+    .filter((arrival) => !arrival?.isLinkedArrival && String(arrival?.routeId) === route.routeId &&
+      (arrival.staOrder != null ? Number(arrival.staOrder) === Number(boardStop.stationSeq)
+        : stops.filter((stop) => stop.stationId === boardStop.stationId).length === 1))
+    .flatMap((arrival) => [arrival.firstBus?.rawEtaSec, arrival.secondBus?.rawEtaSec]
+      .filter((eta) => Number.isFinite(eta) && eta >= 0)
+      .map((eta) => (Date.parse(arrival.fetchedAt) || currentMs) + eta * 1000))
+    .sort((a, b) => a - b);
+  const boarding = getRouteBoarding({ readyMs, timetable, liveTimes });
+  return boarding.status === 'AVAILABLE' ? {
+    waitSec: Math.max(0, Math.ceil((boarding.boardingMs - readyMs) / 1000)),
+    boardingAt: toRouteKstIso(boarding.boardingMs),
+    waitSource: boarding.source,
+    isRealtimeWait: boarding.source === 'REALTIME',
+  } : null;
 }
 
 function estimateSegmentRide({ route, stations, fromIdx, toIdx }) {
@@ -357,6 +317,7 @@ function buildBusLeg({ route, boardStop, alightStop, segment, waitInfo }) {
     routeId: route.routeId,
     routeName: route.routeName,
     routeType: route.routeType || 'REGULAR',
+    routeTypeLabel: route.routeTypeLabel,
     boardStation: {
       stationId: boardStop.stationId,
       stationName: boardStop.stationName,
@@ -379,6 +340,7 @@ function buildBusLeg({ route, boardStop, alightStop, segment, waitInfo }) {
     passStations: segment.passStations,
     waitSec: waitInfo.waitSec,
     isRealtimeWait: Boolean(waitInfo.isRealtimeWait),
+    ...(waitInfo.boardingAt ? { boardingAt: waitInfo.boardingAt, waitSource: waitInfo.waitSource } : {}),
     rideSec: segment.rideSec,
     durationSec: waitInfo.waitSec + segment.rideSec,
     distanceMeters: segment.distanceMeters,
@@ -440,6 +402,10 @@ function finalizeCandidate({
     type,
     transferCount: type === 'DIRECT' ? 0 : 1,
     totalDurationSec,
+    ...(departAt && Number.isFinite(parseRouteDeparture(departAt)) ? {
+      departAt,
+      estimatedArrivalAt: toRouteKstIso(parseRouteDeparture(departAt) + totalDurationSec * 1000),
+    } : {}),
     totalWalkSec,
     totalWaitSec,
     totalRideSec,
@@ -524,6 +490,7 @@ export function findTransitRoutes({
   arrivalsByStationId = {},
   sortBy = ROUTE_SORT_OPTIONS.FASTEST,
   departAt = null,
+  nowMs = Date.now(),
   maxResults = 6,
 } = {}) {
   const normalizedRoutes = normalizeRoutesCatalog(routesCatalog);
@@ -552,6 +519,17 @@ export function findTransitRoutes({
   }
 
   const rawCandidates = [];
+  const departureMs = departAt ? parseRouteDeparture(departAt) : nowMs;
+  if (!Number.isFinite(departureMs)) return [];
+  const departureIso = toRouteKstIso(departureMs);
+  function getWait(routeEntry, boardStop, elapsedSec) {
+    const params = { routeEntry, boardStop, arrivalsByStationId };
+    return getTimedWait({
+      ...params,
+      readyMs: departureMs + elapsedSec * 1000,
+      currentMs: departAt ? null : nowMs,
+    });
+  }
 
   // 1. Direct (0-transfer) routes
   for (const entry of normalizedRoutes) {
@@ -569,12 +547,9 @@ export function findTransitRoutes({
           fromIdx: board.index,
           toIdx: alight.index,
         });
-        const waitInfo = estimateWaitInfo({
-          routeEntry: entry,
-          boardStop: board.stop,
-          arrivalsByStationId,
-        });
         const accessWalkSec = computeWalkSeconds(board.walkMeters);
+        const waitInfo = getWait(entry, board.stop, accessWalkSec);
+        if (!waitInfo) continue;
         const egressWalkSec = computeWalkSeconds(alight.walkMeters);
         const totalSec = accessWalkSec + waitInfo.waitSec + segment.rideSec + egressWalkSec;
 
@@ -624,7 +599,7 @@ export function findTransitRoutes({
           destination: normDest,
           transferStation: null,
           legs,
-          departAt,
+          departAt: departureIso,
         })
       );
     }
@@ -673,11 +648,8 @@ export function findTransitRoutes({
                 fromIdx: boardA.index,
                 toIdx: idxA,
               });
-              const waitA = estimateWaitInfo({
-                routeEntry: entryA,
-                boardStop: boardA.stop,
-                arrivalsByStationId,
-              });
+              const waitA = getWait(entryA, boardA.stop, accessWalkSec);
+              if (!waitA) continue;
 
               const segB = estimateSegmentRide({
                 route: entryB.route,
@@ -685,32 +657,11 @@ export function findTransitRoutes({
                 fromIdx: idxB,
                 toIdx: alightB.index,
               });
-              const waitB = estimateWaitInfo({
-                routeEntry: entryB,
-                boardStop: transferIn,
-                arrivalsByStationId,
-              });
-
               const arriveTransferSec = accessWalkSec + waitA.waitSec + segA.rideSec;
-              const headwayB = getHeadwaySeconds(entryB.route);
-              let nextBusBAtSec = waitB.waitSec;
-              if (waitB.isRealtimeWait) {
-                while (nextBusBAtSec < arriveTransferSec + transferWalkSec) {
-                  if (
-                    waitB.secondWaitSec &&
-                    waitB.secondWaitSec >= arriveTransferSec + transferWalkSec &&
-                    nextBusBAtSec < waitB.secondWaitSec
-                  ) {
-                    nextBusBAtSec = waitB.secondWaitSec;
-                  } else {
-                    nextBusBAtSec += headwayB;
-                  }
-                }
-              } else {
-                nextBusBAtSec = arriveTransferSec + transferWalkSec + waitB.waitSec;
-              }
-
-              const effectiveWaitB = Math.max(0, nextBusBAtSec - (arriveTransferSec + transferWalkSec));
+              const waitB = getWait(entryB, transferIn, arriveTransferSec + transferWalkSec);
+              if (!waitB) continue;
+              const effectiveWaitB = waitB.waitSec;
+              const nextBusBAtSec = arriveTransferSec + transferWalkSec + effectiveWaitB;
               const transferEval = evaluateTransferOption({
                 legA: { rawEtaSec: arriveTransferSec, routeName: entryA.route.routeName },
                 legB: { rawEtaSec: nextBusBAtSec, routeName: entryB.route.routeName },
@@ -803,7 +754,7 @@ export function findTransitRoutes({
           summaryKo: item.transferEval.summaryKo,
         },
         legs,
-        departAt,
+        departAt: departureIso,
       })
     );
   }

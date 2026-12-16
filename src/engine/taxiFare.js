@@ -1,3 +1,4 @@
+import { timedPlanFare } from './fareLedger.js';
 /**
  * Pure Seongnam-si (Gyeonggi) taxi fare & Gyeonggi bus fare comparison engine.
  * 100% pure functions (Browser & Node.js compatible, no window/document/fetch/localStorage).
@@ -319,7 +320,7 @@ export function compareTaxiAndBus({
       ? toFiniteNonNegative(straightDistanceMeters, 0)
       : busLegMeters;
 
-  const busFare = calculateBusTripFare({
+  const busFare = timedPlanFare(safeLegs) ?? calculateBusTripFare({
     legs: safeLegs,
     totalDistanceMeters: busLegMeters > 0 ? busLegMeters : effectiveStraight,
   });

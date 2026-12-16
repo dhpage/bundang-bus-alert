@@ -1,3 +1,4 @@
+import { TransitLedgerPanel } from './components/mobility/TransitLedgerPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Bus, ChevronDown, ChevronUp, Download, MapPin, RefreshCw, Route as RouteIcon } from 'lucide-react';
 import { version } from '../package.json';
@@ -1474,6 +1475,7 @@ export default function App() {
             activeTab === 'feedback' ? 'min-h-0 md:px-6 md:py-5' : 'px-3.5 sm:px-6 py-4 sm:py-6'
           }`}
         >
+          {activeTab === 'ledger' && <TransitLedgerPanel />}
           {activeTab === 'notices' && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1">
               <NoticesView />

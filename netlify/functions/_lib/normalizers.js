@@ -840,10 +840,8 @@ async function fetchRouteMetadataBundle(routeId, deps = {}) {
   const primaryInfo = normalizeRouteInfo(rawInfo, cleanId);
   const hasTimes = Boolean(
     primaryInfo && (
-      primaryInfo.upFirstTime ||
-      primaryInfo.downFirstTime ||
-      primaryInfo.upLastTime ||
-      primaryInfo.downLastTime
+      (primaryInfo.upFirstTime && primaryInfo.upLastTime) ||
+      (primaryInfo.downFirstTime && primaryInfo.downLastTime)
     )
   );
   const canUsePublic = Boolean(publicFetchImpl || allowPublicFlag || !gbisDeps.fetchImpl);

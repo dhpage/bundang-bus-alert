@@ -13,7 +13,7 @@ function rideRoute(route, stations, polyline) {
   return normalizeRoute({ route, stations, path });
 }
 
-export function useRideData({ plan, route, stations, polyline, nearbyStations, onReroute, onLocation }) {
+export function useRideData({ plan, route, stations, polyline, nearbyStations, onReroute, onLocation, navigation }) {
   const [nearbyRoutes, setNearbyRoutes] = useState([]);
   const [arrivals, setArrivals] = useState([]);
   const [stationId, setStationId] = useState(null);
@@ -34,11 +34,11 @@ export function useRideData({ plan, route, stations, polyline, nearbyStations, o
     return [...byId.values()];
   }, [nearbyRoutes, plan, route, stations, polyline]);
 
-  const session = useMobilitySession({ routes, plan, arrivals, onReroute });
-  const live = session.enabled && !session.simulation;
-  const position = live ? session.map.position : null;
-  const routeId = live ? session.selectedRouteId : null;
-  const target = live ? session.map.targetStop : null;
+  const session = useMobilitySession({ routes, plan, arrivals, onReroute, navigation });
+  const live = session.enabled && !session.simulation && !navigation?.paused;
+  const position = live ? (navigation || session.map).position : null;
+  const routeId = navigation ? navigation.routeId : live ? session.selectedRouteId : null;
+  const target = navigation ? navigation.targetStop : live ? session.map.targetStop : null;
   const targetId = target?.stationId || target?.id;
   const targetSeq = target?.stationSeq;
 
@@ -109,5 +109,5 @@ export function useRideData({ plan, route, stations, polyline, nearbyStations, o
     poll();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [routeId, targetId, targetSeq]);
-  return session;
+  return { ...session, nearbyRoutes, arrivals };
 }

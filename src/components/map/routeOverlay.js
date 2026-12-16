@@ -185,6 +185,8 @@ export function buildRoutePlanGeoJson(routePlan) {
         featureType: 'route-plan-leg',
         planId,
         legIndex: i,
+        geometrySource: mode === 'BUS' ? leg.geometrySource || 'station_fallback' : 'walk',
+        active: routePlan.activeLegIndex == null || i === routePlan.activeLegIndex,
         mode,
         color,
         routeId: leg.routeId != null ? String(leg.routeId) : '',
@@ -687,7 +689,8 @@ export function syncRouteOverlayLayers(map, routePlan, options = {}) {
         map.setPaintProperty(
           ROUTE_OVERLAY_BUS_LINE_LAYER_ID,
           'line-opacity',
-          paintStyle.busLineOpacity
+          routePlan?.activeLegIndex == null ? paintStyle.busLineOpacity
+            : ['case', ['get', 'active'], 1, 0.52]
         );
         map.setLayoutProperty(ROUTE_OVERLAY_BUS_LINE_LAYER_ID, 'visibility', visibility);
       }
@@ -772,7 +775,8 @@ export function syncRouteOverlayLayers(map, routePlan, options = {}) {
         },
         paint: {
           'line-color': ['coalesce', ['get', 'color'], '#16A34A'],
-          'line-opacity': paintStyle.busLineOpacity,
+          'line-opacity': routePlan?.activeLegIndex == null ? paintStyle.busLineOpacity
+            : ['case', ['get', 'active'], 1, 0.52],
           'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 13, 5.8, 16, 8],
         },
       },

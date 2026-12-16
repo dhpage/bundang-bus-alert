@@ -66,8 +66,8 @@ for (const mode of ['local', 'Blobs v1']) {
       return JSON.parse(response.body).data?.notices;
     }
     const initial = await call('GET');
-    assert.equal(initial[0].tag, 'v4.7 Dev');
-    for (let n = 0; n <= 7; n++) assert.ok(initial.some(item => item.tag.startsWith('v4.' + n)));
+    assert.equal(initial[0].tag, 'v4.8 Dev');
+    for (let n = 0; n <= 8; n++) assert.ok(initial.some(item => item.tag.startsWith('v4.' + n)));
     const draft = { tag: '운영', title: '우회', content: '역 앞', pinned: true };
     await call('POST', { ...draft, title: '  ' }, 400);
     const [{ id }] = await call('POST', draft);
@@ -75,7 +75,7 @@ for (const mode of ['local', 'Blobs v1']) {
     await call('PUT', { ...draft, id, title: '안내' });
     await call('PATCH', { id, pinned: false });
     const after = await call('GET');
-    assert.equal(after[0].tag, 'v4.7 Dev');
+    assert.equal(after[0].tag, 'v4.8 Dev');
     assert.equal(after.find(n => n.id === id).title, '안내');
     for (const row of after) await call('DELETE', { id: row.id });
     assert.deepEqual(await call('GET'), []);

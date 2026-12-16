@@ -77,7 +77,9 @@ const readEnabled = () => {
     return true;
   }
 };
-export function useMobilitySession({ routes = [], plan = null, arrivals = [], onReroute } = {}) {
+export function useMobilitySession({ routes = [], plan = null, arrivals = [], onReroute, navigation } = {}) {
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
   const [enabled, setEnabledState] = useState(readEnabled),
     [audioEnabled, setAudioEnabled] = useState(false),
     [audioError, setAudioError] = useState('');
@@ -167,7 +169,9 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
     const generation = ++audioGeneration.current;
     try {
       const cleanup = await startAudioCardDetector(() => {
-        if (generation === audioGeneration.current) change(handleCardBeep);
+        if (generation !== audioGeneration.current) return;
+        if (navigationRef.current) navigationRef.current.onBeep();
+        else change(handleCardBeep);
       });
       if (generation !== audioGeneration.current || document.hidden) {
         cleanup();
@@ -215,9 +219,13 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
     };
   }, [refreshPermissions]);
   useEffect(() => {
-    if (!enabled || simulation || permissions.location !== 'granted') return undefined;
+    if (!enabled || simulation || navigation?.paused || permissions.location !== 'granted') return undefined;
     return watchMobility(
       (sample) => {
+        if (navigationRef.current) {
+          navigationRef.current.onSample(sample);
+          return;
+        }
         change((s) => {
           let next = updateMobility(s, sample, routesRef.current, planRef.current);
           if (
@@ -230,7 +238,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
       },
       (e) => setError(e?.message || '위치 정보를 가져올 수 없습니다.'),
     );
-  }, [enabled, simulation, permissions.location, change]);
+  }, [enabled, simulation, permissions.location, navigation?.paused, change]);
   useEffect(() => {
     const hide = () => {
       if (document.hidden) stopAudio();

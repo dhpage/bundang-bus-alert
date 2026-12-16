@@ -785,7 +785,7 @@ export function BundangMap({
       const styleSpec = map.getStyle();
       if (!styleSpec) return;
 
-      const isRouteMode = viewModeRef.current === 'ROUTE';
+      const isRouteMode = viewModeRef.current === 'ROUTE' && !showRoutePlanOverlayRef.current;
       const geoJson = isRouteMode
         ? createRouteGeoJson(routeCoordsRef.current)
         : createEmptyGeoJson();
@@ -1604,6 +1604,7 @@ export function BundangMap({
   useEffect(() => {
     syncRouteLayers();
   }, [
+    showRoutePlanOverlay,
     safeViewMode,
     routeCoords,
     routeTypeMeta.colorHex,

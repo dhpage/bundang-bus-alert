@@ -192,6 +192,7 @@ export function AiAssistantPanel({
   onOpenRoutePlan = null,
   onSelectStation = null,
   onSelectRoute = null,
+  onStartNavigation,
   onPanMap = null,
   className = '',
 }) {
@@ -400,6 +401,12 @@ export function AiAssistantPanel({
             <p className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium break-words">
               {response.answerKo}
             </p>
+            {onStartNavigation && response.recommendedRoute?.legs?.some(leg => leg.mode === 'BUS') && (
+              <button type="button" onClick={() => onStartNavigation(response.recommendedRoute)}
+                className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white">
+                안내 시작
+              </button>
+            )}
 
             {response.highlights?.length > 0 && (
               <ul className="space-y-1">

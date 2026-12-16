@@ -13,6 +13,7 @@ import { executeFeedbackRoom } from '../netlify/functions/feedback-room.js';
 import { executeFeedbackTyping, executeFeedbackAdmin } from '../netlify/functions/feedback-typing.js';
 import { executeRoutePlan } from '../netlify/functions/route-plan.js';
 import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
+import { createRouteShapeLookup, executeGbisRouteShape } from '../netlify/functions/gbis-route-shape.js';
 import { executeNotices } from '../netlify/functions/notices.js';
 
 import { gbisFixture, firstStops, lines, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
@@ -57,15 +58,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.7.0');
+  assert.equal(pkg.version, '4.8.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.7 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.7 Dev/);
+    assert.match(html, /<title>.*v4\.8 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.8 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -95,7 +96,8 @@ function testFunctions(deps) {
       server.middlewares.use(async (req, res, next) => {
         const { pathname, searchParams } = new URL(req.url, 'http://localhost');
         if (!/^\/(?:api|\.netlify\/functions)\//.test(pathname)) return next();
-        const execute = endpoints[pathname.split('/').at(-1)];
+        const endpointName = pathname.split('/').at(-1);
+        const execute = deps.endpoints?.[endpointName] || endpoints[endpointName];
         const stationQuery = pathname.endsWith('/gbis-station');
         const keyword = searchParams.get('keyword');
         const sendData = data => res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -200,6 +202,98 @@ const routeTransfer = region => region.getByRole('list', { name: '추천 경로 
   .getByRole('listitem').filter({ hasText: /703.*704/ });
 
 const routePlanResponse = response => response.url().endsWith('/route-plan') && response.request().method() === 'POST';
+
+function navigationEndpoints() {
+  const firstLines = lines.filter(line => ['703', '704'].includes(line.routeName));
+  const newLines = firstLines.map(line => ({
+    ...line,
+    routeName: String(Number(line.routeName) + 10),
+    routeId: String(Number(line.routeId) + 10),
+  }));
+  const roads = new Map([...firstLines, ...newLines, lines.find(line => line.routeName === '701')]
+    .map(({ routeId, stops }, roadIndex) => {
+      const first = stops[0];
+      const last = stops.at(-1);
+      const points = Array.from({ length: 9 }, (_, index) => {
+        const fraction = index / 8;
+        return {
+          x: first.x + (last.x - first.x) * fraction + Math.sin(Math.PI * fraction) * .003 * (roadIndex % 2 ? 1 : -1),
+          y: first.y + (last.y - first.y) * fraction,
+          lineSeq: index + 1,
+        };
+      });
+      return [routeId, points];
+    }));
+  const shapes = new Map();
+  const lookup = createRouteShapeLookup();
+  return {
+    async 'route-plan'(event) {
+      const { origin, destination } = JSON.parse(event.body);
+      const isReroute = !origin.stationId && Boolean(origin.position);
+      const response = await executeRoutePlan({
+        ...event,
+        body: JSON.stringify({
+          origin: { stationId: yatap.stationId },
+          destination,
+          departAt: WEEKDAY_MORNING,
+        }),
+      }, browserRouteFixture());
+      const body = JSON.parse(response.body);
+      if (!body.ok) return response;
+      const candidate = body.data.candidates.find(row => row.type === 'TRANSFER');
+      assert.ok(candidate, '테스트에 필요한 환승 경로가 없습니다.');
+      const busLegs = candidate.legs.filter(leg => leg.mode === 'BUS');
+      if (isReroute) {
+        candidate.id = 'E2E-replacement-transfer';
+        busLegs.forEach((leg, index) => {
+          leg.routeName = newLines[index].routeName;
+          leg.routeId = newLines[index].routeId;
+        });
+      }
+      const firstBus = busLegs[0];
+      const board = firstBus.boardStation;
+      const midpoint = roads.get(firstBus.routeId)[4];
+      firstBus.passStations = [{
+        stationId: '206000990',
+        stationName: '검증용 중간 정류장',
+        stationSeq: board.stationSeq + 1,
+        position: { lng: midpoint.x, lat: midpoint.y },
+      }];
+      firstBus.alightStation.stationSeq += 1;
+      firstBus.stopCount += 1;
+      candidate.totalStops += 1;
+      const from = {
+        name: '도보 출발 지점',
+        stationName: '도보 출발 지점',
+        position: isReroute ? origin.position : { lat: yatap.y + .001, lng: yatap.x },
+      };
+      candidate.legs.unshift({
+        mode: 'WALK', from, to: board, durationSec: 90, distanceMeters: 111,
+        coordinates: [[from.position.lng, from.position.lat], [board.position.lng, board.position.lat]],
+      });
+      candidate.origin = body.data.origin = from;
+      candidate.totalWalkSec += 90;
+      candidate.totalDurationSec += 90;
+      body.data.candidates = [candidate];
+      return { ...response, body: JSON.stringify(body) };
+    },
+    'gbis-route-shape': event => executeGbisRouteShape(event, {
+      apiKey: 'test',
+      lookup,
+      store: {
+        async get(key) { return shapes.get(key) ?? null; },
+        async setJSON(key, value) { shapes.set(key, value); },
+      },
+      async fetchImpl(input) {
+        const url = new URL(input);
+        assert.equal(url.pathname.split('/').at(-1), 'getBusRouteLineListv2');
+        const busRouteLineList = roads.get(url.searchParams.get('routeId'));
+        assert.ok(busRouteLineList, '테스트에 필요한 GBIS 도로선이 없습니다.');
+        return Response.json({ msgHeader: { resultCode: 0 }, msgBody: { busRouteLineList } });
+      },
+    }),
+  };
+}
 
 test('주간 2구간 운행과 실시간·시간표 대기, 심야 마지막 운행 이후 첫차와 택시비', { timeout: 65000 }, async t => {
   const server = await preview({
@@ -444,6 +538,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.8 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
@@ -1047,7 +1142,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
       await hidden(adminNotice(revised));
       await hidden(publicTitle(revised));
-      await visible(publicNotices.getByText('v4.7 Dev', { exact: true }));
+      await visible(publicNotices.getByText('v4.8 Dev', { exact: true }));
     } finally {
       await noticeAdmin.close();
     }
@@ -1211,4 +1306,190 @@ test('GPS 안내 두 구간의 재탑승 기록, 이용자별 환승 요금과 �
   await visible(amount(total, 0));
   await fits(page);
   assert.deepEqual(errors, []);
+});
+
+test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부와 AI 진입', { timeout: 100000 }, async t => {
+  const server = await preview({
+    plugins: [testFunctions({
+      store: createMemoryFeedbackStore(), adminPassword: randomUUID(), endpoints: navigationEndpoints(),
+    })],
+    preview: { host: '127.0.0.1', port: 0, open: false },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+    args: ['--enable-unsafe-swiftshader'],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    baseURL: 'http://127.0.0.1:' + server.httpServer.address().port,
+    viewport: { width: 1366, height: 850 }, permissions: ['geolocation'], locale: 'ko-KR',
+  });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.clock.setFixedTime(new Date(WEEKDAY_MORNING));
+  await page.route('https://**/*', route => route.fulfill({
+    json: { version: 8, sources: {}, layers: [{ id: 'test', type: 'background' }] },
+  }));
+  await page.addInitScript(() => {
+    let id = 0;
+    const watches = new Set();
+    navigator.geolocation.watchPosition = () => {
+      watches.add(++id);
+      return id;
+    };
+    navigator.geolocation.clearWatch = key => watches.delete(key);
+    window.activeGpsWatches = () => watches.size;
+  });
+  await page.goto('/');
+  const button = (container, name) => container.getByRole('button', { name, exact: true });
+  const panel = page.locator('[data-navigation-panel]');
+  const panelAt = (attr, value) => panel.and(page.locator(`[data-${attr}="${value}"]`));
+  const phase = value => visible(panelAt('navigation-phase', value));
+  const banner = page.locator('[data-navigation-banner]');
+  const timeline = page.locator('[data-navigation-timeline]');
+  const activeStep = timeline.locator('[aria-current=step]');
+  const speed = panel.locator('[data-navigation-speed]');
+  const stoppedAt = '[data-stops-left]';
+  const eta = '[data-eta-minutes]';
+  const map = page.locator('[data-map-geometry]');
+  const oldCanvas = await page.locator('.maplibregl-canvas').elementHandle();
+  const gpsBaseline = await page.evaluate(() => window.activeGpsWatches());
+  const events = () => page.evaluate(() => JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events') || '[]'));
+  const nextButton = button(panel, '다음 단계');
+  const next = () => nextButton.click();
+  const waitForRoad = async (source = '[data-geometry-source=gbis_road]') => {
+    const road = page.locator(source);
+    await visible(panel.and(road));
+    const roadMap = map.and(road);
+    await visible(roadMap);
+    assert.ok(Number(await roadMap.getAttribute('data-road-points')) > 6);
+  };
+
+  const initialResponse = page.waitForResponse(routePlanResponse);
+  const routeFinder = await openYatapMigeumPlan(page);
+  const { data: firstPlan } = await (await initialResponse).json();
+  const [firstCandidate] = firstPlan.candidates;
+  await visible(routeTransfer(routeFinder));
+  await button(routeFinder.getByRole('list', { name: '추천 경로 목록' }), '안내 시작').click();
+  await visible(panelAt('route-id', firstCandidate.id));
+  await waitForRoad();
+
+  for (const [width, height] of [[1366, 850], [820, 1180], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await visible(page.locator(`html[data-theme="${colorScheme}"]`));
+      await visible(panel);
+      const sheet = page.locator('[data-navigation-sheet]');
+      const sheetBox = await sheet.boundingBox();
+      assert.ok(sheetBox.x >= -1 && sheetBox.x + sheetBox.width <= width + 1, JSON.stringify({ width, sheetBox }));
+      if (width >= 768) {
+        await hidden(banner);
+        await visible(timeline);
+        const mapBox = await map.boundingBox();
+        assert.ok(sheetBox.x >= mapBox.x + mapBox.width - 2, JSON.stringify({ sheetBox, mapBox }));
+      } else {
+        await visible(banner);
+        await hidden(timeline);
+        await button(panel, '전체 경로 펼치기').click();
+        await visible(timeline);
+        await fits(page);
+        await button(panel, '전체 경로 접기').click();
+        await hidden(timeline);
+      }
+      await fits(page);
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await button(panel, '시뮬레이션 실행').click();
+  await phase('walk');
+  await visible(activeStep.filter({ hasText: /도보/ }));
+  await page.waitForFunction(count => window.activeGpsWatches() <= count, gpsBaseline);
+  await next();
+  await phase('wait');
+  await next();
+  await phase('ride');
+  await visible(activeStep.filter({ hasText: /703/ }));
+  await visible(speed.getByText(/km\/h/));
+  const departureEta = Number(await speed.locator(eta).getAttribute('data-eta-minutes'));
+  const departureStops = Number(await speed.locator(stoppedAt).getAttribute('data-stops-left'));
+  assert.ok(departureEta > 0);
+  assert.ok(departureStops > 1);
+  await next();
+  await visible(speed.getByText(/36(?:\.0)?\s*km\/h/));
+  const movingEta = Number(await speed.locator(eta).getAttribute('data-eta-minutes'));
+  const movingStops = Number(await speed.locator(stoppedAt).getAttribute('data-stops-left'));
+  assert.ok(movingEta < departureEta, JSON.stringify({ movingEta, departureEta }));
+  assert.ok(movingStops < departureStops, JSON.stringify({ movingStops, departureStops }));
+  await next();
+  await visible(panel.getByText(/경로 이탈/));
+  const rerouteResponse = page.waitForResponse(routePlanResponse);
+  await button(panel, '경로 재탐색').click();
+  const response = await rerouteResponse;
+  const requested = response.request().postDataJSON();
+  assert.equal(requested.destination.stationId, migeum.stationId);
+  assert.equal(requested.origin.stationId, undefined);
+  assert.ok(Number.isFinite(requested.origin.position.lat) && Number.isFinite(requested.origin.position.lng));
+  assert.notDeepEqual(requested.origin.position, { lat: yatap.y, lng: yatap.x });
+  const { data: reroute } = await response.json();
+  const [replacement] = reroute.candidates;
+  assert.notEqual(replacement.id, firstCandidate.id);
+  await visible(panelAt('route-id', replacement.id));
+  await waitForRoad();
+  await hidden(panel.getByText(/경로 이탈/));
+  await visible(timeline.getByText(/713/));
+  await visible(timeline.getByText(/714/));
+  const rode = new Set();
+  for (let step = 0; step < 12 && await nextButton.isVisible(); step++) {
+    if (await panelAt('navigation-phase', 'arrived').isVisible()) break;
+    if (await panelAt('navigation-phase', 'ride').isVisible()) {
+      const stepText = await activeStep.innerText();
+      for (const routeNo of ['713', '714']) if (stepText.includes(routeNo)) rode.add(routeNo);
+    }
+    await next();
+  }
+  await phase('arrived');
+  assert.deepEqual([...rode], ['713', '714']);
+  assert.deepEqual(await events(), []);
+  await button(panel, '가계부 기록').click();
+  await page.waitForFunction(() =>
+    JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events') || '[]').length === 2
+  );
+  const saved = await events();
+  assert.deepEqual(saved.map(event => [String(event.routeNo), event.isTransfer]), [['713', false], ['714', true]]);
+  assert.equal(new Set(saved.map(event => event.id)).size, 2);
+  await button(panel, '안내 종료').click();
+  await hidden(panel);
+  await visible(routeFinder);
+  await visible(page.getByLabel('내 위치 복귀'));
+  await visible(page.locator('[data-route-marker="origin"]'));
+  await visible(page.locator('[data-route-marker="destination"]'));
+  assert.equal(await oldCanvas.evaluate(canvas => canvas.isConnected), true);
+  await page.waitForFunction(count => window.activeGpsWatches() === count, gpsBaseline);
+  assert.deepEqual(await events(), saved);
+  await tab(page, '교통 가계부');
+  const rows = page.locator('[data-ledger-row]');
+  await visible(rows.filter({ hasText: /713/ }));
+  await visible(rows.filter({ hasText: /714/ }));
+  assert.equal(await rows.count(), 2);
+  await tab(page, '홈');
+  await routeFinder.getByLabel('경로 찾기 닫기').click();
+
+  const ai = page.locator('section[aria-labelledby="ai-assistant-panel-title"]');
+  await page.getByRole('button', { name: /AI 교통 비서.*4단계 활성/ }).click();
+  await ai.getByLabel('AI 교통 비서 질문 입력').fill('야탑역에서 미금역 제일 빨리 가는 법 알려줘');
+  await ai.getByLabel('AI 질문 전송').click();
+  await button(ai, '안내 시작').click();
+  await visible(panel);
+  await visible(button(panel, '시뮬레이션 실행'));
+  await waitForRoad('[data-geometry-source=gbis_road], [data-geometry-source=cache]');
+  await button(panel, '안내 종료').click();
+  await hidden(panel);
+  assert.deepEqual(await events(), saved);
+  await page.waitForFunction(count => window.activeGpsWatches() === count, gpsBaseline);
+  await fits(page);
+  assert.deepEqual(errors, []);
+
 });

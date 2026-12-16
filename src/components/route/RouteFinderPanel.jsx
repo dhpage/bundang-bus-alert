@@ -305,9 +305,7 @@ export function RouteFinderPanel({
   onSearchStations,
   onPlanRoute,
   selectedCandidateId = null,
-  guiding = false,
-  guidanceMessage = '',
-  onToggleGuidance,
+  onStartNavigation,
   onSelectCandidate,
   favoriteRoutePlans: externalFavoriteRoutePlans = null,
   isFavoriteRoutePlan: externalIsFavoriteRoutePlan = null,
@@ -781,14 +779,13 @@ export function RouteFinderPanel({
         </div>
       </div>
 
-      {selectedCandidateId && !isPlanning && onToggleGuidance && (
-        <button type="button" aria-pressed={guiding} onClick={onToggleGuidance}
+      {selectedCandidateId && !isPlanning && onStartNavigation && (
+        <button type="button" onClick={() => onStartNavigation(sortedCandidates.find(c => c.id === selectedCandidateId))}
           className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white py-2.5 px-3 text-sm font-bold cursor-pointer">
-          {guiding ? '안내 종료' : '선택한 경로 안내 시작'}
+          선택한 경로 안내 시작
         </button>
       )}
 
-      {guidanceMessage && <p role="status" className="text-xs text-slate-600">{guidanceMessage}</p>}
 
       {/* 결과 영역 */}
       {isPlanning ? (
@@ -920,10 +917,9 @@ export function RouteFinderPanel({
                     : 'bg-rose-50 text-rose-700 border-rose-200';
 
               return (
+                <div key={candidate.id} role="listitem">
                 <button
-                  key={candidate.id}
                   type="button"
-                  role="listitem"
                   aria-pressed={isSelected}
                   onClick={() => {
                     setInternalSelectedId(candidate.id);
@@ -1035,6 +1031,11 @@ export function RouteFinderPanel({
                   )}
 
                 </button>
+                {onStartNavigation && <button type="button" onClick={() => onStartNavigation(candidate)}
+                  className="mt-1.5 w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white">
+                  안내 시작
+                </button>}
+                </div>
               );
             })}
           </div>

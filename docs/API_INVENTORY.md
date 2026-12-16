@@ -1,6 +1,6 @@
 # API Inventory & Environment Variable Specification
 
-본 문서는 **분당 버스 알리미 v4.7 Dev (4.7.0)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
+본 문서는 **분당 버스 알리미 v4.8 Dev (4.8.0)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
 
 ---
 
@@ -41,6 +41,7 @@
 | --- | --- |
 | `gbis-station` | `keyword` 검색 또는 `lat`·`lng` 주변 조회. `data.stations[]`의 ID·이름·번호·위치에 `nextStationName`, `directionLabel`을 포함합니다. |
 | `gbis-route` | 노선 상세의 경유 정류장마다 원본 순번, 다음 실제 정차장, 방면, `isOrigin`과 `isTerminal`을 제공합니다. |
+| `gbis-route-shape` | 같은 노선 조회 서비스의 `getBusRouteLineListv2`로 도로 좌표를 제공합니다. |
 | `gbis-arrival` | `stationId`와 선택적인 `routeId`, `stationSeq`로 조회합니다. `data[]`의 다음 정차장과 방면은 해당 노선의 방문 기준입니다. 시간표에도 유효한 첫 정차 순번과 시점 여부를 반영합니다. |
 | `route-plan` *(v4.2 Wave 2)* | 출발지·도착지(정류장 ID·이름·좌표)와 정렬 기준(`FASTEST` / `MIN_TRANSFER` / `LOWEST_FARE`)을 받아 GBIS 실시간 도착 보강 및 성남·분당 핵심 노선 그래프 폴백으로 **직통 및 1회 환승 경로(`candidates[]`)**와 성남시 중형택시 요금 비교(`taxiComparison`)를 `StandardEnvelope`로 반환합니다. |
 | `ai-assistant` *(v4.4 보강)* | 자연어 교통 질문(`query`)과 앱 컨텍스트(`selectedStation`, `selectedRoute`, `arrivals`, `routeCandidates`, `activeRoutePlan`, `userLocation`, `mapCenter`, `departAt`)를 받아 `netlify/functions/_lib/` 서버 직접 호출 및 상·하행 다중 후보 정류장 탐색으로 4대 질문 의도(빠른 경로·택시 vs 버스 비교·곧 도착 버스 추천·직통/환승 안내)를 검증합니다. `answerKo`, `highlights`, `intentType`, `basisLabelKo`, `summaryBadges`, `comparison`, `recommendedRoute`, `fastestArrivals`, `suggestedPrompts`, `actions`를 반환하며 `GEMINI_API_KEY` 미설정·호출 실패 시 `LOCAL_SMART`로 자동 폴백합니다. |
@@ -176,8 +177,29 @@ VITE_API_BASE_URL=
 
 쓰기는 `feedback-admin` 로그인으로 발급한 12시간 HMAC Bearer 토큰을 `_lib/adminAuth.js`에서 검증합니다. 인증 실패 401, 잘못된 입력 400, 없는 ID 404, 저장소 오류 503을 반환합니다. 비밀값은 Netlify Functions 환경에만 둡니다. Capacitor의 공개 `VITE_API_BASE_URL` 설정을 그대로 사용합니다.
 
-`_lib/blobStore.js`에서 Functions v1 연결과 읽기 일관성을 피드백과 공유합니다. `bundang-bus-notices`의 `notices-v1.json`에 최초 접근할 때만 v4.7부터 v0.1까지 기본 공지를 저장합니다. 빈 배열은 유효한 목록입니다. ETag 조건부 쓰기로 동시 변경을 보호하고 로컬 독립 실행에서는 임시 디렉터리에 잠금과 파일 교체를 적용합니다. 운영 연결 실패 시 파일로 우회하지 않습니다.
+`_lib/blobStore.js`에서 Functions v1 연결과 읽기 일관성을 피드백과 공유합니다. `bundang-bus-notices`의 `notices-v1.json`에 최초 접근할 때만 v4.8부터 v0.1까지 기본 공지를 저장합니다. 빈 배열은 유효한 목록입니다. ETag 조건부 쓰기로 동시 변경을 보호하고 로컬 독립 실행에서는 임시 디렉터리에 잠금과 파일 교체를 적용합니다. 운영 연결 실패 시 파일로 우회하지 않습니다.
 
 ### 교통 가계부
 
 외부 결제 API를 호출하지 않습니다. [경기도 G-Bus 요금표](https://web1.gg.go.kr/contents/contents.do?ciIdx=629&menuId=2344)와 [성남시 마을버스 요금 안내](https://www.newsis.com/view/NISX20251014_0003361522)를 기준으로 `src/engine/fareLedger.js`에 성인·청소년·어린이 카드 요금을 분리했습니다. [수도권 통합요금제 안내](https://web1.gg.go.kr/contents/contents.do?ciIdx=1226&menuId=2989)에 따라 같은 노선 재승차를 제외하고 30분 이내, 야간 21시~다음 날 7시에는 60분 이내 최대 4회 환승을 계산합니다. 높은 기본요금의 차액과 10km 또는 30km를 초과한 누적 거리 5km당 할증을 반영합니다. 시내 단독 승차는 거리비례로 추정하며 노선별 단일요금, 조조 할인이나 별도 할인에 따른 차이는 개별 금액으로 수정합니다.
+
+## v4.8 Dev · 4.8.0
+
+### GBIS 노선 도로 형상
+
+`GET /.netlify/functions/gbis-route-shape?routeId=204000079`는 숫자 1~20자리의 노선 ID를 받습니다. 공용 `_lib/cors.js`가 웹과 Capacitor의 `https://localhost` 요청 및 OPTIONS를 처리합니다. 서버에서만 `DATA_GO_KR_API_KEY`를 사용해 기존 승인 서비스의 `busrouteservice/v2/getBusRouteLineListv2`를 호출합니다. XML과 JSON의 `busRouteLineList`를 `lineSeq` 순으로 정렬하고 중복점과 유효하지 않은 좌표를 제외합니다.
+
+| 표준 응답의 data 필드 | 의미 |
+| --- | --- |
+| `routeId` | 조회한 노선의 문자열 ID |
+| `coordinates` | 경도, 위도 순서의 숫자 쌍 배열. 형상이 없으면 빈 배열이며 클라이언트가 기존 정류장 좌표를 유지합니다. |
+| `geometrySource` | `gbis_road`는 외부 조회, `cache`는 저장된 형상, `station_fallback`은 정류장 연결선 사용을 나타냅니다. |
+| `expiresAt` | 성공한 형상의 만료 시각을 Unix 밀리초로 표시합니다. |
+
+- 잘못된 ID는 400, 지원하지 않는 메서드는 405입니다. 한도 초과·장애·형상 미제공은 200으로 폴백을 반환합니다. 일반 실패는 1분, 한도 초과 시 미저장 노선은 서버 인스턴스별로 5분간 재호출을 억제합니다.
+- 성공한 형상은 14일간 서버 메모리 128개와 Netlify Blobs `bundang-bus-route-shapes`의 `v1-{routeId}.json`에 캐시합니다. 로컬 실행 및 Blobs 장애 시 임시 폴더 파일을 사용합니다. 서버 인스턴스와 브라우저 각각에서 동시 요청을 합칩니다.
+- 브라우저 메모리는 64개, localStorage의 `bundang-route-shapes-v1`은 최근 사용한 12개와 직렬화 기준 512,000자 이내로 제한합니다. 저장소가 가득 차거나 차단되면 메모리만으로 동작합니다.
+
+### 안내 중 통신
+
+기존 `gbis-arrival`에서 현재 승차 또는 하차 정류장과 순번에 맞는 도착 정보를 조회합니다. 재탐색 시 `route-plan`에 현재 GPS 출발 좌표와 원래 목적지를 보냅니다. 위치 이탈 계산과 소리 감지, 가계부 저장은 기기에서 처리합니다. 새로운 키 또는 추가 승인 서비스는 필요하지 않습니다.

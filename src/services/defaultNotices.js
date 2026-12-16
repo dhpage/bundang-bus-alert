@@ -1,6 +1,13 @@
 // Shared by the first server write and the offline reader.
 export const DEFAULT_NOTICES = [
   {
+    "id": "release-v4.8",
+    "tag": "v4.8 Dev",
+    "title": "실제 버스 도로 경로와 통합 네비게이션",
+    "content": "노선과 탑승 구간에 실제 운행 도로를 표시합니다. 형상이 없는 구간은 정류장을 연결해 보여 드립니다.\n경로 찾기나 AI 추천에서 ‘안내 시작’을 누르면 네이버·카카오맵 스타일의 통합 네비게이션이 열립니다. 도보와 승차부터 속도·하차 예측, 이탈 시 재탐색, 환승 알림과 가계부 기록까지 한 화면에서 확인하세요.",
+    "pinned": true
+  },
+  {
     "id": "release-v4.7",
     "tag": "v4.7 Dev",
     "title": "교통 가계부와 운행 시간 기반 경로 안내",

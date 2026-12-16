@@ -146,7 +146,7 @@ export function TransitLedgerPanel() {
           {rows.map(row => (
             <article data-ledger-row="" key={row.id} className="space-y-2 border-t border-[var(--border-color)] py-3 last:pb-0">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <strong>{kstTime(row.timestamp).slice(11)} · {row.routeNo || '노선 미확인'} {row.isTransfer && (row.transfer ? '환승' : '환승 미적용')}</strong>
+                <strong>{kstTime(row.timestamp).slice(11)} · {row.routeNo || '노선 미확인'} {row.isTransfer && (row.transfer ? '환승' : '환승 미적용')}{row.navigationDemo && ' · 모의 주행'}</strong>
                 <b>{money(row.amount)}</b>
               </div>
               <p className="text-sm">{row.boardStop || '승차지 미입력'} → {row.alightStop || '하차지 미입력'}</p>

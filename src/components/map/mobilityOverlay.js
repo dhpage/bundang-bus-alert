@@ -21,7 +21,8 @@ export function buildMobilityDeviationGeoJson(mobility, routePlan) {
   let best = null;
   let bestDistance = Infinity;
   for (const feature of buildRoutePlanGeoJson(routePlan).features) {
-    if (feature.properties.mode !== 'BUS') continue;
+    if (mobility.legIndex != null ? feature.properties.legIndex !== mobility.legIndex
+      : feature.properties.mode !== 'BUS') continue;
     const coords = feature.geometry.coordinates;
     for (let i = 1; i < coords.length; i += 1) {
       const a = coords[i - 1];

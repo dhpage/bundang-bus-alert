@@ -1,6 +1,6 @@
 # System Architecture & Multi-Agent Collaboration Spec
 
-본 문서는 **분당 버스 알리미 v4.7 Dev (4.7.0)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
+본 문서는 **분당 버스 알리미 v4.8 Dev (4.8.0)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
 
 ---
 
@@ -393,7 +393,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 웹은 `npm run build`로 두 HTML, 매니페스트, 정적 자산과 서비스 워커를 생성합니다. 두 진입점 모두 네이티브 실행 중에는 서비스 워커 등록을 건너뜁니다. 웹의 API 기본값은 같은 출처입니다. Android는 `npm run build:capacitor`로 공개 Netlify 주소를 넣은 뒤 `npx cap sync android`로 dist를 복사합니다. 두 명령을 묶은 `npm run cap:sync`를 사용하면 다른 모드의 dist를 잘못 복사하지 않습니다.
 
-Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.7.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
+Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`, `npm.cmd run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.8.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
 
 ### 주행 세션
 
@@ -444,4 +444,22 @@ Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm ru
 
 `/admin`에서 피드백과 공지사항을 별도 탭으로 관리합니다. 공지 탭을 보는 동안 대화방을 읽음 처리하지 않습니다. 두 앱은 `notices`와 공통 HMAC 세션을 사용합니다. 메인 앱은 공지를 열거나 포커스를 되찾을 때, 온라인 복귀 시, 열려 있는 동안 15초마다 갱신합니다. 같은 출처의 탭은 저장 이벤트로도 갱신합니다. 오프라인에서는 마지막 성공 목록 또는 기본 공지를 표시합니다.
 
-검증 순서는 `npm.cmd test`, `npm.cmd run build:capacitor`, `npm.cmd run build`, `npm.cmd run test:e2e`, `git diff --check`입니다. Android는 `versionCode 40700`과 `versionName "4.7.0"`을 사용합니다. 웹 배포본과 Android 빌드가 같은 dist를 사용하므로 실제 기기 동기화 직전에 Capacitor 모드로 다시 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.
+## 16. v4.8 Dev · 4.8.0
+
+### 실제 도로선
+
+- `gbis-route-shape`는 노선 ID별로 GBIS 형상을 정렬하고 14일간 저장합니다. `routeShapeApi.js`는 같은 만료 시각으로 브라우저 메모리와 크기 제한이 있는 localStorage를 관리합니다. 두 계층 모두 진행 중인 같은 조회를 공유합니다.
+- `useRoadGeometry`는 선택한 노선과 경로에 필요한 형상만 조회합니다. 노선 상세는 전체 좌표를 쓰고, 탑승 구간은 `routeGeometry.js`가 승차·경유·하차 순서에 맞춰 선분에 투영합니다. 왕복 구간은 순방향으로만 진행하며, 닫힌 노선에서 순번이 처음으로 돌아갈 때 한 바퀴 이내의 구간을 찾습니다. 형상이 없거나 정류장과 대응하지 않으면 기존 정류장 선을 유지합니다.
+- `routeOverlay.js`가 실선과 도보 점선을 분리하고 안내 중 활성 구간을 강조합니다. 차량 마커의 실제 위치와 배지 연결 점선, 정류장 이름 표시는 기존 레이어에서 관리합니다.
+
+### 통합 안내
+
+- `RouteFinderPanel`과 `AiAssistantPanel`이 같은 추천 경로 객체로 안내를 시작합니다. `useNavigationSession`은 `useRideData`의 도착 조회와 주변 노선 후보, `useMobilitySession`의 위치·카드음 구독을 공유합니다. 탑승 감지 설정을 끄거나 위치 권한을 주지 않아도 수동으로 탑승과 하차를 확인할 수 있습니다. 소리 감지는 사용자가 켰을 때만 동작합니다.
+- `navigationSession.js`는 도보, 대기, 주행, 도착을 구분합니다. `mobilityTracker`의 속도·궤적 판정과 정류장 순서를 이용해 승차를 감지하고, 후보가 겹치면 직접 선택하게 합니다. 하차 2정거장 전부터 배너와 기기 알림으로 안내합니다. 하차 지점에서 보행 또는 정차를 감지하거나 직접 확인하면 다음 구간으로 넘어갑니다.
+- 정확도 100m 이내의 GPS가 활성 경로에서 250m를 초과해 30초 이상 연속 벗어나면 이탈을 알립니다. 사용자가 재탐색을 누를 때 현재 좌표와 목적지로 `route-plan`을 호출합니다. 대체 경로가 준비될 때까지 이전 지도를 유지합니다. 안내를 마치면 같은 MapLibre 화면에서 기존 검색과 평소 센서 설정을 복원합니다.
+- `NavigationPanel`은 768px 이상에서 지도 오른쪽에 타임라인과 속도계를 표시합니다. 작은 화면은 상단 행동 안내, 지도, 하단 접이식 시트에 각각 공간을 배정합니다. 실제 탑승 내역은 도착 화면의 기록 버튼 또는 안내 종료로 기존 Wave 3-B 가계부에 저장합니다. 같은 탑승 ID는 중복 저장하지 않습니다.
+- Dev의 ‘시뮬레이션 실행’은 위치 구독을 멈추고 같은 판정기에 모의 GPS를 순차 입력합니다. ‘다음 단계’로 승차와 이탈을 재현하고 ‘경로 재탐색’으로 환승을 진행합니다. 운행 가능한 환승 결과가 없으면 연습용 경로로 표시합니다. 시뮬레이션은 마지막에 ‘가계부 기록’을 직접 눌러야 저장되며 모의 주행으로 구분합니다.
+
+### 검증과 Android 동기화
+
+`npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:e2e`, `npm.cmd run build:capacitor`, `git diff --check`로 확인합니다. Android는 `versionCode 40800`과 `versionName "4.8.0"`을 사용합니다. 두 빌드가 같은 `dist`를 사용하므로 Netlify에는 웹 모드로 배포하고 Android 동기화 직전에는 Capacitor 모드로 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.

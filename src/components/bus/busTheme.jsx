@@ -4,17 +4,17 @@ import { sanitizeDirectionText } from '../../services/directionLabels.js';
 /**
  * Unified version labels & color palette per routeType across all UI components.
  */
-export const APP_VERSION_LABEL = 'v4.3';
+export const APP_VERSION_LABEL = 'v4.8';
 
-export function formatVersionLabel(rawVersion = '4.3.0') {
-  if (!rawVersion) return 'v4.3';
+export function formatVersionLabel(rawVersion = '4.8.0') {
+  if (!rawVersion) return APP_VERSION_LABEL;
   const trimmed = String(rawVersion).trim();
   if (trimmed.startsWith('v')) return trimmed.split('.')[0] + (trimmed.includes('.') && trimmed.split('.').length > 1 ? '.' + trimmed.split('.')[1] : '');
   if (/^\d/.test(trimmed)) {
     const parts = trimmed.split('.');
     return parts.length >= 2 ? `v${parts[0]}.${parts[1]}` : `v${parts[0]}`;
   }
-  return 'v4.3';
+  return APP_VERSION_LABEL;
 }
 
 export const BUS_TYPE_THEMES = {
@@ -107,10 +107,10 @@ export function DevBadge({ className = '', size = 'sm' }) {
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-amber-400/95 via-amber-300/95 to-emerald-300/95 text-slate-950 border border-amber-400/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 v4.7 Dev"
+      title="분당 버스 알리미 v4.8 Dev"
     >
       <Sparkles className="w-3 h-3 text-amber-900 shrink-0" aria-hidden="true" />
-      <span>v4.7 Dev</span>
+      <span>v4.8 Dev</span>
     </span>
   );
 }

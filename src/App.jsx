@@ -57,8 +57,10 @@ import {
 
 const MAX_CACHED_NEARBY_STATIONS = 600;
 const NEARBY_RELOAD_METERS = 150;
+const MAP_CENTER_SYNC_METERS = 20;
 const SIGNAL_POLL_INTERVAL_MS = 6000;
 const WATCH_BG_POLL_INTERVAL_MS = 10000;
+const INITIAL_MAP_CENTER = { lat: BUNDANG_CENTER[1], lng: BUNDANG_CENTER[0] };
 
 const HEADER_BADGE_CLASSES = {
   emerald: 'bg-emerald-500/20 text-emerald-50 border-emerald-300/40',
@@ -169,6 +171,7 @@ export default function App() {
   const [incidents] = useState([]);
   const [isSignalsZoomActive, setIsSignalsZoomActive] = useState(false);
   const [userLocation, setUserLocation] = useState(null);
+  const [mapCenter, setMapCenter] = useState(INITIAL_MAP_CENTER);
   const [isFavoritesOpen, setIsFavoritesOpen] = useState(false);
   const favorites = useFavorites();
   const suggestionStations = useMemo(
@@ -206,10 +209,11 @@ export default function App() {
   const watchMapRef = useRef(watchMap);
   const speedSnapshotsRef = useRef({});
   const latestViewportRef = useRef({
-    center: { lat: BUNDANG_CENTER[1], lng: BUNDANG_CENTER[0] },
+    center: INITIAL_MAP_CENTER,
     zoom: 14.4,
     bounds: null,
   });
+  const mapCenterRef = useRef(INITIAL_MAP_CENTER);
 
   const routeSeqRef = useRef(0);
   const locationSeqRef = useRef(0);
@@ -396,6 +400,15 @@ export default function App() {
     if (!viewport?.center) return;
     latestViewportRef.current = viewport;
     const { center, zoom, bounds } = viewport;
+    const nextLat = Number(center.lat);
+    const nextLng = Number(center.lng);
+    if (Number.isFinite(nextLat) && Number.isFinite(nextLng)) {
+      const nextCenter = { lat: nextLat, lng: nextLng };
+      if (distanceMeters(mapCenterRef.current, nextCenter) >= MAP_CENTER_SYNC_METERS) {
+        mapCenterRef.current = nextCenter;
+        setMapCenter(nextCenter);
+      }
+    }
 
     if (nearbyAbortRef.current) {
       nearbyAbortRef.current.abort(new Error('VIEWPORT_CHANGED'));
@@ -1093,12 +1106,18 @@ export default function App() {
     (stationObj, queryText) => {
       const normalized = normalizeRouteEndpoint(stationObj);
       if (normalized?.stationId || normalized?.position) return normalized;
-      const kw = String(queryText || normalized?.stationName || '').trim();
+      const kw = String(queryText || normalized?.stationName || normalized?.name || '').trim();
       if (!kw) return null;
       const matched = suggestionStations.find(
         (s) => s && !isNonStopStation(s) && String(s.stationName || '').includes(kw)
       );
-      return matched ? normalizeRouteEndpoint(matched) : null;
+      if (matched) return normalizeRouteEndpoint(matched);
+      return {
+        stationId: null,
+        stationName: kw,
+        name: kw,
+        position: null,
+      };
     },
     [suggestionStations]
   );
@@ -1118,38 +1137,66 @@ export default function App() {
         return;
       }
 
-      if (action.type === 'SELECT_STATION' && action.stationId) {
-        const matched =
-          suggestionStations.find((s) => String(s?.stationId) === String(action.stationId)) || {
-            stationId: String(action.stationId),
-            stationName: action.stationName || '선택 정류장',
-            position: action.position || null,
-          };
-        enterStationMode(matched);
+      if (action.type === 'SELECT_STATION') {
+        const stationId = action.stationId != null ? String(action.stationId).trim() : '';
+        const stationName = String(action.stationName || action.label || '').trim();
+        const matched = stationId
+          ? suggestionStations.find((s) => String(s?.stationId) === stationId) || {
+              stationId,
+              stationName: stationName || '선택 정류장',
+              mobileNo: action.mobileNo || '',
+              position: action.position || null,
+            }
+          : stationName
+            ? suggestionStations.find(
+                (s) => s && !isNonStopStation(s) && String(s.stationName || '').includes(stationName)
+              )
+            : null;
+        if (matched?.stationId) {
+          enterStationMode(matched);
+          document.querySelector('.bus-map-frame')?.scrollIntoView?.({
+            behavior: 'smooth',
+            block: 'nearest',
+          });
+        }
         return;
       }
 
       if (action.type === 'SELECT_ROUTE' && action.routeId) {
         handleSelectRoute(action.routeId, action);
+        document.querySelector('.bus-map-frame')?.scrollIntoView?.({
+          behavior: 'smooth',
+          block: 'nearest',
+        });
         return;
       }
 
-      if (action.type === 'PAN_MAP' && action.position) {
-        const targetPos = {
-          lat: Number(action.position.lat),
-          lng: Number(action.position.lng),
-        };
-        if (Number.isFinite(targetPos.lat) && Number.isFinite(targetPos.lng)) {
+      if (action.type === 'PAN_MAP') {
+        if (action.stationId) {
+          const matchedById = suggestionStations.find(
+            (s) => String(s?.stationId) === String(action.stationId)
+          );
+          if (matchedById) {
+            enterStationMode(matchedById);
+          }
+        }
+        const targetPos = action.position
+          ? {
+              lat: Number(action.position.lat),
+              lng: Number(action.position.lng),
+            }
+          : null;
+        if (targetPos && Number.isFinite(targetPos.lat) && Number.isFinite(targetPos.lng)) {
           document.querySelector('.bus-map-frame')?.scrollIntoView?.({
             behavior: 'smooth',
             block: 'nearest',
           });
-          if (!isRouteFinderOpen) {
+          if (!isRouteFinderOpen && !action.stationId) {
             const pool = suggestionStations.filter(
               (s) => s?.position && !isNonStopStation(s)
             );
             let nearest = null;
-            let bestDist = 180;
+            let bestDist = 400;
             for (const st of pool) {
               const dist = distanceMeters(targetPos, st.position);
               if (dist < bestDist) {
@@ -1572,6 +1619,7 @@ export default function App() {
                     routeCandidates={routeCandidates}
                     activeRoutePlan={activeRoutePlan}
                     userLocation={userLocation}
+                    mapCenter={mapCenter}
                     onAskAssistant={askAiTrafficAssistant}
                     onExecuteAction={handleExecuteAiAction}
                     className="border-0 shadow-none rounded-none"

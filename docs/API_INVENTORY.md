@@ -43,7 +43,7 @@
 | `gbis-route` | 노선 상세의 경유 정류장마다 원본 순번, 다음 실제 정차장, 방면, `isOrigin`과 `isTerminal`을 제공합니다. |
 | `gbis-arrival` | `stationId`와 선택적인 `routeId`, `stationSeq`로 조회합니다. `data[]`의 다음 정차장과 방면은 해당 노선의 방문 기준입니다. 시간표에도 유효한 첫 정차 순번과 시점 여부를 반영합니다. |
 | `route-plan` *(v4.2 Wave 2)* | 출발지·도착지(정류장 ID·이름·좌표)와 정렬 기준(`FASTEST` / `MIN_TRANSFER` / `LOWEST_FARE`)을 받아 GBIS 실시간 도착 보강 및 성남·분당 핵심 노선 그래프 폴백으로 **직통 및 1회 환승 경로(`candidates[]`)**와 성남시 중형택시 요금 비교(`taxiComparison`)를 `StandardEnvelope`로 반환합니다. |
-| `ai-assistant` *(v4.2 Wave 2)* | 자연어 교통 질문(`query`)과 현재 앱 컨텍스트(선택 정류장, 실시간 도착, 탐색 경로·택시비 비교)를 받아 구조화된 브리핑(`answerKo`, `highlights`)과 즉시 실행 액션(`PLAN_ROUTE`, `SELECT_STATION`, `SELECT_ROUTE`, `PAN_MAP`)을 반환합니다. `GEMINI_API_KEY` 설정 시 Gemini 공식 REST API를 호출하며, 미설정·호출 실패 시 실제 데이터 기반 로컬 스마트 브리핑(`LOCAL_SMART`)으로 자동 폴백합니다. |
+| `ai-assistant` *(v4.4 보강)* | 자연어 교통 질문(`query`)과 앱 컨텍스트(`selectedStation`, `selectedRoute`, `arrivals`, `routeCandidates`, `activeRoutePlan`, `userLocation`, `mapCenter`, `departAt`)를 받아 `netlify/functions/_lib/` 서버 직접 호출 및 상·하행 다중 후보 정류장 탐색으로 4대 질문 의도(빠른 경로·택시 vs 버스 비교·곧 도착 버스 추천·직통/환승 안내)를 검증합니다. `answerKo`, `highlights`, `intentType`, `basisLabelKo`, `summaryBadges`, `comparison`, `recommendedRoute`, `fastestArrivals`, `suggestedPrompts`, `actions`를 반환하며 `GEMINI_API_KEY` 미설정·호출 실패 시 `LOCAL_SMART`로 자동 폴백합니다. |
 
 GBIS 검색·주변 원본에는 방향 필드가 없을 수 있습니다. 원본 필드가 있으면 `'차고지대기(미정차)'`, `'배차대기'`, `'가상정류소(경유)'` 등 비정상·미정차 문구를 공용 정제 헬퍼(`directionLabels.js`)로 제거한 뒤 우선 사용하고, 없으면 정류장별 경유 노선의 행선지 빈도로 대표 방면을 두 곳까지 표시합니다. 경유 노선이 3개 이하이고 신뢰할 수 있는 모든 방문이 같은 다음 정류장을 가리킬 때만 경유 목록에서 `nextStationName`을 보완합니다. 도착 응답(`gbis-arrival`)과 노선 경유 목록(`gbis-route`)에도 동일한 비정상 방면 정제가 적용됩니다. 미확인 필드는 빈 문자열입니다. 방면은 노선별 다음 정차장과 다를 수 있습니다.
 

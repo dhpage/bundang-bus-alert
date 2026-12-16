@@ -187,6 +187,19 @@ export function resolveTransitEndpoint(rawInput, extraStations = [], verifiedOnl
     matchedStation = stationMap.get(input.stationId);
   }
 
+  const candidateStations = Array.isArray(rawInput?.candidateStations)
+    ? rawInput.candidateStations
+    : [];
+  if (!matchedStation && candidateStations.length > 0) {
+    for (const cand of candidateStations) {
+      const cid = cleanStr(cand?.stationId);
+      if (cid && stationMap.has(cid)) {
+        matchedStation = stationMap.get(cid);
+        break;
+      }
+    }
+  }
+
   if (!matchedStation && input.stationId && verifiedOnly) return null;
   if (!matchedStation && input.stationName) {
     const rawName = input.stationName.trim();
@@ -219,6 +232,7 @@ export function resolveTransitEndpoint(rawInput, extraStations = [], verifiedOnl
         inputName: input.stationName || best.stationName,
         inputPosition: { lat: input.lat, lng: input.lng },
         initialWalkMeters: bestDist >= 30 ? Math.round(bestDist) : 0,
+        hasExplicitCoords: true,
       };
     }
   }
@@ -233,6 +247,7 @@ export function resolveTransitEndpoint(rawInput, extraStations = [], verifiedOnl
     inputName: input.stationName || matchedStation.stationName,
     inputPosition: anchorPos,
     initialWalkMeters: distFromAnchor >= 30 ? Math.round(distFromAnchor) : 0,
+    hasExplicitCoords: hasCoords,
   };
 }
 
@@ -252,6 +267,7 @@ function buildDirectedRoutePatterns(stationMap, extraRoutes = [], verifiedOnly =
       routeType: cleanStr(extra.routeType) || 'REGULAR',
       intervalSec: Number(extra.intervalSec) > 0 ? Number(extra.intervalSec) : 600,
       directionKey: `${extra.routeId}:LIVE`,
+      isViaSynthesized: Boolean(extra.isViaSynthesized),
       stations: validStops,
     });
   }
@@ -272,7 +288,37 @@ function getWalkingTransferTargets(station, allStations, maxWalkMeters = 350, ve
   return targets;
 }
 
-function estimateBusSegmentMetrics(stationsSlice, routeType) {
+function buildEndpointOptions(endpoint, rawEndpoint, allStations, stationMap, verifiedOnly) {
+  const candidateList = Array.isArray(rawEndpoint?.candidateStations)
+    ? rawEndpoint.candidateStations
+    : [];
+  if (candidateList.length > 0) {
+    const opts = [];
+    const seen = new Set();
+    for (const cand of candidateList) {
+      const st = stationMap.get(cleanStr(cand?.stationId));
+      if (!st || seen.has(st.stationId)) continue;
+      seen.add(st.stationId);
+      let walkMeters = 0;
+      if (endpoint.hasExplicitCoords) {
+        walkMeters = Math.round(haversineMeters(endpoint.inputPosition, st.position));
+      } else if (st.stationId !== endpoint.station.stationId) {
+        const dist = Math.round(haversineMeters(endpoint.station.position, st.position));
+        // Opposite-side stops within the same station complex (<= 150m) do not add an artificial walk leg.
+        walkMeters = dist > 150 ? dist : 0;
+      }
+      opts.push({ station: st, walkMeters: Math.max(0, walkMeters) });
+    }
+    if (opts.length > 0) return opts;
+  }
+
+  if (verifiedOnly && rawEndpoint?.stationId) {
+    return [{ station: endpoint.station, walkMeters: 0 }];
+  }
+  return getWalkingTransferTargets(endpoint.station, allStations, 380, verifiedOnly);
+}
+
+function estimateBusSegmentMetrics(stationsSlice, routeType, isViaSynthesized = false) {
   let straightTotal = 0;
   const coordinates = [];
   for (let i = 0; i < stationsSlice.length; i += 1) {
@@ -284,7 +330,15 @@ function estimateBusSegmentMetrics(stationsSlice, routeType) {
   }
   const distanceMeters = Math.max(250, Math.round(straightTotal * 1.28));
   const speedMps = routeType === 'WIDE' || routeType === 'AIRPORT' ? 9.2 : routeType === 'VILLAGE' ? 5.6 : 6.7;
-  const stopCount = Math.max(1, stationsSlice.length - 1);
+  const seqDiff =
+    isViaSynthesized &&
+    stationsSlice.length === 2 &&
+    Number.isFinite(Number(stationsSlice[0]?.stationSeq)) &&
+    Number.isFinite(Number(stationsSlice[1]?.stationSeq)) &&
+    Number(stationsSlice[1].stationSeq) > Number(stationsSlice[0].stationSeq)
+      ? Number(stationsSlice[1].stationSeq) - Number(stationsSlice[0].stationSeq)
+      : null;
+  const stopCount = Math.max(1, seqDiff ?? stationsSlice.length - 1);
   const dwellSec = Math.max(0, stopCount - 1) * 22;
   const rideSec = Math.max(60, Math.round(distanceMeters / speedMps + dwellSec));
 
@@ -327,7 +381,8 @@ function buildBusLeg({ pattern, slice, waitSec, isRealtimeWait }) {
   const alight = slice[slice.length - 1];
   const { distanceMeters, stopCount, rideSec, coordinates } = estimateBusSegmentMetrics(
     slice,
-    pattern.routeType
+    pattern.routeType,
+    pattern.isViaSynthesized
   );
   return {
     mode: 'BUS',
@@ -448,8 +503,11 @@ export function planLocalTransitRoutes({
   const allStations = [...stationMap.values()];
   const patterns = buildDirectedRoutePatterns(stationMap, extraRoutes, verifiedOnly);
 
+  const hasOriginCandidates = Array.isArray(origin?.candidateStations) && origin.candidateStations.length > 0;
+  const hasDestCandidates = Array.isArray(destination?.candidateStations) && destination.candidateStations.length > 0;
+
   if (
-    originEndpoint.station.stationId === destEndpoint.station.stationId ||
+    (!hasOriginCandidates && !hasDestCandidates && originEndpoint.station.stationId === destEndpoint.station.stationId) ||
     (!verifiedOnly && haversineMeters(originEndpoint.station.position, destEndpoint.station.position) < 80)
   ) {
     return {
@@ -460,10 +518,12 @@ export function planLocalTransitRoutes({
     };
   }
 
-  const boardOptions = verifiedOnly && origin?.stationId ? [{ station: originEndpoint.station, walkMeters: 0 }] : getWalkingTransferTargets(originEndpoint.station, allStations, 380, verifiedOnly);
-  const alightOptions = verifiedOnly && destination?.stationId ? [{ station: destEndpoint.station, walkMeters: 0 }] : getWalkingTransferTargets(destEndpoint.station, allStations, 380, verifiedOnly);
+  const boardOptions = buildEndpointOptions(originEndpoint, origin, allStations, stationMap, verifiedOnly);
+  const alightOptions = buildEndpointOptions(destEndpoint, destination, allStations, stationMap, verifiedOnly);
   const boardIdMap = new Map(boardOptions.map((o) => [o.station.stationId, o.walkMeters]));
   const alightIdMap = new Map(alightOptions.map((o) => [o.station.stationId, o.walkMeters]));
+  const baseOriginWalk = hasOriginCandidates && originEndpoint.hasExplicitCoords ? 0 : originEndpoint.initialWalkMeters;
+  const baseDestWalk = hasDestCandidates && destEndpoint.hasExplicitCoords ? 0 : destEndpoint.initialWalkMeters;
 
   const rawCandidates = [];
 
@@ -475,11 +535,11 @@ export function planLocalTransitRoutes({
       if (!boardIdMap.has(startSt.stationId)) continue;
       for (let j = i + 1; j < pattern.stations.length; j += 1) {
         const endSt = pattern.stations[j];
-        if (!alightIdMap.has(endSt.stationId)) continue;
+        if (endSt.stationId === startSt.stationId || !alightIdMap.has(endSt.stationId)) continue;
 
         const slice = pattern.stations.slice(i, j + 1);
-        const startWalk = originEndpoint.initialWalkMeters + (boardIdMap.get(startSt.stationId) || 0);
-        const endWalk = destEndpoint.initialWalkMeters + (alightIdMap.get(endSt.stationId) || 0);
+        const startWalk = baseOriginWalk + (boardIdMap.get(startSt.stationId) || 0);
+        const endWalk = baseDestWalk + (alightIdMap.get(endSt.stationId) || 0);
         const { waitSec, isRealtimeWait } = lookupWaitSec(
           startSt.stationId,
           pattern.routeId,
@@ -628,7 +688,7 @@ export function planLocalTransitRoutes({
           });
 
           const legs = [];
-          const startWalk = originEndpoint.initialWalkMeters + bestWalk1;
+          const startWalk = baseOriginWalk + bestWalk1;
           if (startWalk >= 30) {
             legs.push(
               buildWalkLeg(
@@ -649,7 +709,7 @@ export function planLocalTransitRoutes({
             );
           }
           legs.push(leg2);
-          const endWalk = destEndpoint.initialWalkMeters + bestWalk2;
+          const endWalk = baseDestWalk + bestWalk2;
           if (endWalk >= 30) {
             legs.push(
               buildWalkLeg(
@@ -729,7 +789,15 @@ export function planLocalTransitRoutes({
     return c.totalDurationSec <= fastestDirectSec * 1.25;
   });
 
+  const allowAirportPriority = Boolean(origin?.allowAirportPriority || destination?.allowAirportPriority);
+  const isAirportCandidate = (c) =>
+    !allowAirportPriority && c.legs.some((l) => l.mode === 'BUS' && l.routeType === 'AIRPORT');
+
   const sorted = filtered.sort((a, b) => {
+    const aAir = isAirportCandidate(a) ? 1 : 0;
+    const bAir = isAirportCandidate(b) ? 1 : 0;
+    if (aAir !== bAir) return aAir - bAir;
+
     if (normalizedSort === 'MIN_TRANSFER') {
       if (a.transferCount !== b.transferCount) return a.transferCount - b.transferCount;
       if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;

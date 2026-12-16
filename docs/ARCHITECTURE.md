@@ -375,3 +375,14 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
   - 정류장 도착 카드는 핵심 정보만 먼저 간결하게 표시하고, 카드별로 상세 정보(차량번호·속도·혼잡도·저상·두 번째 버스·시간표·알림·노선 보기)를 독립적으로 펼치고 접을 수 있습니다.
 - **설정 화면 좌우폭 고정 (`SettingsView.jsx`)**:
   - 루트 컨테이너에 `w-full`을 추가해 섹션을 펼치거나 접어도 카드 및 부모 컨테이너의 가로폭 변화(`0px`)가 발생하지 않도록 고정했습니다.
+
+## 12. Hotfix · v4.4 Dev (AI 교통 비서 다중 정류장 탐색·컨텍스트 강화)
+
+- **버전 및 공지 통일 (`4.4.0` · `v4.4 Dev`)**: `package.json`, `package-lock.json`, 사용자 앱(`App.jsx`, `SettingsView.jsx`), 두 HTML 제목(`index.html`, `admin.html`), 두 PWA 매니페스트, `NoticesView` 최상단 `v4.4 Dev` 카드(새 소식 리본)를 모두 `4.4.0` / `v4.4 Dev`로 통일했습니다.
+- **`_lib` 서버 직접 호출 구조 (`ai-assistant.js`, `route-plan.js`)**:
+  - 서버리스 함수 내부에서 추가 HTTP 루프백 없이 `netlify/functions/_lib/` GBIS 정규화·조회 헬퍼를 직접 호출하고, 테스트용 `deps` 주입을 일관되게 유지합니다.
+- **다중 후보 정류장 탐색 및 컨텍스트 전달 (`App.jsx`, `AiAssistantPanel.jsx`, `ai-assistant.js`)**:
+  - `App.jsx`가 `userLocation`과 함께 20m 이동 임계치 기반 `mapCenter`를 상태로 관리하여 `AiAssistantPanel` 요청 컨텍스트(`selectedStation`, `selectedRoute`, `route`, `arrivals`, `routeCandidates`, `activeRoutePlan`, `userLocation`, `mapCenter`, `departAt`)에 빠짐없이 전달합니다.
+  - 서버는 역·정류장 질의 시 단일 정류장만 보지 않고 상·하행 다중 후보 정류장을 탐색해 실제 경유 직통·환승 경로를 복구합니다.
+  - 4대 핵심 질문 의도(① 현재 위치·출발지→도착지 빠른 경로, ② 택시 vs 버스 요금 비교, ③ 가장 빨리 오는 버스 추천 `fastestArrivals`, ④ 직통·환승 버스 안내)를 처리하고 `intentType`, `basisLabelKo`, `summaryBadges`, `fastestArrivals`, `suggestedPrompts`를 응답 카드·요약 배지·원클릭 후속 질문 칩으로 시각화합니다.
+  - `PLAN_ROUTE` 액션은 `stationId`·좌표가 없어도 정류장명(`originQuery`/`destinationQuery`) 기반 엔드포인트를 유지해 `RouteFinderPanel` 자동 입력·탐색으로 매끄럽게 연결됩니다.

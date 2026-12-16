@@ -26,15 +26,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.3.0');
+  assert.equal(pkg.version, '4.4.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.3 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.3 Dev/);
+    assert.match(html, /<title>.*v4\.4 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.4 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -246,6 +246,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
     await visible(user.getByText('v4.1 (Dev 승격)'));
     await tab(user, '설정');
@@ -325,14 +326,22 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     const exactChip = user.locator('[aria-label="검색어 추천"] [data-suggestion-tone="exact"]').first();
     await visible(exactChip);
     for (const themeName of ['light', 'dark']) {
-      await user.evaluate(tName => { document.documentElement.dataset.theme = tName; }, themeName);
+      await user.evaluate(tName => {
+        document.documentElement.dataset.theme = tName;
+        void getComputedStyle(document.documentElement).color;
+        document.getAnimations().forEach(a => a.finish());
+      }, themeName);
       const grayChip = await readChipVisual(exactChip);
       assert.equal(grayChip.text, '야탑역');
       assert.equal(grayChip.tone, 'exact');
       assert.ok(grayChip.textRgb[1] <= grayChip.textRgb[2] && grayChip.bgRgb[1] <= grayChip.bgRgb[2], JSON.stringify({ themeName, grayChip }));
       assert.ok(grayChip.contrast >= 4.5, JSON.stringify({ themeName, grayChip }));
     }
-    await user.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await user.evaluate(() => {
+      document.documentElement.dataset.theme = 'light';
+      void getComputedStyle(document.documentElement).color;
+      document.getAnimations().forEach(a => a.finish());
+    });
 
     for (const name of ['야탑', '미금']) {
       await input.fill(name + '여');
@@ -521,11 +530,25 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(user.locator('[data-route-marker="origin"]'));
     await user.getByLabel('경로 찾기 닫기').click();
 
-    // 4단계 AI 교통 비서 활성화·서버 검증 경로 분석·액션 버튼 동작 확인
+    // 4단계 AI 교통 비서 활성화·원클릭 빠른 추천 질문·서버 검증 경로 분석·액션 버튼 동작 확인
     await user.getByRole('button', { name: /AI 교통 비서.*4단계 활성/ }).click();
     const aiPanel = user.locator('section[aria-labelledby="ai-assistant-panel-title"]');
     await visible(aiPanel);
     await visible(aiPanel.getByText('질문 대기', { exact: true }));
+
+    // 빠른 추천 질문 원클릭 예시 칩("지금 택시 vs 버스 비교해 줘") 동작 검증
+    await aiPanel.getByRole('button', { name: '지금 택시 vs 버스 비교해 줘', exact: true }).click();
+    await visible(aiPanel.getByText('서비스 분석', { exact: true }));
+    await visible(aiPanel.getByText(/질문:.*지금 택시 vs 버스 비교해 줘/));
+    await fits(user);
+
+    // 직통 버스 질문("야탑역에서 서현역 직통 버스 알려줘") -> gbisFixture 기준 703번 확인
+    await aiPanel.getByLabel('AI 교통 비서 질문 입력').fill('야탑역에서 서현역 직통 버스 알려줘');
+    await aiPanel.getByLabel('AI 질문 전송').click();
+    await visible(aiPanel.getByText('실제 버스 경로 확인 결과'));
+    await visible(aiPanel.getByText(/703번/).first());
+
+    // 경로 질문("야탑역에서 판교역 제일 빨리 가는 법 알려줘") -> 705번 및 경로 찾기 액션 확인
     await aiPanel.getByLabel('AI 교통 비서 질문 입력').fill('야탑역에서 판교역 제일 빨리 가는 법 알려줘');
     await aiPanel.getByLabel('AI 질문 전송').click();
     await visible(aiPanel.getByText('서비스 분석', { exact: true }));

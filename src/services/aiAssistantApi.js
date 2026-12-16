@@ -7,7 +7,7 @@ import { buildLocalAiAssistantPayload } from './aiAssistantLocal.js';
 import { buildFunctionUrl } from './apiBase.js';
 import { getKstIsoString } from './mockBundangData.js';
 
-const DEFAULT_TIMEOUT_MS = 7000;
+const DEFAULT_TIMEOUT_MS = 9500;
 
 export async function askAiTrafficAssistant({
   query,
@@ -44,7 +44,11 @@ export async function askAiTrafficAssistant({
     ok: true,
     provider: 'LOCAL_SMART_ENGINE',
     fetchedAt: getKstIsoString(),
-    ...buildLocalAiAssistantPayload({ query: trimmedQuery, context }),
+    ...buildLocalAiAssistantPayload({
+      query: trimmedQuery,
+      context,
+      isNetworkFallback: true,
+    }),
   });
 
   try {
@@ -79,10 +83,16 @@ export async function askAiTrafficAssistant({
       mode: data.mode || 'LOCAL_SMART',
       isFallbackMode: Boolean(data.isFallbackMode),
       modeNoticeKo: data.modeNoticeKo ?? null,
+      intentType: data.intentType || 'ROUTE_QUERY',
+      failureCode: data.failureCode ?? null,
+      basisLabelKo: data.basisLabelKo ?? null,
       answerKo: data.answerKo || '',
       highlights: Array.isArray(data.highlights) ? data.highlights : [],
+      summaryBadges: Array.isArray(data.summaryBadges) ? data.summaryBadges : [],
       comparison: data.comparison ?? null,
       recommendedRoute: data.recommendedRoute ?? null,
+      fastestArrivals: Array.isArray(data.fastestArrivals) ? data.fastestArrivals : [],
+      suggestedPrompts: Array.isArray(data.suggestedPrompts) ? data.suggestedPrompts : [],
       actions: Array.isArray(data.actions) ? data.actions : [],
     };
   } catch (error) {

@@ -28,10 +28,45 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
-        {/* v4.3 Dev Hotfix Update */}
+        {/* v4.4 Dev Hotfix Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
           <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
             새 소식
+          </div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
+              v4.4 Dev
+            </span>
+            <h3 className="text-base font-bold text-slate-900">
+              v4.4 (긴급 수정 업데이트)
+            </h3>
+          </div>
+          <ul className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <Bot className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>AI 교통 비서 다중 정류장(상·하행) 경로 안내 복구:</strong> 같은 역 이름의 상·하행 정류장을 모두 살펴 실제 운행 중인 직통·환승 버스 경로를 더 정확하게 찾아드립니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Navigation className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>현재 위치·지도 중심 빠른 경로 &amp; 곧 도착 버스 추천:</strong> &ldquo;여기서 판교역&rdquo;이나 &ldquo;가장 빨리 오는 버스&rdquo;를 물으면 내 위치나 보고 있는 지도 중심 정류장 기준으로 바로 도착 예정 버스를 추천합니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CarTaxiFront className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>택시 vs 버스 요금 비교 즉시 안내 &amp; 원클릭 예시 질문:</strong> 택시비와 버스비 비교 결과를 요약 배지로 한눈에 보여드리고, 답변 아래 추천 질문 칩을 눌러 이어서 바로 물어볼 수 있습니다.
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        {/* v4.3 Dev Hotfix Update */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            이전 소식
           </div>
           <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
             <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">

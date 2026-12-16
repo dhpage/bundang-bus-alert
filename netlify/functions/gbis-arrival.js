@@ -17,10 +17,12 @@ import {
   toKstIsoString,
   registerCacheClearHook,
 } from './_lib/gbisClient.js';
+import { getPublicStationBundle } from './_lib/gbisPublic.js';
 import {
   cleanStr,
   getRouteMetadataBundle,
   normalizeArrivals,
+  pickOrderFromObject,
 } from './_lib/normalizers.js';
 import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
 
@@ -42,18 +44,51 @@ async function fetchLinkedRoute8ForYatapHighSchool({ targetStationId, fetchedAt,
   finally { if (linkedRoute8Pending.get(cacheKey) === pending) linkedRoute8Pending.delete(cacheKey); }
 }
 
+function canUsePublicFallback(deps) {
+  return Boolean(deps?.publicFetchImpl || deps?.allowPublicFallback || !deps?.fetchImpl);
+}
+
+function createPublicStationFallback(stationId, deps) {
+  if (!canUsePublicFallback(deps)) return null;
+  let promise = null;
+  return () => {
+    if (!promise) {
+      promise = getPublicStationBundle(stationId, { fetchImpl: deps?.publicFetchImpl }).catch(() => null);
+    }
+    return promise;
+  };
+}
+
+async function fetchStationArrivalsWithFallback(stationId, deps, getPublicStation = null) {
+  try {
+    return await fetchGbisOperation({
+      servicePath: 'busarrivalservice/v2',
+      operation: 'getBusArrivalListv2',
+      params: { stationId },
+      listKey: 'busArrivalList',
+      cacheTtlMs: 0,
+      ...deps,
+    });
+  } catch (err) {
+    if (err?.code === 'MISSING_API_KEY' || !getPublicStation) {
+      throw err;
+    }
+    const pub = await getPublicStation();
+    if (pub && Array.isArray(pub.arrivalItems)) {
+      return { empty: pub.arrivalItems.length === 0, items: pub.arrivalItems, publicSource: true };
+    }
+    throw err;
+  }
+}
+
 async function fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cacheKey, now }) {
   try {
+    const getMokryeonPublic = createPublicStationFallback(MOKRYEON_SK_STATION_ID, deps);
     const [arrivalRes, viaRoutesRes] = await Promise.all([
-      fetchGbisOperation({
-        servicePath: 'busarrivalservice/v2',
-        operation: 'getBusArrivalListv2',
-        params: { stationId: MOKRYEON_SK_STATION_ID },
-        listKey: 'busArrivalList',
-        cacheTtlMs: 0,
-        ...deps,
-      }).catch(() => ({ items: [] })),
-      fetchStationViaRoutes(MOKRYEON_SK_STATION_ID, deps).catch(() => ({ items: [] })),
+      fetchStationArrivalsWithFallback(MOKRYEON_SK_STATION_ID, deps, getMokryeonPublic)
+        .catch(() => ({ items: [] })),
+      fetchStationViaRoutes(MOKRYEON_SK_STATION_ID, deps, getMokryeonPublic)
+        .catch(() => ({ items: [] })),
     ]);
 
     const merged = mergeArrivalAndViaRoutes(arrivalRes.items, viaRoutesRes.items);
@@ -107,7 +142,16 @@ async function fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cac
     return [];
   }
 }
-async function fetchStationViaRoutes(stationId, deps) {
+async function fetchStationViaRoutes(stationId, deps, getPublicStation = null) {
+  const fallbackToPublic = async () => {
+    if (!getPublicStation) return { empty: true, items: [] };
+    const pub = await getPublicStation();
+    if (pub && Array.isArray(pub.viaItems)) {
+      return { empty: pub.viaItems.length === 0, items: pub.viaItems, publicSource: true };
+    }
+    return { empty: true, items: [] };
+  };
+
   try {
     return await fetchGbisOperation({
       servicePath: 'busstationservice/v2',
@@ -121,6 +165,9 @@ async function fetchStationViaRoutes(stationId, deps) {
     if (err?.code === 'MISSING_API_KEY') {
       throw err;
     }
+    if (err?.code === 'GATEWAY_ERROR' && String(err.upstreamCode) === '22') {
+      return fallbackToPublic();
+    }
     try {
       return await fetchGbisOperation({
         servicePath: 'busstationservice/v2',
@@ -131,7 +178,7 @@ async function fetchStationViaRoutes(stationId, deps) {
         ...deps,
       });
     } catch {
-      return { empty: true, items: [] };
+      return fallbackToPublic();
     }
   }
 }
@@ -139,10 +186,10 @@ async function fetchStationViaRoutes(stationId, deps) {
 function mergeArrivalAndViaRoutes(arrivalItems = [], viaItems = []) {
   const merged = [];
   const orderOf = (item) => {
-    const order = cleanStr(item?.staOrder);
-    return /^\d+$/.test(order) && Number.isSafeInteger(Number(order)) && Number(order) > 0
-      ? String(Number(order))
-      : order;
+    const { hasOrder, order } = pickOrderFromObject(item);
+    if (order !== null) return String(order);
+    if (!hasOrder) return '';
+    return cleanStr(item?.staOrder ?? item?.stationSeq ?? item?.order ?? item?.staSeq ?? item?.estiSeq);
   };
 
   for (const viaItem of viaItems) {
@@ -258,17 +305,11 @@ async function executeGbisArrivalCore(event, deps = {}) {
             .then(resolve, () => resolve([])).finally(() => clearTimeout(timer));
         })
       : Promise.resolve([]);
+    const getPublicStation = createPublicStationFallback(stationId, deps);
     // Route-scoped backward-compatible mode
     if (routeId) {
       const [arrivalRes, routeBundle, linked] = await Promise.all([
-        fetchGbisOperation({
-          servicePath: 'busarrivalservice/v2',
-          operation: 'getBusArrivalListv2',
-          params: { stationId },
-          listKey: 'busArrivalList',
-          cacheTtlMs: 0,
-          ...deps,
-        }),
+        fetchStationArrivalsWithFallback(stationId, deps, getPublicStation),
         getRouteMetadataBundle(routeId, deps).catch(() => null),
         linkedPromise,
       ]);
@@ -297,10 +338,10 @@ async function executeGbisArrivalCore(event, deps = {}) {
         // An explicit upstream order identifies the visit even if other route
         // metadata is incomplete. Unordered data still needs a verified single visit.
         filteredItems = filteredItems.filter((item) => {
-          const order = cleanStr(item.staOrder);
-          if (!order) return isVerifiedVisit && visits.length === 1;
-          return /^\d+$/.test(order) && Number.isSafeInteger(Number(order)) &&
-            Number(order) === hint && !hasExplicitConflict &&
+          const { hasOrder, order } = pickOrderFromObject(item);
+          if (!hasOrder) return isVerifiedVisit && visits.length === 1;
+          return order !== null &&
+            order === hint && !hasExplicitConflict &&
             (!reliableSequence || isVerifiedVisit);
         });
       }
@@ -326,15 +367,8 @@ async function executeGbisArrivalCore(event, deps = {}) {
     }
 
     const [arrivalRes, viaRoutesRes, linkedArrivals] = await Promise.all([
-      fetchGbisOperation({
-        servicePath: 'busarrivalservice/v2',
-        operation: 'getBusArrivalListv2',
-        params: { stationId },
-        listKey: 'busArrivalList',
-        cacheTtlMs: 0,
-        ...deps,
-      }),
-      fetchStationViaRoutes(stationId, deps),
+      fetchStationArrivalsWithFallback(stationId, deps, getPublicStation),
+      fetchStationViaRoutes(stationId, deps, getPublicStation),
       linkedPromise,
     ]);
 

@@ -51,6 +51,30 @@ export const firstStops = [
   ['206000166', '테크노파크.아파트동', '07291'],
   ['206000072', '야탑3치안센터', '07289'],
 ].map(([stationId, stationName, mobileNo], index) => ({ stationId, stationName, mobileNo, stationSeq: index + 1 }));
+// Verified against GBIS official route metadata (searchRouteJson): 50 (204000012) & 60 (204000013).
 export const originRoutes = [
-  { routeName: '50', routeId: '204000012' }, { routeName: '60', routeId: '204000013' },
+  {
+    routeName: '50',
+    routeId: '204000012',
+    upFirstTime: '05:00',
+    upLastTime: '22:30',
+    downFirstTime: '05:00',
+    downLastTime: '22:30',
+    peekAlloc: 7,
+    nPeekAlloc: 17,
+    provider: 'GBIS_PUBLIC',
+    metadataProvider: 'GBIS_PUBLIC',
+  },
+  {
+    routeName: '60',
+    routeId: '204000013',
+    upFirstTime: '05:00',
+    upLastTime: '22:00',
+    downFirstTime: '05:00',
+    downLastTime: '22:10',
+    peekAlloc: 15,
+    nPeekAlloc: 25,
+    provider: 'GBIS_PUBLIC',
+    metadataProvider: 'GBIS_PUBLIC',
+  },
 ];

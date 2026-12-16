@@ -145,13 +145,19 @@ export function StationArrivalPanel({
         selectedStation?.stationId && selectedSeq != null && selectedSeq !== '') {
       list = list.map((arrival) => {
         const order = arrival.staOrder ?? arrival.schedule?.staOrder;
-        if (arrival.isLinkedArrival || arrival.linkedStation || arrival.firstBus || arrival.secondBus ||
+        if (arrival.isLinkedArrival || arrival.linkedStation ||
             String(arrival.routeId) !== String(selectedRoute.routeId) ||
             String(arrival.stationId) !== String(selectedStation.stationId) ||
             order == null || order === '' || Number(order) !== Number(selectedSeq)) return arrival;
         const schedule = { ...selectedRoute, ...selectedStation.schedule };
         for (const [key, value] of Object.entries(arrival.schedule || {})) {
-          if (value !== null && value !== undefined && value !== '') schedule[key] = value;
+          if (value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0)) {
+            schedule[key] = value;
+          }
+        }
+        if (schedule.firstTime || schedule.upFirstTime || schedule.downFirstTime) {
+          if (schedule.issue === 'missing') schedule.issue = null;
+          if (schedule.status === 'unavailable_upstream') schedule.status = 'available';
         }
         return {
           ...arrival,
@@ -180,7 +186,12 @@ export function StationArrivalPanel({
         isOrigin: isSelectedOrigin,
         isTerminal: selectedStation.isTerminal === true,
         status: 'NO_INFO', firstBus: null, secondBus: null,
-        schedule: { ...selectedRoute, isOrigin: isSelectedOrigin },
+        schedule: {
+          ...selectedRoute,
+          staOrder: selectedStation.stationSeq,
+          turnSeq: selectedRoute?.turnSeq ?? null,
+          isOrigin: isSelectedOrigin,
+        },
         fetchedAt: lastUpdatedAt,
       }];
     }
@@ -483,6 +494,7 @@ export function StationArrivalPanel({
                 onSelectRoute={onSelectRoute}
                 watchEntry={watchMap?.[watchKey] || null}
                 onToggleWatch={onToggleWatch}
+                onRetry={handleManualRefresh}
               />
             );
           })}

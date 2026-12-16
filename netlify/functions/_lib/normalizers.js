@@ -1,3 +1,5 @@
+import { getPublicRouteBundle } from './gbisPublic.js';
+import { estimateTimetableDispatch } from '../../../src/engine/timetable.js';
 import {
   formatDirectionLabel,
   isInvalidDirectionOrStopName,
@@ -14,6 +16,8 @@ import {
   getCachedRouteMeta,
   getCachedStationMeta,
   parseGbisTimestampToKstIso,
+  registerCacheClearHook,
+  toArray,
   toKstIsoString,
 } from './gbisClient.js';
 
@@ -152,6 +156,20 @@ function toStationSeq(value) {
   if (value === null || value === undefined || cleanStr(value) === '') return null;
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+export function pickOrderFromObject(obj, keys = ['staOrder', 'stationSeq', 'order', 'staSeq', 'estiSeq']) {
+  if (!obj || typeof obj !== 'object') return { hasOrder: false, order: null };
+  let hasOrder = false;
+  for (const key of keys) {
+    const raw = cleanStr(obj[key]);
+    if (raw !== '') {
+      hasOrder = true;
+      const seq = toStationSeq(raw);
+      if (seq !== null) return { hasOrder: true, order: seq };
+    }
+  }
+  return { hasOrder, order: null };
 }
 
 function getOriginSequence(stations = []) {
@@ -422,37 +440,140 @@ export function normalizeRouteSearchList(rawItems, keyword = '') {
 /**
  * Normalizes route info item into canonical route detail header object.
  */
+export function normalizeTime(value) {
+  if (value === null || value === undefined) return '';
+  const raw = cleanStr(value);
+  if (!raw) return '';
+  const digits = raw.match(/^(\d{1,4})$/);
+  const colon = raw.match(/^(\d{1,2})\s*:\s*(\d{2})$/);
+  if (!digits && !colon) return '';
+  const text = digits ? digits[1].padStart(4, '0') : `${colon[1].padStart(2, '0')}${colon[2]}`;
+  const hh = Number(text.slice(0, 2));
+  const mm = Number(text.slice(2));
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 29 || mm < 0 || mm >= 60) {
+    return '';
+  }
+  // GBIS uses midnight ('00:00', '0000', '0', '0:00') as a missing-value placeholder.
+  if (hh === 0 && mm === 0) return '';
+  return `${text.slice(0, 2)}:${text.slice(2)}`;
+}
+
+function firstTimeField(...values) {
+  for (const value of values) {
+    const time = normalizeTime(value);
+    if (time) return time;
+  }
+  return '';
+}
+
+function parseAllocRange(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const n = Math.trunc(value);
+    return { min: n, max: n };
+  }
+  const raw = cleanStr(value);
+  if (!raw) return null;
+  const matches = raw.match(/\d+/g);
+  if (!matches || matches.length === 0) return null;
+  const nums = matches.map((m) => Number(m)).filter((n) => Number.isFinite(n) && n > 0);
+  if (nums.length === 0) return null;
+  return { min: Math.trunc(Math.min(...nums)), max: Math.trunc(Math.max(...nums)) };
+}
+
+function resolveRouteAllocs(rawInfo) {
+  if (!rawInfo || typeof rawInfo !== 'object') {
+    return { peekAlloc: null, nPeekAlloc: null };
+  }
+  const peakCandidates = [
+    rawInfo.peekAlloc,
+    rawInfo.peakAlloc,
+    rawInfo.minAlloc,
+    rawInfo.weekdayAlloc,
+    rawInfo.satPeekAlloc,
+    rawInfo.sunPeekAlloc,
+    rawInfo.alloc,
+  ];
+  const nonPeakCandidates = [
+    rawInfo.nPeekAlloc,
+    rawInfo.nPeakAlloc,
+    rawInfo.npeekAlloc,
+    rawInfo.maxAlloc,
+    rawInfo.weekendAlloc,
+  ];
+
+  let peakRange = null;
+  for (const candidate of peakCandidates) {
+    peakRange = parseAllocRange(candidate);
+    if (peakRange) break;
+  }
+
+  let nonPeakRange = null;
+  for (const candidate of nonPeakCandidates) {
+    nonPeakRange = parseAllocRange(candidate);
+    if (nonPeakRange) break;
+  }
+
+  const peekAlloc = peakRange ? peakRange.min : null;
+  let nPeekAlloc = nonPeakRange ? nonPeakRange.max : null;
+  if (nPeekAlloc === null && peakRange && peakRange.min !== peakRange.max) {
+    nPeekAlloc = peakRange.max;
+  }
+  if (nPeekAlloc === null) {
+    const allocRange = parseAllocRange(rawInfo.alloc);
+    if (allocRange && allocRange.min !== allocRange.max) {
+      nPeekAlloc = allocRange.max;
+    }
+  }
+
+  return { peekAlloc, nPeekAlloc };
+}
+
 export function normalizeRouteInfo(rawInfo, fallbackRouteId = '') {
-  if (!rawInfo || typeof rawInfo !== 'object') return null;
+  if (!rawInfo || typeof rawInfo !== 'object' || Array.isArray(rawInfo)) return null;
 
   const routeId = cleanStr(rawInfo.routeId) || cleanStr(fallbackRouteId);
-  if (!routeId) return null;
+  if (!routeId || (cleanStr(fallbackRouteId) && routeId !== cleanStr(fallbackRouteId))) return null;
 
-  const routeName = cleanStr(rawInfo.routeName);
+  const routeName = cleanStr(rawInfo.routeName || rawInfo.routeNm);
   const { routeType, routeTypeLabel } = mapRouteType(
     rawInfo.routeTypeCd,
     rawInfo.routeTypeName,
     routeName
   );
+  const { peekAlloc, nPeekAlloc } = resolveRouteAllocs(rawInfo);
+  const rawFixedTimes = Array.isArray(rawInfo.fixedTimes)
+    ? rawInfo.fixedTimes
+    : Array.isArray(rawInfo.departureTimes)
+      ? rawInfo.departureTimes
+      : rawInfo.source === 'fixed' && Array.isArray(rawInfo.upcomingTimes)
+        ? rawInfo.upcomingTimes
+        : null;
 
-  return {
+  const normalized = {
     routeId,
     routeName,
     routeType,
     routeTypeLabel,
     regionName: cleanStr(rawInfo.regionName),
     startStationId: cleanStr(rawInfo.startStationId),
-    startStationName: cleanStr(rawInfo.startStationName),
+    startStationName: cleanStr(rawInfo.startStationName || rawInfo.startStationNm),
     endStationId: cleanStr(rawInfo.endStationId),
-    endStationName: cleanStr(rawInfo.endStationName),
-    upFirstTime: cleanStr(rawInfo.upFirstTime),
-    upLastTime: cleanStr(rawInfo.upLastTime),
-    downFirstTime: cleanStr(rawInfo.downFirstTime),
-    downLastTime: cleanStr(rawInfo.downLastTime),
-    peekAlloc: toOptionalInt(rawInfo.peekAlloc),
-    nPeekAlloc: toOptionalInt(rawInfo.nPeekAlloc),
-    companyName: cleanStr(rawInfo.companyName),
+    endStationName: cleanStr(rawInfo.endStationName || rawInfo.endStationNm),
+    upFirstTime: firstTimeField(rawInfo.upFirstTime, rawInfo.firstBusTime, rawInfo.firstTime, rawInfo.startBusTime),
+    upLastTime: firstTimeField(rawInfo.upLastTime, rawInfo.lastBusTime, rawInfo.lastTime, rawInfo.endBusTime),
+    downFirstTime: firstTimeField(rawInfo.downFirstTime),
+    downLastTime: firstTimeField(rawInfo.downLastTime),
+    peekAlloc,
+    nPeekAlloc,
+    companyName: cleanStr(rawInfo.companyName || rawInfo.companyNm),
+    metadataProvider: cleanStr(rawInfo.provider) || 'GBIS',
   };
+  if (rawFixedTimes && rawFixedTimes.length > 0) {
+    normalized.fixedTimes = rawFixedTimes;
+  }
+  return normalized;
 }
 
 /**
@@ -465,7 +586,13 @@ export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = 
     .map((item, idx) => {
       const lat = toFiniteCoord(item.y);
       const lng = toFiniteCoord(item.x);
-      const rawStationSeq = toStationSeq(item.stationSeq);
+      const rawStationSeq = pickOrderFromObject(item, [
+        'stationSeq',
+        'staOrder',
+        'order',
+        'staSeq',
+        'estiSeq',
+      ]).order;
       const stationSeq = rawStationSeq ?? idx + 1;
       const turnYn = cleanStr(item.turnYn).toUpperCase();
       const centerYn = cleanStr(item.centerYn).toUpperCase();
@@ -658,21 +785,39 @@ export function normalizeRoutePolyline(rawLineItems = [], stations = []) {
  * Fetches and caches route info + stations together for enrichment across endpoints.
  * Keeps all stations in stationsBySeq for bus position lookup, plus visibleStations excluding (미정차)/(경유).
  */
+const pendingRouteBundles = new Map();
+registerCacheClearHook(() => pendingRouteBundles.clear());
+
 export async function getRouteMetadataBundle(routeId, deps = {}) {
+  const cleanId = cleanStr(routeId);
+  if (!cleanId) return null;
+  const cached = getCachedRouteMeta(cleanId);
+  if (cached) return cached;
+  if (pendingRouteBundles.has(cleanId)) return pendingRouteBundles.get(cleanId);
+  const pending = fetchRouteMetadataBundle(cleanId, deps).finally(() => {
+    if (pendingRouteBundles.get(cleanId) === pending) pendingRouteBundles.delete(cleanId);
+  });
+  pendingRouteBundles.set(cleanId, pending);
+  return pending;
+}
+
+async function fetchRouteMetadataBundle(routeId, deps = {}) {
   const cleanId = cleanStr(routeId);
   if (!cleanId) return null;
 
   const cached = getCachedRouteMeta(cleanId);
   if (cached) return cached;
 
-  const [infoRes, stationsRes] = await Promise.all([
+  const { publicFetchImpl, allowPublicFallback: allowPublicFlag, ...gbisDeps } = deps;
+  const [infoResult, stationsResult] = await Promise.allSettled([
     fetchGbisOperation({
       servicePath: 'busrouteservice/v2',
       operation: 'getBusRouteInfoItemv2',
       params: { routeId: cleanId },
       listKey: 'busRouteInfoItem',
       cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
-      ...deps,
+      timeoutMs: 3000,
+      ...gbisDeps,
     }),
     fetchGbisOperation({
       servicePath: 'busrouteservice/v2',
@@ -680,13 +825,62 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
       params: { routeId: cleanId },
       listKey: 'busRouteStationList',
       cacheTtlMs: ROUTE_META_CACHE_TTL_MS,
-      ...deps,
+      timeoutMs: 3000,
+      ...gbisDeps,
     }),
   ]);
 
-  const rawInfo = infoRes.items[0];
+  const matching = (item) => item && typeof item === 'object' &&
+    (!cleanStr(item.routeId) || cleanStr(item.routeId) === cleanId);
+  const infoItems = infoResult.status === 'fulfilled' ? infoResult.value.items : [];
+  let rawInfo = infoItems.find((item) => cleanStr(item?.routeId) === cleanId) || infoItems.find(matching) || null;
+  let rawStations = stationsResult.status === 'fulfilled' ? stationsResult.value.items.filter(matching) : [];
+  let infoFailed = infoResult.status === 'rejected';
+  let stationsFailed = stationsResult.status === 'rejected';
+  const primaryInfo = normalizeRouteInfo(rawInfo, cleanId);
+  const hasTimes = Boolean(
+    primaryInfo && (
+      primaryInfo.upFirstTime ||
+      primaryInfo.downFirstTime ||
+      primaryInfo.upLastTime ||
+      primaryInfo.downLastTime
+    )
+  );
+  const canUsePublic = Boolean(publicFetchImpl || allowPublicFlag || !gbisDeps.fetchImpl);
+  if (canUsePublic && (!hasTimes || stationsFailed || !rawStations.length)) {
+    const controller = new AbortController();
+    let timer;
+    try {
+      const publicResult = await Promise.race([
+        getPublicRouteBundle(cleanId, { signal: controller.signal, fetchImpl: publicFetchImpl }),
+        new Promise((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(null); }, 3500); }),
+      ]);
+      const publicInfoItems = toArray(publicResult?.rawInfo).filter(matching);
+      const publicInfo = publicInfoItems.find((item) => cleanStr(item.routeId) === cleanId) || publicInfoItems[0];
+      if (publicInfo) {
+        const usedPublicForInfo = infoFailed || !hasTimes;
+        const preservedRaw = Object.fromEntries(
+          Object.entries(rawInfo || {}).filter(([key, value]) => {
+            if (value == null || cleanStr(value) === '') return false;
+            if (/Time$/.test(key) && !normalizeTime(value)) return false;
+            if (/Alloc$/i.test(key) && !parseAllocRange(value)) return false;
+            return true;
+          })
+        );
+        rawInfo = {
+          ...publicInfo,
+          ...preservedRaw,
+          provider: usedPublicForInfo ? 'GBIS_PUBLIC' : (cleanStr(preservedRaw.provider) || 'GBIS'),
+        };
+        infoFailed = false;
+      }
+      const publicStations = toArray(publicResult?.rawStations).filter(matching);
+      if (!rawStations.length && publicStations.length) { rawStations = publicStations; stationsFailed = false; }
+    } catch { /* Keep successful primary responses. */ }
+    finally { clearTimeout(timer); }
+  }
   const routeInfo = normalizeRouteInfo(rawInfo, cleanId);
-  const allStations = normalizeRouteStations(stationsRes.items, routeInfo, rawInfo);
+  const allStations = normalizeRouteStations(rawStations, routeInfo, rawInfo);
   const visibleStations = allStations.filter((s) => !shouldExcludeNonStopStation(s));
   const { last: lastStationSeq } = getStationSequenceBounds(allStations);
   const firstStationSeq = getOriginSequence(allStations);
@@ -717,6 +911,8 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
 
   const bundle = {
     routeInfo,
+    metadataIssue: infoFailed ? 'temporary' : null,
+    stationsIssue: stationsFailed ? 'temporary' : null,
     stations: allStations,
     visibleStations,
     stationsBySeq,
@@ -729,7 +925,7 @@ export async function getRouteMetadataBundle(routeId, deps = {}) {
     turnStationName: cleanStr(turnStation?.stationName),
   };
 
-  if (routeInfo || allStations.length > 0) {
+  if (!infoFailed && !stationsFailed && (routeInfo || allStations.length > 0)) {
     cacheRouteMeta(cleanId, bundle);
   }
 
@@ -1040,10 +1236,8 @@ function resolveArrivalStaOrder(item, viaItem, routeMeta, resolvedStationId, sta
   const stations = routeMeta?.stations ?? [];
   const bounds = getStationSequenceBounds(stations);
   const sequenceKnown = bounds.first !== null;
-  const itemOrder = toStationSeq(item?.staOrder);
-  const viaOrder = toStationSeq(viaItem?.staOrder);
-  const hasItemOrder = cleanStr(item?.staOrder) !== '';
-  const hasViaOrder = cleanStr(viaItem?.staOrder) !== '';
+  const { hasOrder: hasItemOrder, order: itemOrder } = pickOrderFromObject(item);
+  const { hasOrder: hasViaOrder, order: viaOrder } = pickOrderFromObject(viaItem);
   if ((hasItemOrder && itemOrder === null) || (hasViaOrder && viaOrder === null)) return null;
   const hasHint = cleanStr(stationSeqHint) !== '';
   const hint = toStationSeq(stationSeqHint);
@@ -1222,12 +1416,43 @@ export function normalizeArrivals(
         cleanStr(visibleStations[0]?.stationName) ||
         cleanStr(allStations[0]?.stationName);
 
-    const upFirstTime = cleanStr(routeInfo?.upFirstTime);
-    const upLastTime = cleanStr(routeInfo?.upLastTime);
-    const downFirstTime = cleanStr(routeInfo?.downFirstTime);
-    const downLastTime = cleanStr(routeInfo?.downLastTime);
-    const firstTime = isInbound ? downFirstTime || upFirstTime : upFirstTime || downFirstTime;
-    const lastTime = isInbound ? downLastTime || upLastTime : upLastTime || downLastTime;
+    const upFirstTime = normalizeTime(routeInfo?.upFirstTime);
+    const upLastTime = normalizeTime(routeInfo?.upLastTime);
+    const downFirstTime = normalizeTime(routeInfo?.downFirstTime);
+    const downLastTime = normalizeTime(routeInfo?.downLastTime);
+    const itemFirstTime = firstTimeField(item.firstTime, item.firstBusTime, viaItem?.firstTime);
+    const itemLastTime = firstTimeField(item.lastTime, item.lastBusTime, viaItem?.lastTime);
+
+    let firstTime = isInbound ? downFirstTime || upFirstTime : upFirstTime || downFirstTime;
+    let lastTime = isInbound ? downLastTime || upLastTime : upLastTime || downLastTime;
+    const directionFallback = isInbound
+      ? Boolean((!downFirstTime && upFirstTime) || (!downLastTime && upLastTime))
+      : Boolean((!upFirstTime && downFirstTime) || (!upLastTime && downLastTime));
+
+    let usedItemFallbackTimes = false;
+    if (!firstTime && itemFirstTime) {
+      firstTime = itemFirstTime;
+      usedItemFallbackTimes = true;
+    }
+    if (!lastTime && itemLastTime) {
+      lastTime = itemLastTime;
+      usedItemFallbackTimes = true;
+    }
+
+    const { peekAlloc, nPeekAlloc } = resolveRouteAllocs(routeInfo);
+    const metadataProvider =
+      cleanStr(routeInfo?.metadataProvider) ||
+      (usedItemFallbackTimes ? cleanStr(item.provider) || cleanStr(viaItem?.provider) : '') ||
+      null;
+
+    const rawFixedTimes = Array.isArray(routeInfo?.fixedTimes)
+      ? routeInfo.fixedTimes
+      : Array.isArray(routeInfo?.departureTimes)
+        ? routeInfo.departureTimes
+        : routeInfo?.source === 'fixed' && Array.isArray(routeInfo?.upcomingTimes)
+          ? routeInfo.upcomingTimes
+          : null;
+    const hasFixedTimes = Boolean(rawFixedTimes && rawFixedTimes.length > 0);
 
     const schedule = {
       upFirstTime,
@@ -1236,8 +1461,8 @@ export function normalizeArrivals(
       downLastTime,
       firstTime,
       lastTime,
-      peekAlloc: routeInfo?.peekAlloc ?? null,
-      nPeekAlloc: routeInfo?.nPeekAlloc ?? null,
+      peekAlloc,
+      nPeekAlloc,
       staOrder,
       turnSeq,
       firstStationSeq,
@@ -1249,7 +1474,43 @@ export function normalizeArrivals(
       isTerminalStop: isTerminal,
       isOriginSection: false,
       originStationName,
+      metadataProvider,
+      directionFallback,
+      status: 'unavailable_upstream',
+      issue: null,
+      source: hasFixedTimes ? 'fixed' : null,
+      upcomingTimes: hasFixedTimes ? rawFixedTimes : [],
     };
+    const arrivalStatus = mapArrivalStatus(item.flag, firstBus, secondBus, isOrigin);
+    const estimate = estimateTimetableDispatch({ schedule, status: arrivalStatus, nowIso: fetchedAt });
+    const hasTimetableData = Boolean(
+      (estimate.source === 'fixed' && estimate.upcomingTimes?.length) ||
+      firstTime ||
+      lastTime ||
+      peekAlloc !== null ||
+      nPeekAlloc !== null
+    );
+
+    if (hasTimetableData) {
+      schedule.status = 'available';
+      schedule.issue = null;
+      schedule.upcomingTimes = Array.isArray(estimate.upcomingTimes)
+        ? estimate.upcomingTimes.slice(0, 5)
+        : [];
+      if (estimate.source === 'fixed') {
+        schedule.source = 'fixed';
+      } else if (metadataProvider === 'GBIS_PUBLIC') {
+        schedule.source = 'official_fallback';
+      } else {
+        schedule.source = 'interval_estimated';
+      }
+    } else {
+      const isTemporaryFailure = !routeMeta || routeMeta.metadataIssue === 'temporary';
+      schedule.status = isTemporaryFailure ? 'quota_or_fetch_failed' : 'unavailable_upstream';
+      schedule.issue = isTemporaryFailure ? 'temporary' : 'missing';
+      schedule.source = null;
+      schedule.upcomingTimes = [];
+    }
 
     const hasRouteStations = allStations.length > 0;
     const itemNextStationName = sanitizeNextStationName(
@@ -1283,7 +1544,7 @@ export function normalizeArrivals(
       staOrder,
       isOrigin,
       isTerminal,
-      status: mapArrivalStatus(item.flag, firstBus, secondBus, isOrigin),
+      status: arrivalStatus,
       firstBus,
       secondBus,
       schedule,

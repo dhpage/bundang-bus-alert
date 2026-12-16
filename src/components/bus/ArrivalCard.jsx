@@ -122,21 +122,68 @@ function BusLegTags({ bus, speed = null, predictedSpeedKmh = null, routeType = '
   );
 }
 
+function getTimetableSourceMeta(timetable, schedule = null) {
+  if (!timetable?.available) return null;
+  if (timetable.source === 'fixed') {
+    return {
+      label: '고정 시간표',
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    };
+  }
+  if (timetable.source === 'official_fallback' || schedule?.metadataProvider === 'GBIS_PUBLIC') {
+    return {
+      label: 'GBIS 공식 보완',
+      badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+    };
+  }
+  if (timetable.source === 'interval_estimated') {
+    return {
+      label: 'GBIS 배차 기반 예상',
+      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    };
+  }
+  return null;
+}
+
+function getTimetableIntervalLabel(timetable) {
+  if (timetable.intervalText) {
+    return `평일 배차 ${timetable.intervalText}분`;
+  }
+  if (timetable.peekAlloc !== null && timetable.nPeekAlloc !== null) {
+    const min = Math.min(timetable.peekAlloc, timetable.nPeekAlloc);
+    const max = Math.max(timetable.peekAlloc, timetable.nPeekAlloc);
+    return min === max ? `평일 배차 ${min}분` : `평일 배차 ${min}~${max}분`;
+  }
+  if (timetable.intervalMin !== null) {
+    return `평일 배차 ${timetable.intervalMin}분`;
+  }
+  return '';
+}
+
 function TimetableMetaChips({ timetable }) {
   if (!timetable?.available) return null;
+  const intervalLabel = getTimetableIntervalLabel(timetable);
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
-      {timetable.firstTime && <span>첫차 {timetable.firstTime}</span>}
-      {timetable.lastTime && <span>막차 {timetable.lastTime}</span>}
-      {timetable.intervalMin !== null && (
-        <span>
-          {timetable.isPeakHour ? '출퇴근' : '평시'} 배차 {timetable.intervalMin}분
-        </span>
-      )}
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
+        {timetable.firstTime && <span>첫차 {timetable.firstTime}</span>}
+        {timetable.lastTime && <span>막차 {timetable.lastTime}</span>}
+        {intervalLabel && <span>{intervalLabel}</span>}
+      </div>
       {Array.isArray(timetable.upcomingTimes) && timetable.upcomingTimes.length > 0 && (
-        <span className="text-slate-500">
-          예정 {timetable.upcomingTimes.join(' · ')}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-slate-600 shrink-0">
+            {timetable.source === 'fixed' ? '예정 출발' : '예상 출발'}
+          </span>
+          {timetable.upcomingTimes.map((time) => (
+            <span
+              key={time}
+              className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-white text-slate-800 border border-slate-200"
+            >
+              {time}
+            </span>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -157,6 +204,7 @@ export function ArrivalCard({
   onSelectRoute,
   watchEntry = null,
   onToggleWatch,
+  onRetry,
   className = '',
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -215,7 +263,7 @@ export function ArrivalCard({
   const theme = getBusTypeTheme(arrival.routeType);
   const hasFirstBus = Boolean(arrival.firstBus && firstEta.adjustedEtaSec !== null);
   const hasSecondBus = Boolean(arrival.secondBus && secondEta.adjustedEtaSec !== null);
-  const forceOriginTimetable = isOriginStop && !hasFirstBus && !hasSecondBus;
+  const forceOriginTimetable = isOriginStop;
   const timetableEnabled = forceOriginTimetable || isTimetableExpanded;
   const firstSpeed = hasFirstBus ? resolveBusSpeed(arrival.firstBus, buses) : null;
   const secondSpeed = hasSecondBus ? resolveBusSpeed(arrival.secondBus, buses) : null;
@@ -237,6 +285,33 @@ export function ArrivalCard({
       directionKey(representativeDirection) !== directionKey(nextStop)) {
     extraDirections.push(representativeDirection.endsWith('방면') ? representativeDirection : `${representativeDirection} 방면`);
   }
+
+  const timetableSourceMeta = getTimetableSourceMeta(timetable, arrival.schedule);
+  const isTemporaryDelay =
+    !timetable.available &&
+    (timetable.status === 'quota_or_fetch_failed' || timetable.issue === 'temporary');
+  const summaryHeadline = (() => {
+    if (hasFirstBus || hasSecondBus) {
+      return formatEtaLabel(
+        Math.min(
+          hasFirstBus ? firstEta.adjustedEtaSec : Infinity,
+          hasSecondBus ? secondEta.adjustedEtaSec : Infinity
+        )
+      );
+    }
+    if (!timetableEnabled) return '도착 예정 없음';
+    if (timetable.canEstimateNext) return timetable.headlineKo;
+    if (timetable.available && timetable.firstTime) {
+      return timetable.isServiceActive === false
+        ? timetable.headlineKo || `첫차 ${timetable.firstTime} 출발`
+        : `첫차 ${timetable.firstTime}${timetable.lastTime ? ` · 막차 ${timetable.lastTime}` : ''}`;
+    }
+    if (timetable.available && timetable.lastTime) {
+      return `막차 ${timetable.lastTime}`;
+    }
+    if (isTemporaryDelay) return '시간표 조회 일시 지연';
+    return '원본 시간표 미제공';
+  })();
 
   return (
     <article
@@ -315,7 +390,12 @@ export function ArrivalCard({
         </div>
 
         {/* 시간표 & 승차 알림 버튼 */}
-        {isExpanded && <div className="flex items-center gap-1.5 shrink-0">
+        {isOriginStop && !isExpanded && (
+          <span className="shrink-0 px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            시간표 자동 ON
+          </span>
+        )}
+        {(!isOriginStop || isExpanded) && <div className="flex items-center gap-1.5 shrink-0">
           <label
             title="첫차·막차·배차간격 및 시간표 기준 예정 시각 보기"
             className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border inline-flex items-center gap-1 transition cursor-pointer ${
@@ -337,7 +417,7 @@ export function ArrivalCard({
             <span>시간표 {timetableEnabled ? 'ON' : 'OFF'}</span>
           </label>
 
-          {onToggleWatch && (
+          {isExpanded && onToggleWatch && (
             <button
               type="button"
               onClick={() => onToggleWatch(arrival)}
@@ -364,41 +444,88 @@ export function ArrivalCard({
           )}
         </div>}
       </div>
-      <button type="button" aria-expanded={isExpanded} aria-label={`${arrival.routeName}번 상세 ${isExpanded ? '접기' : '펼치기'}`} onClick={() => setIsExpanded((value) => !value)} className="w-full flex items-center justify-between gap-2 text-left rounded-lg px-2 py-1.5 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer">
-        <span className="text-sm font-bold text-emerald-700">{hasFirstBus || hasSecondBus ? formatEtaLabel(Math.min(...[hasFirstBus ? firstEta.adjustedEtaSec : Infinity, hasSecondBus ? secondEta.adjustedEtaSec : Infinity])) : timetable.canEstimateNext ? timetable.headlineKo : timetable.firstTime ? `첫차 ${timetable.firstTime} 출발` : '도착 예정 없음'}</span>
-        <span className="text-xs font-semibold">{isExpanded ? '접기 ▲' : '펼치기 ▼'}</span>
+      <button type="button" aria-expanded={isExpanded} aria-label={`${arrival.routeName}번 상세 ${isExpanded ? '접기' : '펼치기'}`} onClick={() => setIsExpanded((value) => !value)} className="w-full flex items-center justify-between gap-2 text-left rounded-lg px-2.5 py-1.5 bg-slate-50 text-slate-700 hover:bg-slate-100 cursor-pointer">
+        <span className="text-sm font-bold text-emerald-700 break-words [overflow-wrap:anywhere] min-w-0">{summaryHeadline}</span>
+        <span className="text-xs font-semibold shrink-0">{isExpanded ? '접기 ▲' : '펼치기 ▼'}</span>
       </button>
+      {timetableEnabled && <div className="rounded-xl bg-slate-50 border border-slate-200/90 p-3 space-y-2" data-testid="timetable-details">
+        {isOriginStop && !hasFirstBus && !hasSecondBus && (
+          <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            시점은 실시간이 제공되지 않아 시간표 기준으로 안내합니다
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+          <span className="text-xs font-bold text-slate-800">
+            {timetable.source === 'fixed' ? '고정 출발 시간표' : '시간표 기준 안내'}
+          </span>
+          {timetableSourceMeta && (
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${timetableSourceMeta.badgeClass}`}>
+              {timetableSourceMeta.label}
+            </span>
+          )}
+        </div>
+        {timetable.available ? (
+          <div className="space-y-1.5">
+            {timetable.headlineKo && (
+              <p className="text-xs font-semibold text-emerald-700 break-words [overflow-wrap:anywhere]">
+                {timetable.headlineKo}
+              </p>
+            )}
+            <TimetableMetaChips timetable={timetable} />
+            {timetable.issue === 'temporary' && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-800 pt-0.5">
+                <span>일부 시간표 정보를 일시적으로 불러오지 못했어요.</span>
+                {onRetry && (
+                  <button type="button" onClick={onRetry} className="font-bold text-emerald-700 underline cursor-pointer">
+                    다시 시도
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        ) : isTemporaryDelay ? (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xs font-bold text-amber-900">시간표 조회가 일시 지연되었어요</p>
+              <p className="text-[11px] text-amber-800">
+                잠시 후 다시 시도하시면 최신 운행 시간표를 불러옵니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRetry?.()}
+              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
+            >
+              다시 시도
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-lg bg-white border border-slate-200 px-3 py-2 space-y-0.5">
+            <p className="text-xs font-bold text-slate-800">원본 시간표 미제공</p>
+            <p className="text-[11px] text-slate-600">
+              운수사·공공데이터에 첫차·막차·배차 정보가 등록되지 않은 노선입니다.
+            </p>
+          </div>
+        )}
+        {timetable.directionFallback && (
+          <p className="text-[11px] text-amber-800">해당 방향 시간표가 없어 반대 방향 시간표를 참고합니다.</p>
+        )}
+      </div>}
       {isExpanded && <>
       {onSelectRoute && <button type="button" title={`${arrival.routeName}번 노선 전체 경로·버스 보기`} onClick={() => onSelectRoute(arrival.routeId, arrival)} className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer">노선 전체 보기</button>}
       {showOriginNotice && forceOriginTimetable && <p role="status" className="text-xs text-amber-800">시점 정류장은 시간표 기준만 확인할 수 있습니다</p>}
 
       {/* 도착 차량 정보 */}
       {!hasFirstBus && !hasSecondBus ? (
-        timetableEnabled ? (
-          <div className="rounded-xl bg-slate-50 border border-slate-200/90 p-3.5 space-y-2">
-            {isOriginStop && (
-              <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
-                시점은 실시간이 제공되지 않아 시간표 기준으로 안내합니다
-              </p>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                <p className="text-sm font-bold text-slate-900 break-words [overflow-wrap:anywhere] min-[769px]:truncate">
-                  {timetable.headlineKo}
-                </p>
-              </div>
-            </div>
-            <TimetableMetaChips timetable={timetable} />
-          </div>
-        ) : (
+        !timetableEnabled ? (
           <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-3 flex items-center justify-between gap-2 text-xs text-slate-600">
             <div className="flex items-center gap-2">
               <Bus className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
               <span>도착 예정 없음</span>
             </div>
           </div>
-        )
+        ) : null
       ) : (
         <div className="space-y-2.5">
           {/* 첫 번째(가장 가까운) 버스 */}
@@ -506,29 +633,6 @@ export function ArrivalCard({
             </div>
           )}
 
-          {/* 실시간 도착 버스가 있을 때도 시간표 버튼 클릭 시 상세 시간표 펼침 */}
-          {isTimetableExpanded && (
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-slate-700 inline-flex items-center gap-1.5">
-                  <CalendarClock className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                  <span>시간표 기준 안내</span>
-                </span>
-                {timetable.canEstimateNext && (
-                  <span className="text-[11px] font-semibold text-emerald-700">
-                    {timetable.headlineKo}
-                  </span>
-                )}
-              </div>
-              {timetable.available ? (
-                <TimetableMetaChips timetable={timetable} />
-              ) : (
-                <p className="text-[11px] text-slate-500">
-                  이 노선의 첫차·막차·배차간격 정보가 제공되지 않았습니다.
-                </p>
-              )}
-            </div>
-          )}
         </div>
       )}
       </>}

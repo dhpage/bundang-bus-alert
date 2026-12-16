@@ -393,7 +393,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 웹은 `npm run build`로 두 HTML, 매니페스트, 정적 자산과 서비스 워커를 생성합니다. 두 진입점 모두 네이티브 실행 중에는 서비스 워커 등록을 건너뜁니다. 웹의 API 기본값은 같은 출처입니다. Android는 `npm run build:capacitor`로 공개 Netlify 주소를 넣은 뒤 `npx cap sync android`로 dist를 복사합니다. 두 명령을 묶은 `npm run cap:sync`를 사용하면 다른 모드의 dist를 잘못 복사하지 않습니다.
 
-Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.5.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
+Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm run cap:open:android` 순으로 실행합니다. Android Studio에서 Gradle JDK 21과 SDK 37을 설정한 뒤 동기화합니다. android 디렉터리에서 `.\gradlew.bat assembleDebug`로 빌드한 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. 이 프로젝트는 앱 ID `com.bundang.busalert`, 버전 `4.6.0`을 사용합니다. 설치 후 위치·알림 권한, 화면을 숨길 때의 마이크 해제와 실제 이동 중 감지 품질은 기기에서 확인합니다.
 
 ### 주행 세션
 
@@ -407,3 +407,15 @@ Windows에서는 프로젝트 루트에서 `npm ci`, `npm run cap:sync`, `npm ru
 `bundang-mobility-confirmed-events`는 기기별 localStorage에 최근 200건을 보관하는 JSON 배열입니다. `recordConfirmation`이 반환하는 탑승 기록은 `{ id, timestamp, routeNo, boardStop, alightStop, isTransfer }` 형태이며 시각은 Unix 밀리초입니다. 승차를 확인하면 한 건을 만들고 하차나 환승 확인 시 같은 id의 하차 정류장을 갱신합니다. 환승 후 새로 탄 버스에는 `isTransfer: true`를 표시합니다. 시뮬레이션 기록은 저장하지 않습니다. 가계부에서는 같은 id를 한 번만 집계하고, 계획 정류장과 실제 승하차 시점이 다를 수 있음을 고려합니다. 요금 집계와 결제 내역 연동은 이 버전에 포함하지 않습니다.
 
 검증할 때는 Android 동기화 완료 후 `npm run build`를 다시 실행하고 `npm run test:e2e`를 실행합니다. 두 빌드가 같은 dist를 갱신하므로 브라우저 테스트 중 다른 모드로 빌드하지 않습니다. 브라우저 테스트는 외부 GBIS 호출과 실제 마이크를 쓰지 않고, 모의 API·합성 오디오·위치 샘플로 계획 승차부터 환승 후 하차까지 두 차례 재생합니다.
+
+## 14. Hotfix · v4.6 Dev (시간표 미제공 해결·GBIS 공식 보완·장기 캐싱)
+
+- **버전 및 공지 통일 (`4.6.0` · `v4.6 Dev`)**: `package.json`, `package-lock.json`, Android `versionCode 40600` / `versionName "4.6.0"`, 두 HTML 제목(`index.html`, `admin.html`), 두 PWA 매니페스트, `SettingsView` 및 `NoticesView` 최상단 `v4.6 Dev` 카드를 모두 `4.6.0` / `v4.6 Dev`로 통일했습니다.
+- **응답 필드명 정규화 및 `00:00` 결측 방향 폴백 (`netlify/functions/_lib/normalizers.js`, `src/engine/timetable.js`)**:
+  - 정류장 순번 변형(`stationSeq`, `staOrder`, `order`, `staSeq`, `estiSeq`), 시각 포맷(`530`, `'0530'`, `'5:30'`, `'05:30'`, `'24:30'`), 배차간격 변형(`peekAlloc`/`peakAlloc`, `nPeekAlloc`/`nPeakAlloc`/`npeekAlloc`, `'10~15'`, `'12분'` 등)을 일괄 정규화합니다.
+  - GBIS 결측 플레이스홀더(`'00:00'`, `'0000'`, `'0'`)를 빈 값으로 처리하고, 해당 방향 운행 시각이 비어 있을 때 유효한 반대 방향 시각으로 안전 폴백(`directionFallback: true`)합니다.
+- **공공데이터 한도 소진 보완 및 3시간 장기 캐싱 (`netlify/functions/_lib/gbisPublic.js`, `gbisClient.js`)**:
+  - 공공데이터포털(`data.go.kr`) 노선·정류장 API가 일일 한도 초과(`returnReasonCode: '22'`) 또는 일시 오류를 반환할 때 서버 전용 GBIS 공식 웹 조회(`gbisPublic.js`, `DATA_GO_KR_API_KEY` 미전달)로 경유 노선·정류장·운행 시간표를 자동 보완합니다.
+  - 노선 메타데이터 캐시(`ROUTE_META_CACHE_TTL_MS`)를 3시간으로 유지하고 동시 요청 중복 제거(`pendingRouteBundles`)를 적용하며, 조회 실패(`quota_or_fetch_failed`) 상태는 장기 캐시하지 않습니다.
+- **3단계 시간표 상태 및 출처 투명성 UI (`ArrivalCard.jsx`, `StationArrivalPanel.jsx`)**:
+  - `schedule.status`를 `available` (`source`: `fixed` | `interval_estimated` | `official_fallback`), `quota_or_fetch_failed` (`"시간표 조회가 일시 지연되었어요"` + `다시 시도` 버튼), `unavailable_upstream` (`"원본 시간표 미제공"`)으로 명확히 구분해 안내합니다.

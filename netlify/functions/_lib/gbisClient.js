@@ -3,7 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 const GBIS_BASE_URL = 'https://apis.data.go.kr/6410000';
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const ROUTE_META_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const ROUTE_META_CACHE_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours
 const MAX_CACHE_ENTRIES = 200;
 
 export const RESPONSE_HEADERS = {

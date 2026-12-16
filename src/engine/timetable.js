@@ -8,11 +8,40 @@
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const MINUTES_PER_DAY = 24 * 60;
 
-function toPositiveInt(value) {
+function parseAllocInterval(value) {
   if (value === null || value === undefined || value === '') return null;
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return Math.round(num);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const rounded = Math.round(value);
+    return { min: rounded, max: rounded, value: rounded, isRange: false };
+  }
+  const raw = String(value).trim();
+  if (!raw) return null;
+
+  const rangeMatch = raw.match(/^\s*(\d+(?:\.\d+)?)\s*[~-]\s*(\d+(?:\.\d+)?)\s*분?\s*$/);
+  if (rangeMatch) {
+    const a = Number(rangeMatch[1]);
+    const b = Number(rangeMatch[2]);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || (a <= 0 && b <= 0)) return null;
+    const min = Math.round(a > 0 && b > 0 ? Math.min(a, b) : Math.max(a, b));
+    const max = Math.round(Math.max(a, b));
+    return {
+      min,
+      max,
+      value: Math.round((min + max) / 2),
+      isRange: min !== max,
+    };
+  }
+
+  const singleMatch = raw.match(/^\s*(?:약\s*)?(\d+(?:\.\d+)?)\s*분?\s*$/);
+  if (singleMatch) {
+    const num = Number(singleMatch[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const rounded = Math.round(num);
+    return { min: rounded, max: rounded, value: rounded, isRange: false };
+  }
+
+  return null;
 }
 
 function toOptionalInt(value) {
@@ -26,7 +55,7 @@ function toOptionalInt(value) {
  * Parses 'HH:MM', 'H:MM', or 'HHMM' into total minutes from 00:00.
  * Allows hours >= 24 (e.g. '24:30') for late-night schedules.
  */
-function parseTimeToMinutes(value) {
+function parseTimeToMinutes(value, allowMidnight = false) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const raw = String(value).trim();
   if (!raw) return null;
@@ -39,7 +68,7 @@ function parseTimeToMinutes(value) {
     hours = Number(colonMatch[1]);
     minutes = Number(colonMatch[2]);
   } else {
-    const compactMatch = raw.match(/^(\d{2})(\d{2})$/);
+    const compactMatch = raw.match(/^(\d{1,2})(\d{2})$/);
     if (compactMatch) {
       hours = Number(compactMatch[1]);
       minutes = Number(compactMatch[2]);
@@ -57,6 +86,8 @@ function parseTimeToMinutes(value) {
     return null;
   }
 
+  // GBIS uses midnight as a missing-value placeholder for route endpoints.
+  if (!allowMidnight && hours === 0 && minutes === 0) return null;
   return hours * 60 + minutes;
 }
 
@@ -74,7 +105,7 @@ function formatMinutesToHHMM(totalMinutes) {
  */
 function parseKstClock(nowIso) {
   if (typeof nowIso === 'string') {
-    const hhmm = parseTimeToMinutes(nowIso);
+    const hhmm = parseTimeToMinutes(nowIso, true);
     if (hhmm !== null) {
       return {
         nowMin: hhmm % MINUTES_PER_DAY,
@@ -154,7 +185,7 @@ function resolveDirectionTimes(schedule) {
  *   detailKo: string
  * }}
  */
-export function estimateTimetableDispatch({
+function estimateIntervalDispatch({
   schedule = null,
   status = 'NO_INFO',
   nowIso = '',
@@ -168,13 +199,26 @@ export function estimateTimetableDispatch({
       ? safeSchedule.originStationName.trim()
       : '';
 
-  const peekAlloc = toPositiveInt(safeSchedule.peekAlloc);
-  const nPeekAlloc = toPositiveInt(safeSchedule.nPeekAlloc);
+  const peekInfo = parseAllocInterval(safeSchedule.peekAlloc);
+  const nPeekInfo = parseAllocInterval(safeSchedule.nPeekAlloc);
+  const peekAlloc = peekInfo ? peekInfo.value : null;
+  const nPeekAlloc = nPeekInfo ? nPeekInfo.value : null;
   const { nowMin, dayOfWeek } = parseKstClock(nowIso);
   const isPeakHour = isWeekdayPeakHour(nowMin, dayOfWeek);
   const intervalMin = isPeakHour
     ? peekAlloc ?? nPeekAlloc
     : nPeekAlloc ?? peekAlloc;
+
+  let intervalText = '';
+  if (peekInfo && nPeekInfo) {
+    const minVal = Math.min(peekInfo.min, nPeekInfo.min);
+    const maxVal = Math.max(peekInfo.max, nPeekInfo.max);
+    intervalText = minVal === maxVal ? String(minVal) : `${minVal}~${maxVal}`;
+  } else if (peekInfo) {
+    intervalText = peekInfo.isRange ? `${peekInfo.min}~${peekInfo.max}` : String(peekInfo.value);
+  } else if (nPeekInfo) {
+    intervalText = nPeekInfo.isRange ? `${nPeekInfo.min}~${nPeekInfo.max}` : String(nPeekInfo.value);
+  }
 
   const { firstMin, lastMin, firstTime, lastTime } = resolveDirectionTimes(safeSchedule);
   const normalizedStatus = typeof status === 'string' ? status.trim().toUpperCase() : 'NO_INFO';
@@ -188,6 +232,7 @@ export function estimateTimetableDispatch({
       firstTime: '',
       lastTime: '',
       intervalMin: null,
+      intervalText: '',
       peekAlloc,
       nPeekAlloc,
       isPeakHour,
@@ -205,7 +250,7 @@ export function estimateTimetableDispatch({
   const metaParts = [];
   if (firstTime) metaParts.push(`첫차 ${firstTime}`);
   if (lastTime) metaParts.push(`막차 ${lastTime}`);
-  if (intervalMin !== null) metaParts.push(`배차 ${intervalMin}분`);
+  if (intervalText) metaParts.push(`배차 ${intervalText}분`);
   const detailKo = metaParts.join(' · ');
 
   if (firstMin === null || lastMin === null || intervalMin === null) {
@@ -218,6 +263,7 @@ export function estimateTimetableDispatch({
       firstTime,
       lastTime,
       intervalMin,
+      intervalText,
       peekAlloc,
       nPeekAlloc,
       isPeakHour,
@@ -248,9 +294,9 @@ export function estimateTimetableDispatch({
   if (isEnded) {
     const minutesUntilFirst = isBeforeFirst
       ? firstMin - effectiveNowMin
-      : MINUTES_PER_DAY - nowMin + firstMin;
+      : MINUTES_PER_DAY - effectiveNowMin + firstMin;
     const upcomingTimes = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const slot = firstMin + i * intervalMin;
       if (slot <= effectiveLastMin) {
         upcomingTimes.push(formatMinutesToHHMM(slot));
@@ -265,6 +311,7 @@ export function estimateTimetableDispatch({
       firstTime,
       lastTime,
       intervalMin,
+      intervalText,
       peekAlloc,
       nPeekAlloc,
       isPeakHour,
@@ -281,9 +328,9 @@ export function estimateTimetableDispatch({
   const nextSlotMin = firstMin + Math.max(0, stepsFromFirst) * intervalMin;
 
   if (nextSlotMin > effectiveLastMin) {
-    const minutesUntilFirst = MINUTES_PER_DAY - nowMin + firstMin;
+    const minutesUntilFirst = MINUTES_PER_DAY - effectiveNowMin + firstMin;
     const upcomingTimes = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const slot = firstMin + i * intervalMin;
       if (slot <= effectiveLastMin) {
         upcomingTimes.push(formatMinutesToHHMM(slot));
@@ -298,6 +345,7 @@ export function estimateTimetableDispatch({
       firstTime,
       lastTime,
       intervalMin,
+      intervalText,
       peekAlloc,
       nPeekAlloc,
       isPeakHour,
@@ -314,7 +362,7 @@ export function estimateTimetableDispatch({
   const nextTimeText = formatMinutesToHHMM(nextSlotMin);
 
   const upcomingTimes = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     const slot = nextSlotMin + i * intervalMin;
     if (slot <= effectiveLastMin) {
       upcomingTimes.push(formatMinutesToHHMM(slot));
@@ -330,8 +378,8 @@ export function estimateTimetableDispatch({
   } else {
     headlineKo =
       minutesUntil <= 1
-        ? `시간표 기준 곧 도착 예정 (${nextTimeText} 예정)`
-        : `시간표 기준 약 ${minutesUntil}분 후 도착 예정 (${nextTimeText} 예정)`;
+        ? `시간표 기준 곧 출발 예상 (${nextTimeText})`
+        : `시간표 기준 약 ${minutesUntil}분 후 출발 예상 (${nextTimeText})`;
   }
 
   return {
@@ -342,6 +390,7 @@ export function estimateTimetableDispatch({
     firstTime,
     lastTime,
     intervalMin,
+    intervalText,
     peekAlloc,
     nPeekAlloc,
     isPeakHour,
@@ -351,5 +400,99 @@ export function estimateTimetableDispatch({
     originStationName,
     headlineKo,
     detailKo,
+  };
+}
+
+/** Shared by the API and UI. Only provider-supplied fixed slots are exact. */
+export function estimateTimetableDispatch({ schedule = null, status = 'NO_INFO', nowIso = '' } = {}) {
+  const safe = schedule && typeof schedule === 'object' ? schedule : {};
+  const result = estimateIntervalDispatch({ schedule: safe, status, nowIso });
+  const order = toOptionalInt(safe.staOrder);
+  const turn = toOptionalInt(safe.turnSeq);
+  const inbound = order !== null && turn !== null && order > turn;
+  const selectedFirst = parseTimeToMinutes(inbound ? safe.downFirstTime : safe.upFirstTime);
+  const selectedLast = parseTimeToMinutes(inbound ? safe.downLastTime : safe.upLastTime);
+  const otherFirst = parseTimeToMinutes(inbound ? safe.upFirstTime : safe.downFirstTime);
+  const otherLast = parseTimeToMinutes(inbound ? safe.upLastTime : safe.downLastTime);
+  const explicitFirst = parseTimeToMinutes(safe.firstTime);
+  const explicitLast = parseTimeToMinutes(safe.lastTime);
+  const hasDirectionalBounds =
+    selectedFirst !== null || selectedLast !== null || otherFirst !== null || otherLast !== null;
+  const fallbackFirst =
+    selectedFirst === null && otherFirst !== null && (explicitFirst === null || explicitFirst === otherFirst);
+  const fallbackLast =
+    selectedLast === null && otherLast !== null && (explicitLast === null || explicitLast === otherLast);
+  const directionFallback =
+    safe.directionFallback === true || (hasDirectionalBounds && (fallbackFirst || fallbackLast));
+
+  const rawStatus = typeof safe.status === 'string' ? safe.status.trim() : '';
+  const rawIssue = safe.issue === 'temporary' || safe.issue === 'missing' ? safe.issue : null;
+
+  if (safe.source === 'fixed' && Array.isArray(safe.upcomingTimes)) {
+    const { nowMin } = parseKstClock(nowIso);
+    const slots = [
+      ...new Set(safe.upcomingTimes.map((value) => parseTimeToMinutes(value, true)).filter((value) => value !== null)),
+    ].sort((a, b) => a - b);
+    const upcoming = slots.filter((value) => value >= nowMin).slice(0, 5);
+    const chosen = upcoming.length ? upcoming : slots.slice(0, 5);
+    if (chosen.length) {
+      const next = chosen[0];
+      const minutesUntil = next >= nowMin ? next - nowMin : MINUTES_PER_DAY - nowMin + next;
+      return {
+        ...result,
+        available: true,
+        canEstimateNext: true,
+        status: 'available',
+        source: 'fixed',
+        directionFallback,
+        issue: rawIssue === 'temporary' ? 'temporary' : null,
+        isServiceActive: upcoming.length > 0 && String(status).toUpperCase() !== 'ENDED',
+        nextTimeText: formatMinutesToHHMM(next),
+        minutesUntil,
+        upcomingTimes: chosen.map(formatMinutesToHHMM),
+        headlineKo: `시간표 기준 출발 ${formatMinutesToHHMM(next)}`,
+      };
+    }
+  }
+
+  let normalizedScheduleStatus;
+  if (result.available) {
+    normalizedScheduleStatus = 'available';
+  } else if (rawStatus === 'quota_or_fetch_failed' || rawIssue === 'temporary') {
+    normalizedScheduleStatus = 'quota_or_fetch_failed';
+  } else if (rawStatus === 'unavailable_upstream' || rawIssue === 'missing') {
+    normalizedScheduleStatus = 'unavailable_upstream';
+  } else {
+    normalizedScheduleStatus = 'unavailable_upstream';
+  }
+
+  const issue =
+    normalizedScheduleStatus === 'quota_or_fetch_failed'
+      ? 'temporary'
+      : normalizedScheduleStatus === 'unavailable_upstream'
+        ? 'missing'
+        : rawIssue === 'temporary'
+          ? 'temporary'
+          : null;
+
+  const source = !result.available
+    ? null
+    : safe.source === 'official_fallback' || safe.metadataProvider === 'GBIS_PUBLIC'
+      ? 'official_fallback'
+      : 'interval_estimated';
+
+  const headlineKo = !result.available && !result.isOrigin
+    ? normalizedScheduleStatus === 'quota_or_fetch_failed'
+      ? '시간표 조회가 일시 지연되었어요'
+      : '원본 시간표 미제공'
+    : result.headlineKo;
+
+  return {
+    ...result,
+    status: normalizedScheduleStatus,
+    source,
+    directionFallback,
+    issue,
+    headlineKo,
   };
 }

@@ -1,4 +1,5 @@
 import { withCors } from './_lib/cors.js';
+import { searchPublicStations } from './_lib/gbisPublic.js';
 import {
   DEFAULT_CACHE_TTL_MS,
   ROUTE_META_CACHE_TTL_MS,
@@ -26,7 +27,8 @@ async function enrichStationDirections(stations, deps) {
         listKey: ['busRouteList', 'busStationViaRouteList'], cacheTtlMs: ROUTE_META_CACHE_TTL_MS, ...deps,
       });
       const via = await fetchVia('getBusStationViaRouteListv2')
-        .catch(() => expired ? { items: [] } : fetchVia('getBusStationRouteListv2'));
+        .catch((error) => expired || (error?.code === 'GATEWAY_ERROR' && String(error.upstreamCode) === '22')
+          ? { items: [] } : fetchVia('getBusStationRouteListv2'));
       if (expired) return;
       const routeIds = [...new Set(via.items.map((item) => cleanStr(item.routeId)).filter(Boolean))];
       if (routeIds.length) detailCandidates.push({ station, routeIds });
@@ -148,6 +150,7 @@ async function executeGbisStationCore(event, deps = {}) {
         },
         listKey: ['busStationAroundList', 'busStationList'],
         cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+        timeoutMs: 3000,
         ...deps,
       });
 
@@ -176,7 +179,14 @@ async function executeGbisStationCore(event, deps = {}) {
       params: { keyword },
       listKey: ['busStationList', 'busStationAroundList'],
       cacheTtlMs: DEFAULT_CACHE_TTL_MS,
+      timeoutMs: 3000,
       ...deps,
+    }).catch(async (error) => {
+      const allowPublic = Boolean(deps.publicFetchImpl || deps.allowPublicFallback || !deps.fetchImpl);
+      if (!allowPublic || error?.code === 'MISSING_API_KEY') throw error;
+      const items = await searchPublicStations(keyword, { fetchImpl: deps.publicFetchImpl });
+      if (!Array.isArray(items)) throw error;
+      return { empty: !items.length, items, publicSource: true };
     });
 
     const filtered = searchRes.empty
@@ -185,7 +195,10 @@ async function executeGbisStationCore(event, deps = {}) {
           (s) => !shouldExcludeNonStopStation(s) && isSeongnamStation(s)
         );
 
-    const stations = await enrichStationDirections(sortStationSearchResults(filtered, keyword), deps);
+    const sorted = sortStationSearchResults(filtered, keyword);
+    const stations = searchRes.publicSource
+      ? sorted.map((station) => ({ ...station, metadataProvider: 'GBIS_PUBLIC' }))
+      : await enrichStationDirections(sorted, deps);
 
     return jsonResponse(
       200,

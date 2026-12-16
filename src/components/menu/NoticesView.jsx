@@ -28,8 +28,42 @@ export function NoticesView() {
       </div>
 
       <div className="space-y-4">
+        {/* v4.6 Dev Hotfix Update */}
         <div className="bg-white rounded-2xl p-6 shadow-sm border-2 border-emerald-500/80 relative overflow-hidden">
-          <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">새 소식</div>
+          <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[10px] font-black px-4 py-1 rounded-bl-xl">
+            새 소식
+          </div>
+          <div className="flex items-center gap-2 mb-3 flex-wrap pr-16">
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">
+              v4.6 Dev
+            </span>
+            <h3 className="text-base font-bold text-slate-900">
+              v4.6 (시간표 안내 긴급 수정 업데이트)
+            </h3>
+          </div>
+          <ul className="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>시간표 미제공 오류 해결 및 예정 출발 시각 복구:</strong> 도착 카드 간단·펼침 보기에서 <code>시간표 ON</code>을 켜면 첫차·막차·배차간격과 다가오는 예정 출발 시각(최대 5회)을 바로 확인할 수 있으며, 시점 정류장은 시간표가 자동으로 켜집니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>공공데이터 한도 소진 시 GBIS 공식 정보 자동 보완:</strong> 공공데이터 일일 호출 한도가 소진되더라도 경기버스정보(GBIS) 공식 운행 정보를 자동으로 보완하고 서버 캐싱을 최적화해 시간표 안내가 끊기지 않도록 개선했습니다.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>일시적인 조회 지연과 원본 미제공 안내 명확 구분:</strong> 일시적인 지연 시 &lsquo;다시 시도&rsquo; 버튼으로 즉시 재조회할 수 있고, 실제로 원본 시간표가 없는 노선만 &lsquo;원본 시간표 미제공&rsquo;으로 구분해 출처 배지와 함께 안내합니다.
+              </span>
+            </li>
+          </ul>
+        </div>
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 relative overflow-hidden">
+          <div className="absolute top-0 right-0 bg-slate-200 text-slate-700 text-[10px] font-black px-4 py-1 rounded-bl-xl">이전 소식</div>
           <div className="flex items-center gap-2 mb-3 flex-wrap pr-16"><span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-black text-sm">v4.5 Dev</span><h3 className="text-base font-bold text-slate-900">실시간 탑승 감지와 속도계</h3></div>
           <ul className="space-y-2 text-xs text-slate-700 leading-relaxed"><li>이동 속도와 노선·정류장 패턴으로 탑승 후보를 안내하고 노선과 하차 정류장을 직접 선택할 수 있습니다.</li><li>환승·하차 확인, 경로 이탈 시 재추천과 개발용 주행 시뮬레이션을 제공합니다.</li><li>교통카드 소리 감지는 선택 동의가 필요한 실험실 베타이며, 웹 PWA와 Capacitor 안드로이드 앱에서 권한 상태를 확인할 수 있습니다.</li></ul>
         </div>

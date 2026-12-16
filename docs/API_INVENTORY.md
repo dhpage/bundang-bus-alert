@@ -140,3 +140,12 @@ VITE_API_BASE_URL=
 | 사전 요청 | OPTIONS는 204로 응답하며 Authorization과 Content-Type을 허용합니다. 실제 요청의 관리자 인증과 서버 입력 검증은 유지됩니다. |
 | 탑승 후보와 ETA | 기존 gbis-station, gbis-arrival, gbis-route를 사용합니다. 재추천에 동의하면 route-plan에 현재 위치와 목적지를 보냅니다. |
 | 센서 | Capacitor Geolocation 및 Local Notifications, 웹 Geolocation·DeviceMotion·Notification을 사용합니다. 마이크 주파수 분석과 확정 탑승 로그는 기기 내부에서 처리합니다. |
+
+## v4.6 Dev · 시간표 정규화·공식 보완 및 캐싱 규격
+
+| 항목 | 동작 |
+| --- | --- |
+| 필드 정규화 | 정류장 순번(`stationSeq`, `staOrder`, `order`, `staSeq`, `estiSeq`), 첫차·막차(`upFirstTime`/`downFirstTime`/`firstBusTime` 등, `'00:00'` 결측 플레이스홀더 제거 및 반대 방향 폴백 `directionFallback`), 배차간격(`peekAlloc`/`nPeekAlloc` 및 `'10~15'`·`'12분'` 문자열)을 표준화합니다. |
+| 공식 보완 (`_lib/gbisPublic.js`) | 공공데이터포털 노선·정류장 API가 일일 한도 초과(`code 22`) 또는 오류를 반환할 때 서버 전용으로 경기버스정보 공식 엔드포인트(`schBusAPI.action`)를 조회해 노선 시간표·경유 정류장을 보완합니다. `DATA_GO_KR_API_KEY`는 외부로 전달하지 않습니다. |
+| 장기 캐싱 및 중복 제거 | 노선 메타데이터(`ROUTE_META_CACHE_TTL_MS`)를 3시간 인메모리 캐시하고 동시 요청 중복 제거(`pendingRouteBundles`)로 한도 재소진을 방지합니다. 일시 조회 실패 번들은 캐시하지 않습니다. |
+| 시간표 상태 스키마 | `arrival.schedule.status`는 `available`(`source`: `fixed` / `interval_estimated` / `official_fallback`), `quota_or_fetch_failed`(재시도 가능 조회 지연), `unavailable_upstream`(원본 운행 정보 미등록) 3가지로 구분하며 모든 응답에 `_lib/cors.js` 헤더를 유지합니다. |

@@ -308,7 +308,7 @@ export async function evaluateSeongnamRouteEligibility(
       usedFallback: false,
     };
 
-    if (routeInfo || stations.length > 0) {
+    if (!bundle?.metadataIssue && !bundle?.stationsIssue && (routeInfo || stations.length > 0)) {
       eligibilityCache.set(cacheKey, {
         value: evaluation,
         expiresAt: Date.now() + ROUTE_META_CACHE_TTL_MS,

@@ -181,6 +181,19 @@ export function extractClosestBusesFromArrivals(arrivals = []) {
 
 const DEFAULT_TIMEOUT_MS = 9000;
 
+// Mock positions and arrivals remain useful offline, but their sample route
+// hours must never be presented as an actual timetable.
+function withoutMockTimetable(value = {}) {
+  return {
+    ...value,
+    upFirstTime: '', upLastTime: '', downFirstTime: '', downLastTime: '',
+    firstTime: '', lastTime: '', peekAlloc: null, nPeekAlloc: null,
+    status: 'quota_or_fetch_failed',
+    source: null, upcomingTimes: [], directionFallback: false, issue: 'temporary',
+    metadataProvider: null,
+  };
+}
+
 async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, baseUrl } = {}) {
   const cleanQuery = {};
   for (const [key, val] of Object.entries(queryObj)) {
@@ -454,7 +467,7 @@ export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}
       status: DATA_STATUS.FALLBACK,
       reason: result.ok ? '노선 상세 정보가 비어 있어 분당 모의 데이터로 전환되었습니다.' : result.reason,
       fetchedAt: getKstIsoString(),
-      route: fallback.route,
+      route: withoutMockTimetable(fallback.route),
       stations: fallbackStations,
       polyline: fallback.polyline,
       defaultStation: pickDefaultStation(fallbackStations, DEFAULT_STATION_ID),
@@ -553,7 +566,8 @@ export async function loadStationArrivals(
   const result = await fetchServerlessEnvelope('gbis-arrival', query, options);
 
   if (!result.ok) {
-    const mockArrivals = getMockStationArrivals({ stationId, routeId, stationSeq, stationName, mobileNo });
+    const mockArrivals = getMockStationArrivals({ stationId, routeId, stationSeq, stationName, mobileNo })
+      .map((arrival) => ({ ...arrival, schedule: withoutMockTimetable(arrival.schedule) }));
     return {
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,

@@ -26,15 +26,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.5.0');
+  assert.equal(pkg.version, '4.6.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.5 Dev<\/title>/);
-    assert.match(manifest.description, /v4\.5 Dev/);
+    assert.match(html, /<title>.*v4\.6 Dev<\/title>/);
+    assert.match(manifest.description, /v4\.6 Dev/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -57,6 +57,7 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
 
 function testFunctions(deps) {
   let locationTick = 0;
+  let timetableTestMode = 'off';
   return {
     name: 'test-only-functions',
     configurePreviewServer(server) {
@@ -68,9 +69,43 @@ function testFunctions(deps) {
         const keyword = searchParams.get('keyword');
         const sendData = data => res.writeHead(200, { 'Content-Type': 'application/json' })
           .end(JSON.stringify({ ok: true, fetchedAt: new Date().toISOString(), data }));
+        if (pathname.endsWith('/gbis-timetable-test-mode')) {
+          timetableTestMode = searchParams.get('mode') || 'off';
+          return sendData({ mode: timetableTestMode });
+        }
         if (stationQuery && ['야탑역', '미금역'].includes(keyword)) {
           const st = keyword === '야탑역' ? yatap : migeum;
           return sendData({ mode: 'search', stations: [{ ...st, position: { lat: st.y, lng: st.x } }] });
+        }
+        if (timetableTestMode !== 'off' && pathname.endsWith('/gbis-arrival') && searchParams.get('stationId') === yatap.stationId) {
+          const resolved = timetableTestMode === 'resolved';
+          const stops = normalizeRouteStations([
+            // Keep Yatap between stops so the origin-only timetable lock stays off.
+            { ...migeum, stationSeq: 1 },
+            { ...yatap, mobileNo: '07155', stationSeq: 3 },
+            { ...seohyeon, mobileNo: '07122', stationSeq: 4 },
+          ]);
+          const normalRoute = {
+            routeId: '204000703', routeName: '703', routeType: 'CITY',
+            upFirstTime: '05:20', upLastTime: '23:10', peekAlloc: 10, nPeekAlloc: 15, metadataProvider: 'GBIS',
+          };
+          const delayedRoute = resolved
+            ? { routeId: '204000704', routeName: '704', routeType: 'CITY', upFirstTime: '05:40', upLastTime: '22:50', peekAlloc: 12, nPeekAlloc: 18, metadataProvider: 'GBIS_PUBLIC' }
+            : { routeId: '204000704', routeName: '704', routeType: 'CITY' };
+          const missingRoute = { routeId: '204000705', routeName: '705', routeType: 'CITY' };
+          const rows = [
+            ...normalizeArrivals([{ routeId: '204000703', routeName: '703', stationId: yatap.stationId, staOrder: 3, predictTime1: 4, locationNo1: 2 }], {
+              stationId: yatap.stationId, fetchedAt: '2026-12-16T10:00:00+09:00', routeBundle: { stations: stops, routeInfo: normalRoute },
+            }),
+            ...normalizeArrivals([{ routeId: '204000704', routeName: '704', stationId: yatap.stationId, staOrder: 3, predictTime1: 7, locationNo1: 3 }], {
+              stationId: yatap.stationId, fetchedAt: '2026-12-16T10:00:00+09:00',
+              routeBundle: { stations: stops, routeInfo: delayedRoute, metadataIssue: resolved ? null : 'temporary' },
+            }),
+            ...normalizeArrivals([{ routeId: '204000705', routeName: '705', stationId: yatap.stationId, staOrder: 3 }], {
+              stationId: yatap.stationId, fetchedAt: '2026-12-16T10:00:00+09:00', routeBundle: { stations: stops, routeInfo: missingRoute },
+            }),
+          ];
+          return sendData(rows);
         }
         // Use the actual 50/60 stop order at a controlled map centre, close to the test signal.
         if ((stationQuery && keyword === '선경아파트') ||
@@ -246,7 +281,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.5 Dev', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
     await visible(user.getByText('v4.1 (Dev 승격)'));
@@ -392,8 +427,14 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(panel.getByText('시점', { exact: true }));
     assert.equal(await panel.getByText('시점', { exact: true }).count(), 2);
     assert.equal(await panel.locator('article.arrival-card input[type=checkbox]:visible').count(), 0);
-    for (const n of [50, 60]) {
+    for (const [n, last, alloc] of [[50, '22:30', '7~17분'], [60, '22:00', '15~25분']]) {
       const card = panel.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="' + n + '번 상세"]') });
+      const details = card.getByTestId('timetable-details');
+      await visible(details);
+      await visible(details.getByText('GBIS 공식 보완', { exact: true }));
+      await visible(details.getByText('첫차 05:00', { exact: true }));
+      await visible(details.getByText('막차 ' + last, { exact: true }));
+      await visible(details.getByText('평일 배차 ' + alloc, { exact: true }));
       const toggle = card.locator('button[aria-expanded]').first();
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       await toggle.click();
@@ -458,6 +499,58 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       if (width === 390) assert.ok(bottom.y + bottom.height <= (await user.locator('nav:visible').boundingBox()).y);
     }
     await user.setViewportSize({ width: 390, height: 844 });
+  });
+  await t.test('v4.6 일반 정류장 시간표 ON·조회 지연 재시도·원본 미제공 구분과 3개 화면·테마 가독성 확인', async () => {
+    try {
+      await user.evaluate(() => fetch('/api/gbis-timetable-test-mode?mode=delayed'));
+      await user.setViewportSize({ width: 1366, height: 850 });
+      await user.getByRole('tab', { name: '정류장 이름', exact: true }).click();
+      await submit('야탑역');
+      await results.getByRole('button').filter({ hasText: '야탑역.종합버스터미널' }).first().click();
+      await visible(panel.locator('#station-arrival-heading').filter({ hasText: '야탑역.종합버스터미널' }));
+
+      const card703 = panel.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="703번 상세"]') });
+      await card703.getByLabel('703번 상세 펼치기').click();
+      await card703.getByRole('checkbox', { name: /시간표 OFF/ }).check();
+      const details703 = card703.getByTestId('timetable-details');
+      await visible(details703.getByText('GBIS 배차 기반 예상', { exact: true }));
+      await visible(details703.getByText('첫차 05:20', { exact: true }));
+      await visible(details703.getByText('막차 23:10', { exact: true }));
+      await visible(details703.getByText('평일 배차 10~15분', { exact: true }));
+
+      const card704 = panel.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="704번 상세"]') });
+      await card704.getByRole('checkbox', { name: /시간표 OFF/ }).check();
+      const details704 = card704.getByTestId('timetable-details');
+      await visible(details704.getByText('시간표 조회가 일시 지연되었어요', { exact: true }));
+      assert.equal(await details704.getByText('원본 시간표 미제공').count(), 0);
+
+      const card705 = panel.locator('article.arrival-card').filter({ has: user.locator('[aria-label^="705번 상세"]') });
+      await card705.getByRole('checkbox', { name: /시간표 OFF/ }).check();
+      const details705 = card705.getByTestId('timetable-details');
+      await visible(details705.getByText('원본 시간표 미제공', { exact: true }));
+
+      for (const [width, height] of [[390, 844], [820, 1180], [1366, 850]]) {
+        await user.setViewportSize({ width, height });
+        for (const themeName of ['dark', 'light']) {
+          await user.evaluate(tName => { document.documentElement.dataset.theme = tName; }, themeName);
+          await fits(user);
+        }
+      }
+
+      await user.evaluate(() => fetch('/api/gbis-timetable-test-mode?mode=resolved'));
+      const refreshWait = user.waitForResponse(r => r.url().includes('/gbis-arrival') && r.url().includes(yatap.stationId));
+      await details704.getByRole('button', { name: '다시 시도', exact: true }).click();
+      await refreshWait;
+      await visible(details704.getByText('GBIS 공식 보완', { exact: true }));
+      await visible(details704.getByText('첫차 05:40', { exact: true }));
+    } finally {
+      try {
+        await user.getByRole('tab', { name: '통합', exact: true }).click();
+      } finally {
+        await user.evaluate(() => fetch('/api/gbis-timetable-test-mode?mode=off'));
+        await user.setViewportSize({ width: 390, height: 844 });
+      }
+    }
   });
   await t.test('Wave 2 경로 찾기·지도 오버레이·택시비 비교·경로 즐겨찾기·4단계 AI 교통 비서 검증', async () => {
     for (const [width, height] of [[390, 844], [820, 1180], [1024, 768], [1366, 850]]) {

@@ -1,6 +1,8 @@
 import { createRouter } from '../server/vercelAdapter.js';
 import { handler as aiAssistant } from '../netlify/functions/ai-assistant.js';
 import { handler as auth } from '../netlify/functions/auth.js';
+import { handler as chat } from '../netlify/functions/chat.js';
+import { handler as chatConfig } from '../netlify/functions/chat-config.js';
 import { handler as communityAdmin } from '../netlify/functions/community-admin.js';
 import { handler as community } from '../netlify/functions/community.js';
 import { handler as feedbackAdmin } from '../netlify/functions/feedback-admin.js';
@@ -19,6 +21,8 @@ import { handler as trafficSignals } from '../netlify/functions/traffic-signals.
 export default createRouter({
   'ai-assistant': aiAssistant,
   'auth': auth,
+  'chat': chat,
+  'chat-config': chatConfig,
   'community-admin': communityAdmin,
   'community': community,
   'feedback-admin': feedbackAdmin,

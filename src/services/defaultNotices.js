@@ -1,6 +1,13 @@
 // Shared by the first server write and the offline reader.
 export const DEFAULT_NOTICES = [
   {
+    "id": "release-v4.10",
+    "tag": "v4.10 Beta",
+    "title": "Wave 4-B 종단간 암호화 비밀 채팅 오픈",
+    "content": "커뮤니티에서 1:1·단체 비밀 채팅을 시작하세요. 종단간 암호화(E2EE)로 대화를 보호해 관리자도 원문을 볼 수 없습니다.\n새 기기에서 복구 PIN을 입력하면 이전 대화를 열 수 있습니다. PIN을 잊으면 운영팀도 복구할 수 없으니 안전하게 보관하세요.\n방장은 부방장을 임명하고 방장 권한을 넘길 수 있습니다. 부방장은 일반 멤버를 관리할 수 있습니다. 멤버가 강퇴되거나 나가면 남은 참여자에게만 새 암호화 키가 자동으로 발급됩니다.",
+    "pinned": true
+  },
+  {
     "id": "release-v4.9",
     "tag": "v4.9 Beta",
     "title": "분당 버스 알리미, 정식 베타로 승격했습니다",

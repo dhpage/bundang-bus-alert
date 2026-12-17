@@ -49,6 +49,7 @@ export function CommunityManager({ token, reportsOnly, onExpired }) {
                   <small>{new Date(r.created_at).toLocaleString('ko-KR')} · 신고자 {users.get(r.reporter_id)?.nickname}</small>
                 </div>
                 <p className="body">{r.reason}</p>
+                {r.chat_room_id && <small>비밀 채팅 신고 · 방 ID {r.chat_room_id}</small>}
                 {r.target_type !== 'user' && <div className="divider">
                   <small>신고 대상</small>
                   {r.target?.title && <h3>{r.target.title}</h3>}

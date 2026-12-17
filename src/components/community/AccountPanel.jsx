@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { account, saveSession } from '../../services/communityApi.js';
+import { deletePrivateKey } from '../../engine/e2eeKeyStore.js';
 
 export function Field({ label, multiline, ...props }) {
   const Tag = multiline ? 'textarea' : 'input';
@@ -34,7 +35,8 @@ export function AccountPanel({ me, setMe, run, reload, blocks, send }) {
           return;
         }
         if (action === 'delete') {
-          await account('DELETE', { ...data, confirm: true });
+          const { deletedId } = await account('DELETE', { ...data, confirm: true });
+          await deletePrivateKey(deletedId || me?.id);
           saveSession(null);
           setMe(null);
           setMode('login');
@@ -87,7 +89,13 @@ export function AccountPanel({ me, setMe, run, reload, blocks, send }) {
       <button aria-pressed={mode === 'profile'} onClick={() => setMode(mode ? '' : 'profile')}>내 계정</button>
       <button onClick={() => run(async () => {
         try { await account('POST', { action: 'logout' }); }
-        finally { saveSession(null); setMe(null); setMode(''); await reload(); }
+        finally {
+          saveSession(null);
+          setMe(null);
+          setMode('');
+          await deletePrivateKey(me.id);
+          await reload();
+        }
       })}>로그아웃</button>
     </div>
     {(mode === 'profile' || mode === 'delete') && <>

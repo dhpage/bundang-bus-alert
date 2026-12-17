@@ -52,7 +52,11 @@ function adminMpaRewritePlugin() {
   };
   return {
     name: 'bundang-admin-mpa-rewrite',
-    configureServer(server) {
+    async configureServer(server) {
+      if (server.config.mode === 'chat-local') {
+        const { installLocalChat } = await import('./server/localChat.js');
+        installLocalChat(server);
+      }
       server.middlewares.use(rewriteAdmin);
     },
     configurePreviewServer(server) {

@@ -40,7 +40,7 @@ export const executeAuth = endpoint('auth', async ({ method, body, db, store, us
     const proof = await store.login(identity?.email || email(body.email), password(body.password));
     requireValue(!identity || proof.id === identity.id, '본인 확인에 실패했습니다.', 403);
     await store.deleteAccount(proof.id);
-    return {};
+    return { deletedId: proof.id };
   }
   const identity = await user();
   if (method === 'POST' && action === 'logout') { await store.logout(token); return {}; }

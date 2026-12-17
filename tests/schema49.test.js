@@ -22,8 +22,11 @@ test('v4.9 SQL을 PostgreSQL에 두 번 적용하고 실제 역할별 RLS·컬�
   await db.exec(sql);
   await db.exec(sql);
   const query = async sql => (await db.query(sql)).rows;
-  const [meta] = await query("select count(*) as total from pg_tables where schemaname='public' and rowsecurity");
-  assert.equal(Number(meta.total), 8);
+  const protectedTables = (await query("select tablename from pg_tables where schemaname='public' and rowsecurity"))
+    .map(row => row.tablename);
+  for (const table of ['profiles', 'community_posts', 'community_comments', 'user_blocks', 'user_reports',
+    'feedback_rooms', 'notice_boards', 'gbis_route_shapes'])
+    assert.ok(protectedTables.includes(table), table);
   const a = randomUUID(), b = randomUUID();
   await db.exec(`
     insert into auth.users values ('${a}','{"nickname":"작성자","role":"admin"}'), ('${b}','{"nickname":"신고자"}');

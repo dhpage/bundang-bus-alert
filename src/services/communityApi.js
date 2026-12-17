@@ -15,7 +15,7 @@ export function saveSession(value) {
   } catch { /* Private browsing can disallow storage. */ }
 }
 
-async function request(name, method, input, token) {
+export async function request(name, method, input, token) {
   const res = await fetch(buildFunctionUrl(name, method === 'GET' ? input : null), {
     method, cache: 'no-store',
     headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(method !== 'GET' && { 'Content-Type': 'application/json' }) },
@@ -27,7 +27,7 @@ async function request(name, method, input, token) {
   return payload.data;
 }
 
-async function accessToken() {
+export async function accessToken() {
   const session = currentSession();
   if (!session || session.expiresAt * 1000 > Date.now() + 60000) return session?.accessToken;
   if (!refreshing) {

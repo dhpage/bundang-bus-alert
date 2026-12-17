@@ -16,6 +16,8 @@ import { executeAiAssistant } from '../netlify/functions/ai-assistant.js';
 import { createRouteShapeLookup, executeGbisRouteShape } from '../netlify/functions/gbis-route-shape.js';
 import { executeNotices } from '../netlify/functions/notices.js';
 import { executeAuth } from '../netlify/functions/auth.js';
+import { executeChat } from '../netlify/functions/chat.js';
+import { executeChatConfig } from '../netlify/functions/chat-config.js';
 import { executeCommunity } from '../netlify/functions/community.js';
 import { executeCommunityAdmin } from '../netlify/functions/community-admin.js';
 import { createMemoryCommunityStore } from '../netlify/functions/_lib/supabaseMemory.js';
@@ -23,6 +25,7 @@ import { createMemoryCommunityStore } from '../netlify/functions/_lib/supabaseMe
 import { gbisFixture, firstStops, lines, originRoutes, yatap, migeum, seohyeon } from './gbis-fixture.js';
 import { checkCommunity49 } from './community49.e2e.js';
 import { checkLedger49 } from './ledger49.e2e.js';
+import { checkChat410, realtimeAnonKey, realtimeUrl } from './chat410.e2e.js';
 
 const WEEKDAY_MORNING = '2026-12-16T10:00:00+09:00';
 
@@ -67,15 +70,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.9.0-beta.1');
+  assert.equal(pkg.version, '4.10.0-beta.1');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
     const manifestPath = prefix + 'manifest.webmanifest';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.9 Beta<\/title>/);
-    assert.match(manifest.description, /v4\.9 Beta/);
+    assert.match(html, /<title>.*v4\.10 Beta<\/title>/);
+    assert.match(manifest.description, /v4\.10 Beta/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -244,6 +247,19 @@ test('v4.9 Beta 교통 가계부의 출발지·도착지 노선·정류장과 �
   const page = await createPage();
   await page.goto('/');
   await checkLedger49(page);
+});
+
+test('v4.10 Beta 비밀 채팅 실시간 수신·PIN 복구·강퇴·키 교체·차단과 화면 크기별 가로 넘침', { timeout: 110000 }, async t => {
+  const createPage = await browser49(t, {
+    endpoints: {
+      chat: executeChat,
+      'chat-config': event => executeChatConfig(event, { env: {
+        SUPABASE_URL: realtimeUrl,
+        SUPABASE_ANON_KEY: realtimeAnonKey,
+      } }),
+    },
+  });
+  await checkChat410({ createPage, visible, hidden, tab, fits });
 });
 
 async function openYatapMigeumPlan(page) {
@@ -596,7 +612,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.9 Beta', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.10 Beta', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.8 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7 Dev', { exact: true }));
     await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
@@ -1201,6 +1217,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
       await hidden(adminNotice(revised));
       await hidden(publicTitle(revised));
+      await visible(publicNotices.getByText('v4.10 Beta', { exact: true }));
       await visible(publicNotices.getByText('v4.9 Beta', { exact: true }));
     } finally {
       await noticeAdmin.close();

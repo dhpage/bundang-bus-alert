@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { account, community, currentSession, saveSession } from '../../services/communityApi.js';
 import { AccountPanel, Field } from './AccountPanel.jsx';
+import { deletePrivateKey } from '../../engine/e2eeKeyStore.js';
 import './Community.css';
 
 const categories = { free: '자유', route_tip: '노선 팁', notice_admin: '관리자 공지' };
@@ -38,8 +39,9 @@ function Editor({ item, admin, send, cancel }) {
   </form>;
 }
 
-export function CommunityView({ adminToken, onExpired }) {
+export function CommunityView({ adminToken, onExpired, SecretChat }) {
   const [me, setMe] = useState(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const [feed, setFeed] = useState({ posts: [], comments: [], blocks: [] });
   const [selected, setSelected] = useState(null);
   const [editor, setEditor] = useState(null);
@@ -78,7 +80,11 @@ export function CommunityView({ adminToken, onExpired }) {
           const profile = await account('GET');
           if (active) setMe(profile);
         } catch (error) {
-          if (error.status === 401 || error.status === 403) saveSession(null);
+          if (error.status === 401 || error.status === 403) {
+            const id = currentSession()?.id;
+            saveSession(null);
+            await deletePrivateKey(id);
+          }
           notice = error.message;
         }
       }
@@ -115,6 +121,17 @@ export function CommunityView({ adminToken, onExpired }) {
   }
   return <fieldset disabled={busy} className="community min-w-0 pb-16">
     <div className="stack">
+      {!admin && SecretChat && <div className="row">
+        <button aria-pressed={!chatOpen} onClick={() => { setChatOpen(false); if (chatOpen) run(() => load()); }}>게시판</button>
+        <button aria-pressed={chatOpen} onClick={() => setChatOpen(true)}>비밀 채팅</button>
+      </div>}
+      {chatOpen && !admin && SecretChat ? <>
+        {me ? <SecretChat me={me} key={me.id} close={() => setChatOpen(false)} /> : <>
+          <p>비밀 채팅을 시작하려면 로그인하세요.</p>
+          {message && <p role="status">{message}</p>}
+          <AccountPanel {...{ me, setMe, run, send }} reload={load} blocks={feed.blocks} />
+        </>}
+      </> : <>
       <div className="row"><h2 className="mr-auto">{admin ? '커뮤니티 관리' : '자유 커뮤니티'}</h2>
         <button onClick={() => run(() => load())}>{post || editor ? '목록으로' : '새로고침'}</button>
         {(me || admin) && !post && !editor && <button className="primary" onClick={() => setEditor({ action: 'post' })}>글쓰기</button>}
@@ -151,6 +168,7 @@ export function CommunityView({ adminToken, onExpired }) {
           </article>)}
           {feed.next && <button onClick={() => run(() => load(null, feed.next))}>더 보기</button>}
         </>}
+      </>}
     </div>
   </fieldset>;
 }

@@ -1,4 +1,5 @@
 import { CommunityView } from './components/community/CommunityView.jsx';
+import { SecretChat } from './components/chat/SecretChat.jsx';
 import { TransitLedgerPanel } from './components/mobility/TransitLedgerPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Bus, ChevronDown, ChevronUp, Download, MapPin, RefreshCw, Route as RouteIcon } from 'lucide-react';
@@ -1467,7 +1468,7 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsView mode={mode} theme={theme} onModeChange={setMode} mobility={mobility} />
           )}
-          {activeTab === 'community' && <CommunityView />}
+          {activeTab === 'community' && <CommunityView SecretChat={SecretChat} />}
         </section>
       )}
 

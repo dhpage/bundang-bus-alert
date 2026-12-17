@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import router from '../api/[...path].js';
 import { createRouter } from '../server/vercelAdapter.js';
 import { isAllowedOrigin } from '../netlify/functions/_lib/cors.js';
+import { executeChatConfig } from '../netlify/functions/chat-config.js';
 
 const origins = ['https://localhost', 'https://bundang-bus-alert.vercel.app', 'https://bundang-bus-alert.netlify.app'];
 const prefixes = ['/api/', '/.netlify/functions/'];
@@ -79,6 +80,53 @@ test('Vercel rewrite, raw and parsed bodies, repeated fields, cookies and binary
     assert.deepEqual(result.headers['set-cookie'], ['a=1','b=2']);
     assert.deepEqual(result.body, Buffer.from([1,2]));
   }
+});
+
+test('both platform routes expose only a public realtime key and a bare Supabase origin', async t => {
+  const url = 'https://realtime-fixture.invalid';
+  const anonKey = 'sb_publishable_' + randomUUID();
+  const service = 'sb_secret_' + randomUUID();
+  const jwt = role => ['fixture', Buffer.from(JSON.stringify({ role })).toString('base64url'), 'signature'].join('.');
+  const legacyService = jwt('service_role');
+  const env = { SUPABASE_URL: url, SUPABASE_ANON_KEY: anonKey, SUPABASE_SECRET_KEY: service, SUPABASE_SERVICE_ROLE_KEY: legacyService };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, env);
+
+  for (const origin of origins) {
+    for (const path of ['/api/chat-config', '/.netlify/functions/chat-config', '/api/[...path]?__endpoint=chat-config']) {
+      const result = await call(path, 'GET', origin);
+      assert.equal(result.statusCode, 200);
+      assert.equal(result.headers['access-control-allow-origin'], origin);
+      assert.match(result.headers['cache-control'], /no-store/);
+      assert.deepEqual(JSON.parse(result.body), { ok: true, data: { url, anonKey } });
+      assert.ok(!result.body.includes(service) && !result.body.includes(legacyService));
+    }
+    const unauthorized = await call('/api/chat', 'POST', origin, router, { body: { action: 'identity' } });
+    assert.equal(unauthorized.statusCode, 401);
+    assert.equal(unauthorized.headers['access-control-allow-origin'], origin);
+  }
+
+  const config = async (override, origin = origins[2]) => {
+    const direct = await executeChatConfig({ httpMethod: 'GET', headers: { origin } }, { env: { ...env, ...override } });
+    assert.equal(direct.statusCode, 200);
+    assert.ok(!direct.body.includes(service) && !direct.body.includes(legacyService));
+    return direct;
+  };
+  assert.deepEqual(JSON.parse((await config({})).body).data, { url, anonKey });
+  const legacyAnon = jwt('anon');
+  assert.deepEqual(JSON.parse((await config({ SUPABASE_ANON_KEY: legacyAnon })).body).data, { url, anonKey: legacyAnon });
+  for (const override of [
+    { SUPABASE_ANON_KEY: service }, { SUPABASE_ANON_KEY: legacyService }, { SUPABASE_ANON_KEY: jwt('authenticated') },
+    { SUPABASE_ANON_KEY: undefined }, { SUPABASE_URL: url + '/path' }, { SUPABASE_URL: url + '?token=fixture' },
+    { SUPABASE_URL: 'https://fixture:auth@realtime-fixture.invalid' },
+  ]) assert.deepEqual(JSON.parse((await config(override)).body).data, {});
+  assert.equal((await config({}, 'https://untrusted.invalid')).headers['Access-Control-Allow-Origin'], undefined);
 });
 
 test('API and admin precede SPA, static PWA headers agree', () => {

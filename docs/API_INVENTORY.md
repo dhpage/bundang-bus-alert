@@ -1,6 +1,6 @@
 # API Inventory & Environment Variable Specification
 
-본 문서는 **분당 버스 알리미 v4.9 Beta (4.9.0-beta.1)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
+본 문서는 **분당 버스 알리미 v4.10 Beta (4.10.0-beta.1)** 프로젝트에서 연동하는 **12개 승인 API + 1개 신청 예정 API**와 지도 렌더링 엔진, 그리고 서버리스 환경변수 규칙을 정의합니다. 여러 에이전트 및 팀원이 협업할 때 반드시 본 문서의 환경변수명과 역할 구분을 기준으로 작업합니다.
 
 ---
 
@@ -14,8 +14,8 @@
 | 환경변수명 | 제공 플랫폼 | 적용 API 수 | 상태 | 비고 |
 | --- | --- | :---: | :---: | --- |
 | `DATA_GO_KR_API_KEY` | 공공데이터포털 (data.go.kr) | **11개** | 승인 완료 | GBIS(5) · TOPIS(3) · TAGO(2) · 행안부/KLID(1) 공통 키 |
-| `SUPABASE_URL` | Supabase | 서버 전용 | Wave 4-A | 프로젝트 URL |
-| `SUPABASE_ANON_KEY` | Supabase | 서버 전용 | Wave 4-A | publishable 또는 기존 anon 키 |
+| `SUPABASE_URL` | Supabase | 서버 설정·채팅 공개 | Wave 4-B | 프로젝트 URL |
+| `SUPABASE_ANON_KEY` | Supabase | 서버 설정·채팅 공개 | Wave 4-B | publishable 또는 기존 anon 키 |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase | 서버 전용 | Wave 4-A | secret 또는 기존 service_role 키. 관리자·계정 삭제와 제한된 계정 확인 |
 | `ADMIN_PASSWORD` | 자체 관리자 인증 (`/admin`) | **내부 관리 기능** | 운영 중 | 피드백 관리자 로그인 SHA-256 비교 및 HMAC 세션 토큰 서명용 (서버 전용) |
 | `SEOUL_TDATA_API_KEY` | 서울 T-Data (교통빅데이터플랫폼) | **1개** | 승인 완료 | V2X 실시간 신호 상태·잔여시간 |
@@ -209,7 +209,7 @@ VITE_API_BASE_URL=
 
 ## v4.9 Beta · 4.9.0-beta.1
 
-세 환경변수는 로컬 .env와 Vercel 또는 Netlify 서버 환경에만 설정합니다. Supabase SQL Editor에서 supabase/schema.sql을 실행한 뒤 이용합니다. 가입 이메일 확인을 사용하는 경우 Supabase Auth의 Site URL과 이메일 인증 설정을 실제 배포 도메인에 맞춥니다. 브라우저에 Supabase 키를 전달하지 않습니다.
+세 환경변수는 로컬 .env와 Vercel 또는 Netlify 서버 환경에만 설정합니다. Supabase SQL Editor에서 supabase/schema.sql을 실행한 뒤 이용합니다. 가입 이메일 확인을 사용하는 경우 Supabase Auth의 Site URL과 이메일 인증 설정을 실제 배포 도메인에 맞춥니다. 브라우저에는 chat-config로 검증한 공개 설정만 전달합니다.
 
 | 함수 | 요청 | 권한과 응답 |
 | --- | --- | --- |
@@ -237,3 +237,22 @@ VITE_API_BASE_URL=
 | `gbis_route_shapes` | 노선별 좌표와 만료 시각 | 공개 읽기, 서버 전용 쓰기 |
 
 로컬 개발에서 DB 연결이나 테이블이 없으면 임시 파일을 사용합니다. 배포 환경의 피드백·공지 저장에 실패하면 오류를 반환합니다. 형상 캐시가 없어도 원본 조회와 기존 경로 복구는 계속됩니다.
+
+
+## Wave 4-B · v4.10 Beta (4.10.0-beta.1)
+
+Netlify의 `chat.js`, `chat-config.js`를 Vercel의 단일 라우터에도 등록한다. 두 호스트에서 `/api/`와 `/.netlify/functions/` 경로를 모두 지원한다. 별도 클라이언트 환경변수는 필요 없다.
+
+| 요청 | 입력과 응답 |
+| --- | --- |
+| GET `/api/chat-config` | 공개 Supabase URL과 anon 또는 publishable 키만 반환한다. 설정을 검증하지 못하면 빈 객체를 반환한다. |
+| POST `/api/chat` | 사용자 Bearer 토큰과 JSON의 `action`을 요구한다. 성공 응답은 `{ok:true,data}` 형식이다. |
+| `identity`, `register` | 본인 공개키와 암호화 백업을 읽고 쓴다. 등록은 `previous_key`로 동시 변경을 검사한다. |
+| `search`, `rooms` | 닉네임 일부로 차단·정지 계정을 제외하고 검색한다. 참여 중인 방과 멤버 역할, 미확인 수, 본인의 차단 목록을 조회한다. |
+| `create`, `invite` | 방 유형, 그룹 제목과 수신자별 래핑 키를 사용한다. 최대 50명이다. 1:1은 정렬한 두 ID로 중복을 방지한다. |
+| `role`, `rename` | 방장이 권한을 위임하거나 부방장을 임명·해제하고 제목을 변경한다. |
+| `kick`, `leave`, `rekey` | 다음 버전과 수신자별 키, 암호화된 시스템 메시지를 전달한다. 부방장은 일반 멤버만 강퇴할 수 있다. |
+| `send`, `messages`, `read` | 방 ID와 암호문·IV·키 버전으로 전송한다. 메시지 ID인 `before`로 50건씩 조회하고 본인의 읽음 시각을 갱신한다. |
+| `report` | 방 ID, 대상 사용자 ID, 사유만 신고한다. 차단과 해제는 기존 community API를 사용한다. |
+
+서버는 검증된 사용자 ID로만 `bundang_chat_action`을 호출한다. 직접 쓰기는 차단하고 Realtime용 SELECT에는 멤버십과 정지 여부를 검사한다. 래핑 키는 본인 행만 읽을 수 있다. Realtime 구독은 사용자 토큰으로 인증하며 메시지·멤버·키 변경 이벤트가 오면 API로 다시 확인한다. 소켓 미연결 시 2초마다 조회하고 연결 중에도 20초 간격으로 누락을 보완한다. 비회원·권한 부족은 401·403, 버전 충돌은 409로 응답한다.

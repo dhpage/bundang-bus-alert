@@ -1,6 +1,6 @@
 # System Architecture & Multi-Agent Collaboration Spec
 
-본 문서는 **분당 버스 알리미 v4.9 Beta (4.9.0-beta.1)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
+본 문서는 **분당 버스 알리미 v4.10 Beta (4.10.0-beta.1)**의 계층별 책임, **4대 공통 표준 JSON 규격**, 순수 함수 기반 **정밀 계산 엔진(`src/engine/`)**, 그리고 추후 탑재할 **Function Calling 기반 앱 내장 AI 교통 비서(`netlify/functions/agent.js`)** 의 연동 원칙을 명세합니다.
 
 ---
 
@@ -462,7 +462,7 @@ Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`,
 
 ### 검증과 Android 동기화
 
-`npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:e2e`, `npm.cmd run build:capacitor`, `git diff --check`로 확인합니다. Android는 `versionCode 40900`과 `versionName "4.9.0-beta.1"`을 사용합니다. 두 빌드가 같은 `dist`를 사용하므로 Netlify에는 웹 모드로 배포하고 Android 동기화 직전에는 Capacitor 모드로 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.
+`npm.cmd test`, `npm.cmd run build`, `npm.cmd run test:e2e`, `npm.cmd run build:capacitor`, `git diff --check`로 확인합니다. Android는 `versionCode 41000`과 `versionName "4.10.0-beta.1"`을 사용합니다. 두 빌드가 같은 `dist`를 사용하므로 Netlify에는 웹 모드로 배포하고 Android 동기화 직전에는 Capacitor 모드로 빌드한 뒤 `npx.cmd cap sync android`를 실행합니다.
 
 ## 17. v4.9 Beta · 4.9.0-beta.1
 
@@ -471,7 +471,7 @@ Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`,
 - 기존 커뮤니티 탭에서 CommunityView와 AccountPanel을 엽니다. 브라우저와 Android는 communityApi.js를 통해 Netlify 함수에만 요청합니다. 현재 탭의 세션을 만료 60초 전부터 요청 시 갱신하며, 동시에 갱신하는 요청은 한 번으로 합칩니다. 로그아웃하면 기기의 세션을 지우고 Supabase 갱신 토큰을 폐기합니다. 이미 발급한 액세스 토큰의 만료 시간은 Supabase 설정을 따릅니다.
 - auth, community, community-admin 함수 모두 공용 CORS와 캐시 금지 응답을 적용합니다. 사용자 쓰기는 getUser로 토큰과 계정 상태를 검증하고 해당 JWT로 RLS를 적용합니다. 읽기 전용 방문자는 공개 글과 댓글을 볼 수 있습니다. 인증한 이용자에게는 개인 차단 목록을 적용합니다.
 - SQL Editor에서 supabase/schema.sql 전체를 한 번 실행합니다. 회원가입 트리거가 이메일 확인 전에도 닉네임을 원자적으로 등록합니다. 가입 시 닉네임 메타데이터가 필요합니다. 이 트리거는 프로젝트 전체의 신규 Auth 사용자에게 적용되므로 이 앱 전용 프로젝트를 전제로 합니다. 기존 Auth 사용자에게 임의의 닉네임을 부여하지 않습니다.
-- profiles의 키 백업과 공개 키는 Wave 4-B 예약 열이며 현재 클라이언트 권한이 없습니다. user_blocks는 향후 대화 차단에도 사용할 수 있습니다. 운영자 HMAC 계정을 공유하므로 관리자 글만 author_id가 비어 있습니다. 일반 글과 댓글은 작성자만 수정하고, 수정 시각은 DB 트리거가 기록합니다. 관리자는 본인 공지 작성·수정과 위반 콘텐츠 물리 삭제, 신고 처리와 계정 차단을 담당합니다.
+- profiles의 키 백업과 공개키는 채팅 API가 관리합니다. user_blocks는 대화 차단에도 적용됩니다. 운영자 HMAC 계정을 공유하므로 관리자 글만 author_id가 비어 있습니다. 일반 글과 댓글은 작성자만 수정하고, 수정 시각은 DB 트리거가 기록합니다. 관리자는 본인 공지 작성·수정과 위반 콘텐츠 물리 삭제, 신고 처리와 계정 차단을 담당합니다.
 - 탈퇴는 비밀번호 재인증과 확인을 거쳐 서버에서 Auth 사용자를 삭제합니다. 프로필·글·댓글·신고·차단은 외래 키에 따라 연쇄 삭제합니다. 기기 식별자 기반 피드백과 기기 내 가계부는 계정과 분리합니다.
 - 테스트에서는 supabaseMemory.js를 명시적으로 주입합니다. 운영 장애 시 로컬 계정으로 자동 전환하지 않습니다. schema49.test.js는 격리된 PGlite에서 최소 auth 스키마와 역할을 만들고 SQL을 두 번 실행합니다.
 
@@ -498,3 +498,21 @@ Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`,
 | `gbis_route_shapes` | 노선별 좌표와 만료 시각 | 공개 읽기, 서버 전용 쓰기 |
 
 로컬 개발에서 DB 연결이나 테이블이 없으면 임시 파일을 사용합니다. 배포 환경의 피드백·공지 저장에 실패하면 오류를 반환합니다. 형상 캐시가 없어도 원본 조회와 기존 경로 복구는 계속됩니다.
+
+
+## Wave 4-B · v4.10 Beta (4.10.0-beta.1)
+
+커뮤니티의 비밀 채팅 탭은 사용자 앱에서만 연결한다. 관리자 앱은 신고 대상과 사유, 방 ID만 확인한다. 두 호스트는 같은 DB를 사용하지만 기기 키와 세션은 출처별로 분리된다. 다른 도메인이나 새 기기에서는 복구 PIN으로 잠금을 해제한다.
+
+- `e2eeCrypto.js`는 Web Crypto로 RSA-OAEP 2048비트·SHA-256 키 쌍을 만든다. SPKI 공개키와 암호화한 PKCS#8 백업만 프로필에 저장한다. 숫자 6자리 이상의 PIN, 16바이트 무작위 salt, PBKDF2-SHA256 250,000회로 AES-256-GCM 백업 키를 유도한다. `e2eeKeyStore.js`는 추출 불가 개인키를 IndexedDB에 저장하고 미지원 기기에서는 메모리를 쓴다. 로그아웃·탈퇴 시 해당 키를 지운다.
+- 방마다 무작위 AES-256-GCM 키를 만들고 각 참여자의 공개키로 감싼다. 메시지마다 새 12바이트 IV를 만들며 방 ID, 발신자 ID, 버전을 추가 인증 데이터로 사용한다. 서버는 본문을 복호화하지 않는다. 방 제목, 참여자·역할, 시각과 신고 사유는 암호화 대상에서 제외한다.
+- 강퇴와 퇴장 시 클라이언트는 남은 사람에게 새 키를 배포한다. DB 함수는 방 행을 잠그고 현재 권한, 정확한 수신자 집합과 다음 버전을 확인한다. 멤버 삭제, 키 교체, 암호화한 시스템 안내를 한 트랜잭션에 반영한다. 마지막 사람이 나가면 방을 삭제한다. 새로 초대한 사람은 현재 키로 작성한 과거 메시지까지 열 수 있다.
+- PIN 재설정 후 과거 키는 복구할 수 없다. 멤버 관리에서 새 키를 발급하면 이후 대화를 이어갈 수 있다. 계정 삭제로 발신자 ID가 사라진 메시지는 인증할 수 없다. 남은 멤버가 새 키를 발급할 때까지 전송을 제한한다.
+- 관리자용 인증 토큰에는 채팅 조회 권한이 없다. 긴 무작위 PIN을 권장한다. 백업을 입수하면 오프라인에서 PIN 후보를 시험할 수 있다. 참여자 기기 탈취, 참여자의 재공유, 배포 코드 또는 공개키 디렉터리 변조는 이 설계의 보호 범위를 벗어난다. 키 교체로 이미 전달된 내용까지 회수할 수는 없다.
+- [Supabase Realtime](https://supabase.com/docs/guides/realtime/postgres-changes)은 삭제된 행에 RLS를 적용할 수 없다. 멤버와 키 테이블은 복합 기본키를 유지하고, [PostgreSQL 복제 식별자](https://www.postgresql.org/docs/current/sql-altertable.html)는 무작위 UUID인 `event_id`의 고유 인덱스로 지정한다. 라이브 검증에서는 비참여자 세션의 삭제 이벤트에 방·사용자 ID가 없는지 확인한다.
+
+### 로컬 확인과 배포
+
+`npm.cmd run dev -- --mode chat-local`은 테스트용 계정·게시판·채팅을 같은 프로세스의 메모리에 두고 폴링한다. 재시작하면 사라진다. 운영 장애 시 이 저장소로 자동 전환하지 않는다. `npm.cmd test`는 로컬 PostgreSQL 호환 엔진으로 스키마를 두 번 적용하고 권한과 키 회전을 검증한다. 웹 빌드 후 `npm.cmd run test:e2e`로 별도 브라우저 세션을 확인한다.
+
+Supabase SQL Editor에서 `supabase/schema.sql` 전체를 한 번 실행한다. 기존 서비스의 서버 환경변수를 그대로 사용한다. 배포 후 두 호스트에서 서로 다른 계정으로 메시지를 주고받고 반대 호스트에서 PIN 복구, 강퇴 직후 접근 거부와 Realtime 수신을 확인한다.

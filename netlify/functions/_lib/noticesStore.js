@@ -7,10 +7,10 @@ import { revisionStore, updateRevision, withPersistence } from './supabasePersis
 import { DEFAULT_NOTICES } from '../../../src/services/defaultNotices.js';
 
 const name = 'bundang-bus-notices';
-const legacyKey = 'notices-v1.json';
-const key = 'notices-v49.json';
+const legacyKeys = ['notices-v49.json', 'notices-v1.json'];
+const key = 'notices-v410.json';
 
-// Import v1 once. Never re-add a release removed by an administrator.
+// Import the latest local board once, including intentional empty boards.
 function upgrade(legacy) {
   if (legacy == null) return null;
   if (!Array.isArray(legacy)) throw new Error('Invalid legacy notices');
@@ -43,8 +43,12 @@ async function local(directory, change) {
     catch (e) { if (e.code !== 'ENOENT') throw e; }
     let seed = old;
     if (!old) {
-      try { seed = upgrade(JSON.parse(await readFile(join(directory, legacyKey), 'utf8'))); }
-      catch (e) { if (e.code !== 'ENOENT') throw e; }
+      for (const legacyKey of legacyKeys) {
+        try {
+          seed = upgrade(JSON.parse(await readFile(join(directory, legacyKey), 'utf8')));
+          break;
+        } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      }
     }
     const next = revise(seed, change);
     if (!old || change) {

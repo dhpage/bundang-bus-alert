@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.bundang.busalert"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 40900
-        versionName "4.9.0-beta.1"
+        versionCode 41000
+        versionName "4.10.0-beta.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

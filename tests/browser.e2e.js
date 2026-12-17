@@ -58,7 +58,7 @@ const endpoints = {
   auth: executeAuth,
   community: executeCommunity,
   'community-admin': executeCommunityAdmin,
-  notices: (event, { directory, adminPassword }) => executeNotices(event, { directory, adminPassword }),
+  notices: (event, { directory, adminPassword }) => executeNotices(event, { directory, adminPassword, env: {} }),
   'route-plan': (event) => executeRoutePlan(event, browserRouteFixture()),
   'ai-assistant': (event) => executeAiAssistant(event, browserRouteFixture()),
 };

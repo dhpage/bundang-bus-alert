@@ -15,7 +15,7 @@ function readRawApiBase(overrideBase) {
     return String(globalThis.__VITE_API_BASE_URL__);
   }
   try {
-    const viteEnvUrl = import.meta?.env?.VITE_API_BASE_URL;
+    const viteEnvUrl = import.meta.env?.MODE === 'capacitor' ? import.meta.env.VITE_API_BASE_URL : '';
     if (viteEnvUrl !== undefined && viteEnvUrl !== null) {
       return String(viteEnvUrl);
     }
@@ -46,7 +46,7 @@ export function buildFunctionUrl(functionNameOrPath, queryParams = null, options
 
   const stripped = rawPath
     .replace(/^\/+/, '')
-    .replace(/^(?:\.netlify\/functions\/)+/i, '')
+    .replace(/^(?:\.netlify\/functions\/|api\/)+/i, '')
     .replace(/^\/+/, '');
 
   const canonicalPath = stripped ? `/.netlify/functions/${stripped}` : '/.netlify/functions';

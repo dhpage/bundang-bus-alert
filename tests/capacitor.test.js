@@ -12,8 +12,8 @@ test('Capacitor의 공개 API 주소와 Android 앱 식별자, 버전, 필수 �
   assert.equal(config.appName, '분당 버스 알리미');
   assert.equal(config.webDir, 'dist');
   assert.deepEqual(config.server, { androidScheme: 'https' });
-  assert.equal((await read('.env.capacitor')).trim(),
-    'VITE_API_BASE_URL=https://bundang-bus-alert.netlify.app');
+  assert.deepEqual((await read('.env.capacitor')).split(/\r?\n/).filter(line => line && !line.startsWith('#')),
+    ['VITE_API_BASE_URL=https://bundang-bus-alert.vercel.app']);
   const gradle = await read('android/app/build.gradle');
   assert.ok(gradle.includes('applicationId "' + config.appId + '"'));
   assert.ok(gradle.includes('versionName "' + pkg.version + '"'));

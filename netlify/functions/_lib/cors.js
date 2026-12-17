@@ -2,10 +2,14 @@
 const FIXED_ORIGINS = new Set([
   'https://localhost', 'http://localhost', 'capacitor://localhost',
   'https://bundang-bus-alert.netlify.app',
+  'https://bundang-bus-alert.vercel.app',
 ]);
 export function isAllowedOrigin(origin) {
   if (typeof origin !== 'string') return false;
   if (FIXED_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/(?:bundang-bus-alert-[a-z0-9-]+\.vercel\.app|[a-z0-9-]+--bundang-bus-alert\.netlify\.app)$/i.test(origin)) {
+    return new URL(origin).hostname.split('.')[0].length <= 63;
+  }
   if (!/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/i.test(origin)) return false;
   try { const url = new URL(origin); return !url.username && !url.password; } catch { return false; }
 }

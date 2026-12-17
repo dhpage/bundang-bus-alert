@@ -1,6 +1,6 @@
 import { withCors } from './_lib/cors.js';
 import crypto from 'node:crypto';
-import { getRoom, updateRoom, listRooms, formatRoomView, connectFeedbackLambda } from './_lib/feedbackStore.js';
+import { getRoom, updateRoom, listRooms, formatRoomView } from './_lib/feedbackStore.js';
 import { getAdminPassword, verifyAdminPassword, createAdminToken, verifyAdminToken, extractBearerToken } from './_lib/adminAuth.js';
 import { okEnvelope, errorEnvelope, validClientId, nextMessageTime, readTime, hasUnread, feedbackFailure, reject } from './feedback-room.js';
 
@@ -91,10 +91,4 @@ export const executeFeedbackAdmin = withCors(executeFeedbackAdminCore, 'GET, POS
 
 export const executeFeedbackTyping = withCors(executeFeedbackTypingCore, 'POST');
 
-export const handler = async event => {
-  try {
-    if (event?.httpMethod?.toUpperCase() === 'OPTIONS') return executeFeedbackTyping(event);
-    const store = connectFeedbackLambda(event);
-    return executeFeedbackTyping(event, store ? { store } : {});
-  } catch { return withCors(async () => feedbackFailure(null, Date.now()), 'POST')(event); }
-};
+export const handler = event => executeFeedbackTyping(event);

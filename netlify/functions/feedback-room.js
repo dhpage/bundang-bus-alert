@@ -1,6 +1,6 @@
 import { withCors } from './_lib/cors.js';
 import crypto from 'node:crypto';
-import { getRoom, updateRoom, formatRoomView, connectFeedbackLambda } from './_lib/feedbackStore.js';
+import { getRoom, updateRoom, formatRoomView } from './_lib/feedbackStore.js';
 
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 export function okEnvelope(data, fetchedAt = Date.now()) {
@@ -69,10 +69,4 @@ async function executeFeedbackRoomCore(event, deps = {}) {
 }
 export const executeFeedbackRoom = withCors(executeFeedbackRoomCore, 'GET, POST');
 
-export const handler = async event => {
-  try {
-    if (event?.httpMethod?.toUpperCase() === 'OPTIONS') return executeFeedbackRoom(event);
-    const store = connectFeedbackLambda(event);
-    return executeFeedbackRoom(event, store ? { store } : {});
-  } catch { return withCors(async () => feedbackFailure(null, Date.now()), 'GET, POST')(event); }
-};
+export const handler = event => executeFeedbackRoom(event);

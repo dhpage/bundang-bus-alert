@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
-import { BlobsServer } from '@netlify/blobs/server';
+import { mockPersistence } from './helpers/supabasePersistence.js';
 import { executeNotices, handler } from '../netlify/functions/notices.js';
 import { executeFeedbackAdmin } from '../netlify/functions/feedback-typing.js';
 import { createAdminToken } from '../netlify/functions/_lib/adminAuth.js';
@@ -24,7 +24,7 @@ async function temporary(t) {
 test('공지 쓰기는 저장소 연결·본문 해석 전 HMAC을 확인하고 오류와 사전 요청에도 CORS를 유지한다', async () => {
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
     for (const token of [null, createAdminToken(password, -10), createAdminToken(randomUUID())]) {
-      const result = await executeNotices({ ...event(method, {}, token), blobs: 'invalid', body: '{' }, { adminPassword: password });
+      const result = await executeNotices({ ...event(method, {}, token), body: '{' }, { adminPassword: password });
       assert.equal(result.statusCode, 401);
       assert.equal(result.headers['Access-Control-Allow-Origin'], origin);
       assert.equal(result.headers['Cache-Control'], 'no-store');
@@ -34,32 +34,19 @@ test('공지 쓰기는 저장소 연결·본문 해석 전 HMAC을 확인하고 
   assert.equal(options.statusCode, 204);
   assert.match(options.headers['Access-Control-Allow-Methods'], /PUT, PATCH, DELETE/);
   assert.match(options.headers['Access-Control-Allow-Headers'], /Authorization/);
-  const failed = await executeNotices(event('GET'), { store: { getWithMetadata() { throw Error(password); } } });
+  const failed = await executeNotices(event('GET'), { store: { get() { throw Error(password); } } });
   assert.equal(failed.statusCode, 503);
   assert.ok(!failed.body.includes(password));
 });
 
-for (const mode of ['local', 'Blobs v1']) {
+for (const mode of ['local', 'Supabase']) {
   test('공지 시딩·피드백 로그인·CRUD·마지막 삭제 유지 / ' + mode, async t => {
     const directory = await temporary(t);
     const login = await executeFeedbackAdmin(event('POST', { action: 'login', password }), { adminPassword: password });
     const { token } = JSON.parse(login.body).data;
-    let invoke = request => executeNotices(request, { directory, adminPassword: password });
-    if (mode !== 'local') {
-      const prev = process.env.ADMIN_PASSWORD;
-      const secret = randomUUID();
-      const server = new BlobsServer({ directory, token: secret });
-      const { address } = await server.start();
-      process.env.ADMIN_PASSWORD = password;
-      t.after(async () => {
-        if (prev === undefined) delete process.env.ADMIN_PASSWORD;
-        else process.env.ADMIN_PASSWORD = prev;
-        await server.stop();
-      });
-      const blobs = Buffer.from(JSON.stringify({ url: address, token: secret })).toString('base64');
-      const headers = { 'x-nf-site-id': randomUUID(), 'x-nf-deploy-id': randomUUID() };
-      invoke = request => handler({ ...request, blobs, headers: { ...request.headers, ...headers } });
-    }
+    const db = mockPersistence();
+    const deps = mode === 'local' ? { directory, env: {} } : { supabase: db.client() };
+    const invoke = request => executeNotices(request, { ...deps, adminPassword: password });
     async function call(method, body, expected = 200) {
       const response = await invoke(event(method, body, method === 'GET' ? null : token));
       assert.equal(response.statusCode, expected, response.body);
@@ -80,10 +67,8 @@ for (const mode of ['local', 'Blobs v1']) {
     for (const row of after) await call('DELETE', { id: row.id });
     assert.deepEqual(await call('GET'), []);
     await call('DELETE', { id }, 404);
-    if (mode === 'local') {
-      await Promise.all(['A', 'B', 'C'].map(title => call('POST', { ...draft, title })));
-      assert.equal((await call('GET')).length, 3);
-    }
+    await Promise.all(['A', 'B', 'C'].map(title => call('POST', { ...draft, title })));
+    assert.equal((await call('GET')).length, 3);
   });
 }
 
@@ -92,10 +77,10 @@ test('기존 공지를 보존하고 베타 공지를 한 번만 추가한다', a
   const legacy = [{ id: randomUUID(), title: '학교 공지', tag: '학교', content: '안내', pinned: true }];
   await writeFile(join(directory, 'notices-v1.json'), JSON.stringify(legacy));
   const adminPassword = randomUUID();
-  const load = async () => JSON.parse((await executeNotices(event('GET'), { directory })).body).data.notices;
+  const load = async () => JSON.parse((await executeNotices(event('GET'), { directory, env: {} })).body).data.notices;
   const [release, existing] = await load();
   assert.equal(release.tag, 'v4.9 Beta');
   assert.deepEqual(existing, legacy[0]);
-  await executeNotices(event('DELETE', { id: release.id }, createAdminToken(adminPassword)), { directory, adminPassword });
+  await executeNotices(event('DELETE', { id: release.id }, createAdminToken(adminPassword)), { directory, env: {}, adminPassword });
   assert.deepEqual(await load(), legacy);
 });

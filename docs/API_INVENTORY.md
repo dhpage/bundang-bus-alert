@@ -135,7 +135,7 @@ VITE_API_BASE_URL=
 
 ## v4.5 Dev · Android와 웹 통신
 
-`.env.capacitor`에는 `VITE_API_BASE_URL=https://bundang-bus-alert.netlify.app` 한 줄만 둡니다. 웹 빌드는 기본 상대 경로를 사용합니다. 서버 인증 정보는 Netlify Functions 환경에만 설정합니다. 앱을 설치하기 전에 변경한 Functions를 해당 사이트에 배포해야 합니다.
+`.env.capacitor`의 공개 주소는 `https://bundang-bus-alert.vercel.app`입니다. Netlify로 변경하려면 주석의 주소를 적용하고 앱을 다시 빌드·동기화합니다. 웹은 상대 경로를 사용합니다.
 
 | 항목 | 동작 |
 | --- | --- |
@@ -178,9 +178,9 @@ VITE_API_BASE_URL=
 | DELETE | 삭제 대상 ID를 본문 또는 쿼리의 `id`로 전달합니다. |
 | OPTIONS | 허용 출처에 Authorization, Content-Type 헤더와 사용 가능한 메서드를 안내합니다. |
 
-쓰기는 `feedback-admin` 로그인으로 발급한 12시간 HMAC Bearer 토큰을 `_lib/adminAuth.js`에서 검증합니다. 인증 실패 401, 잘못된 입력 400, 없는 ID 404, 저장소 오류 503을 반환합니다. 비밀값은 Netlify Functions 환경에만 둡니다. Capacitor의 공개 `VITE_API_BASE_URL` 설정을 그대로 사용합니다.
+쓰기는 `feedback-admin` 로그인으로 발급한 12시간 HMAC Bearer 토큰을 `_lib/adminAuth.js`에서 검증합니다. 인증 실패 401, 잘못된 입력 400, 없는 ID 404, 저장소 오류 503을 반환합니다. 비밀값은 Vercel 또는 Netlify 서버 환경에만 둡니다. Capacitor의 공개 `VITE_API_BASE_URL` 설정을 그대로 사용합니다.
 
-`_lib/blobStore.js`에서 Functions v1 연결과 읽기 일관성을 피드백과 공유합니다. `bundang-bus-notices`의 `notices-v1.json`에 최초 접근할 때만 v4.8부터 v0.1까지 기본 공지를 저장합니다. 빈 배열은 유효한 목록입니다. ETag 조건부 쓰기로 동시 변경을 보호하고 로컬 독립 실행에서는 임시 디렉터리에 잠금과 파일 교체를 적용합니다. 운영 연결 실패 시 파일로 우회하지 않습니다.
+서버가 최초 조회 시 기본 공지를 한 번 저장합니다. 빈 목록은 유지하며 revision 조건부 갱신으로 동시 변경을 보호합니다. 로컬 파일은 잠금과 파일 교체를 사용합니다.
 
 ### 교통 가계부
 
@@ -200,7 +200,7 @@ VITE_API_BASE_URL=
 | `expiresAt` | 성공한 형상의 만료 시각을 Unix 밀리초로 표시합니다. |
 
 - 잘못된 ID는 400, 지원하지 않는 메서드는 405입니다. 한도 초과·장애·형상 미제공은 200으로 폴백을 반환합니다. 일반 실패는 1분, 한도 초과 시 미저장 노선은 서버 인스턴스별로 5분간 재호출을 억제합니다.
-- 성공한 형상은 14일간 서버 메모리 128개와 Netlify Blobs `bundang-bus-route-shapes`의 `v1-{routeId}.json`에 캐시합니다. 로컬 실행 및 Blobs 장애 시 임시 폴더 파일을 사용합니다. 서버 인스턴스와 브라우저 각각에서 동시 요청을 합칩니다.
+- 성공한 형상은 14일 동안 서버 메모리(최대 128개)와 Supabase에 캐시합니다. 로컬에서는 임시 파일도 지원합니다. 서버 인스턴스와 브라우저 각각에서 동시 요청을 합칩니다.
 - 브라우저 메모리는 64개, localStorage의 `bundang-route-shapes-v1`은 최근 사용한 12개와 직렬화 기준 512,000자 이내로 제한합니다. 저장소가 가득 차거나 차단되면 메모리만으로 동작합니다.
 
 ### 안내 중 통신
@@ -209,7 +209,7 @@ VITE_API_BASE_URL=
 
 ## v4.9 Beta · 4.9.0-beta.1
 
-세 환경변수는 로컬 .env와 Netlify Functions에만 설정합니다. Supabase SQL Editor에서 supabase/schema.sql을 실행한 뒤 이용합니다. 가입 이메일 확인을 사용하는 경우 Supabase Auth의 Site URL과 이메일 인증 설정을 실제 배포 도메인에 맞춥니다. 브라우저에 Supabase 키를 전달하지 않습니다.
+세 환경변수는 로컬 .env와 Vercel 또는 Netlify 서버 환경에만 설정합니다. Supabase SQL Editor에서 supabase/schema.sql을 실행한 뒤 이용합니다. 가입 이메일 확인을 사용하는 경우 Supabase Auth의 Site URL과 이메일 인증 설정을 실제 배포 도메인에 맞춥니다. 브라우저에 Supabase 키를 전달하지 않습니다.
 
 | 함수 | 요청 | 권한과 응답 |
 | --- | --- | --- |
@@ -219,3 +219,21 @@ VITE_API_BASE_URL=
 | gbis-station, gbis-route, gbis-route-shape | 가계부 정류장과 순방향 거리 조회 | 기존 directions=results와 도로 캐시를 재사용합니다. 좌표 추정은 기기에서 계산합니다. |
 
 계정·커뮤니티 요청은 공통 CORS의 Authorization과 Content-Type을 사용합니다. 운영자 인증과 사용자 세션은 별도입니다. 실시간 주행 GPS 궤적을 커뮤니티 DB에 저장하지 않습니다.
+
+## Vercel · Netlify 공통 배포
+
+웹에서는 현재 사이트의 `/.netlify/functions/<name>` 또는 `/api/<name>`으로 요청합니다. Netlify는 `netlify.toml`로 후자를 전자에 연결합니다. Vercel은 두 경로를 `api/[...path].js` 하나로 모읍니다. `server/vercelAdapter.js`가 요청과 응답을 변환하며 실제 핸들러는 모두 `netlify/functions/`에 있습니다. `feedback`과 `feedback-room`은 같은 방 API입니다.
+
+두 호스트 모두 Node.js 24, 빌드 명령 `npm run build`, 출력 폴더 `dist`를 사용합니다. 정적 파일과 API가 SPA보다 우선합니다. `/admin`과 하위 경로는 관리자 앱으로, `/privacy`와 나머지 화면은 사용자 앱으로 연결됩니다. 두 서비스 워커는 API를 캐시하지 않습니다. 빌드 시 두 웹 매니페스트에 동일한 내용의 JSON 사본도 생성합니다.
+
+1. Supabase SQL Editor에서 `supabase/schema.sql` 전체를 실행합니다. 기존 운영 피드백과 공지가 있다면 이전 저장소를 백업하고 별도로 내보내 새 테이블로 옮긴 뒤 전환합니다. 스키마 실행만으로 이전 데이터가 복사되지는 않습니다.
+2. 두 사이트의 서버 환경에 동일한 프로젝트의 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`와 관리자·교통·AI 설정을 등록합니다. 새 publishable/secret 키와 기존 JWT 키를 지원합니다. 서버 키에는 VITE 접두사를 붙이지 않습니다. 신뢰하지 않는 프리뷰에는 운영 키를 제공하지 않습니다.
+3. 두 사이트에서 각각 두 API 경로의 공지 조회와 관리자 인증을 확인합니다. 한쪽에서 작성한 테스트 공지를 다른 쪽에서 조회하고 삭제합니다. 브라우저의 로그인 세션과 기기별 식별자는 도메인마다 별개입니다.
+
+| Supabase 테이블 | 저장 단위 | 접근 권한 |
+| --- | --- | --- |
+| `feedback_rooms` | 기기별 대화방과 revision | 서버 서비스 역할만 읽기·쓰기 |
+| `notice_boards` | main 공지 목록과 revision | 공개 읽기, 서버 전용 쓰기 |
+| `gbis_route_shapes` | 노선별 좌표와 만료 시각 | 공개 읽기, 서버 전용 쓰기 |
+
+로컬 개발에서 DB 연결이나 테이블이 없으면 임시 파일을 사용합니다. 배포 환경의 피드백·공지 저장에 실패하면 오류를 반환합니다. 형상 캐시가 없어도 원본 조회와 기존 경로 복구는 계속됩니다.

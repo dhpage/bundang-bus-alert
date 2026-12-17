@@ -143,4 +143,35 @@ create policy blocks_add on public.user_blocks for insert to authenticated
   with check (blocker_id = auth.uid() and public.bundang_active());
 drop policy if exists blocks_remove on public.user_blocks;
 create policy blocks_remove on public.user_blocks for delete to authenticated using (blocker_id = auth.uid());
+
+-- API persistence for feedback chat, the public notice board and GBIS route geometry.
+create table if not exists public.feedback_rooms (
+  client_id text primary key check (client_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+  room jsonb not null check (jsonb_typeof(room) = 'object'),
+  revision uuid not null default gen_random_uuid()
+);
+create table if not exists public.notice_boards (
+  id text primary key check (id = 'main'),
+  notices jsonb not null check (jsonb_typeof(notices) = 'array'),
+  revision uuid not null default gen_random_uuid()
+);
+create table if not exists public.gbis_route_shapes (
+  route_id text primary key check (route_id ~ '^[0-9]{1,20}$'),
+  coordinates jsonb not null check (jsonb_typeof(coordinates) = 'array' and jsonb_array_length(coordinates) >= 2),
+  expires_at timestamptz not null
+);
+
+alter table public.feedback_rooms enable row level security;
+alter table public.notice_boards enable row level security;
+alter table public.gbis_route_shapes enable row level security;
+revoke all on public.feedback_rooms, public.notice_boards, public.gbis_route_shapes from public, anon, authenticated;
+grant select, insert, update, delete on public.feedback_rooms, public.notice_boards, public.gbis_route_shapes to service_role;
+grant select(id, notices) on public.notice_boards to anon, authenticated;
+grant select on public.gbis_route_shapes to anon, authenticated;
+
+drop policy if exists notice_board_read on public.notice_boards;
+create policy notice_board_read on public.notice_boards for select to anon, authenticated using (id = 'main');
+drop policy if exists route_shapes_read on public.gbis_route_shapes;
+create policy route_shapes_read on public.gbis_route_shapes for select to anon, authenticated using (expires_at > now());
+
 commit;

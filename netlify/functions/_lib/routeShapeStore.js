@@ -2,60 +2,50 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connectBlobLambda, createBlobStore, readOptions } from './blobStore.js';
+import { checked } from './supabaseClient.js';
+import { withPersistence } from './supabasePersistence.js';
 
-const storeName = 'bundang-bus-route-shapes';
-
-function openBlobStore(event, deps) {
-  if (deps.store) return deps.store;
-  if (deps.directory) return null;
-  try {
-    return connectBlobLambda(event, storeName) ||
-      (process.env.NETLIFY_BLOBS_CONTEXT || globalThis.netlifyBlobsContext ? createBlobStore(storeName) : null);
-  } catch {
-    return null;
-  }
-}
-
-export function openRouteShapeStore(event, deps, routeId) {
-  const store = openBlobStore(event, deps);
+export function openRouteShapeStore(deps, routeId) {
+  const directory = deps.directory ?? join(tmpdir(), 'bundang-bus-route-shapes');
   const key = `v1-${routeId}.json`;
-  const directory = deps.directory ?? join(tmpdir(), storeName);
   const file = join(directory, key);
 
   return {
-    async get() {
-      if (store) {
-        try {
-          return await store.get(key, { ...readOptions(store), type: 'json' });
-        } catch {
-          // The temporary-directory cache also serves local development.
-        }
-      }
+    async get(now) {
       try {
-        return JSON.parse(await readFile(file, 'utf8'));
+        if (deps.store) return await deps.store.get(routeId);
+        return await withPersistence(deps, async client => {
+          const row = await checked(client.from('gbis_route_shapes').select('coordinates,expires_at')
+            .eq('route_id', routeId).gt('expires_at', new Date(now).toISOString()).maybeSingle());
+          return row && { coordinates: row.coordinates, expiresAt: Date.parse(row.expires_at) };
+        }, async () => {
+          const entry = JSON.parse(await readFile(file, 'utf8'));
+          return entry.expiresAt > now ? entry : null;
+        });
       } catch {
+        // An unavailable cache is a miss.
         return null;
       }
     },
     async set(entry) {
-      if (store) {
-        try {
-          await store.setJSON(key, entry);
-          return;
-        } catch {
-          // Keep the local cache available during Blob storage failures.
-        }
-      }
-      const temporaryFile = join(directory, `${key}.${randomUUID()}.tmp`);
       try {
-        await mkdir(directory, { recursive: true });
-        await writeFile(temporaryFile, JSON.stringify(entry));
-        await rename(temporaryFile, file);
+        if (deps.store) return await deps.store.set(routeId, entry);
+        await withPersistence(deps, client => checked(client.from('gbis_route_shapes').upsert({
+          route_id: routeId,
+          coordinates: entry.coordinates,
+          expires_at: new Date(entry.expiresAt).toISOString(),
+        })), async () => {
+          const temporaryFile = join(directory, `${key}.${randomUUID()}.tmp`);
+          try {
+            await mkdir(directory, { recursive: true });
+            await writeFile(temporaryFile, JSON.stringify(entry));
+            await rename(temporaryFile, file);
+          } finally {
+            await rm(temporaryFile, { force: true });
+          }
+        });
       } catch {
-        // A valid live shape can still be used without persistent storage.
-      } finally {
-        await rm(temporaryFile, { force: true }).catch(() => {});
+        // The live GBIS shape is still usable.
       }
     },
   };

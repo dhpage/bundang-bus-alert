@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
@@ -17,6 +17,7 @@ function pwaBuildAssets() {
     async writeBundle({ dir }, bundle) {
       for (const [entry, prefix, icon] of [['index', '', 'app'], ['admin', 'admin-', 'admin']]) {
         const worker = `${prefix}sw.js`;
+        await copyFile(resolve(dir, `${prefix}manifest.webmanifest`), resolve(dir, `${prefix}manifest.json`));
         const html = await readFile(resolve(dir, `${entry}.html`), 'utf8');
         const assets = new Set(Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), m => m[1]));
         if (entry === 'index') {
@@ -43,7 +44,7 @@ function adminMpaRewritePlugin() {
   const rewriteAdmin = (req, _res, next) => {
     const rawUrl = req.url || '';
     const pathname = rawUrl.split('?')[0];
-    if (pathname === '/admin' || pathname === '/admin/') {
+    if (pathname === '/admin' || pathname.startsWith('/admin/')) {
       const query = rawUrl.includes('?') ? rawUrl.slice(rawUrl.indexOf('?')) : '';
       req.url = `/admin.html${query}`;
     }

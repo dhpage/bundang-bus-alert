@@ -14,7 +14,7 @@
 ### 원칙 2. UI와 완전히 분리된 순수 함수 계산 엔진 (`src/engine/`)
 - 신호 대기 보정 도착 예측(Signal-Adjusted ETA), 혼잡도 점수화, 환승 성공 확률 및 추천 점수 등 모든 정밀 수치 계산은 **`src/engine/` 하위 모듈에 순수 함수(Pure Functions)** 로 구현합니다.
 - `src/engine/` 내부에서는 React Hook(`useState`, `useEffect`), 브라우저 전용 전역 객체(`window`, `document`, `localStorage`), 네트워크 호출(`fetch`)을 **절대 사용하지 않습니다.**
-- 동일한 입력 JSON을 넣으면 브라우저(클라이언트)와 Node.js(Netlify Functions 서버리스 런타임) 어디서 실행하든 100% 동일한 결과 객체를 반환해야 합니다.
+- 동일한 입력 JSON을 넣으면 브라우저(클라이언트)와 Node.js(Vercel 또는 Netlify 서버리스 런타임) 어디서 실행하든 100% 동일한 결과 객체를 반환해야 합니다.
 
 ### 원칙 3. 앱 내장 AI 에이전트(`netlify/functions/agent.js`) 도구(Tool) 직결 구조
 - 추후 `netlify/functions/agent.js`에 Function Calling 기반 AI 교통 비서를 추가할 때, LLM이 도착 시간이나 환승 가능 여부를 임의로 추측(Hallucination)하지 않도록 합니다.
@@ -37,7 +37,7 @@
 │  ├─ 버스·정류소·신호·돌발 정규화 중계 함수들                 │
 │  │    └─ 출력: NormalizedBus / Arrival / Signal / Incident   │
 │  ├─ feedback-room / feedback-typing / feedback-admin         │
-│  │    └─ @netlify/blobs 기반 양방향 피드백 + 서버 비밀번호 인증│
+│  │    └─ Supabase 기반 양방향 피드백 + 서버 비밀번호 인증│
 │  └─ agent.js (추후 내장 AI 교통 비서 - Function Calling)     │
 │       └─ 정규화 함수 + src/engine 순수 함수를 Tool로 직접 호출│
 └──────────────────────┬───────────────────────┬───────────────┘
@@ -272,7 +272,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 │   ├── API_INVENTORY.md        # 외부 API 및 ADMIN_PASSWORD 환경변수 명세 (단일 진실 공급원)
 │   └── ARCHITECTURE.md         # 공통 표준 JSON 규격 · 엔진 · 피드백 · 이중 PWA 아키텍처 명세
 ├── netlify/
-│   └── functions/              # [백엔드/프록시 에이전트] GBIS/신호 정규화 + @netlify/blobs 피드백·관리자 인증
+│   └── functions/              # [백엔드/프록시 에이전트] GBIS/신호 정규화 + Supabase 피드백·관리자 인증
 ├── src/
 │   ├── engine/                 # [알고리즘 엔진 에이전트] 순수 함수 ETA·속도·혼잡도·환승·시간표 모듈
 │   ├── services/               # [통신 계층] /api/* 호출, 정류장 맞춤 안내, 피드백/관리자 API 클라이언트
@@ -295,8 +295,8 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 
 ## 7. v4.0 신규 아키텍처 (피드백 대화방 · 관리자 인증 · 이중 PWA · 마커 분산)
 
-### 7.1 실시간 대화형 피드백 & 관리자 보안 (`@netlify/blobs` + `ADMIN_PASSWORD`)
-- **대화방 저장** — 사용자와 관리자는 서로 다른 기기에서 같은 `bundang-bus-feedback` 스토어를 조회합니다. 서버는 `@netlify/blobs`의 강한 일관성 읽기와 ETag 조건부 쓰기로 동시에 도착한 메시지와 상태 변경을 보존합니다. 운영 저장소 오류는 사용자에게 실패로 알립니다. Blobs 연결 정보가 없는 로컬 단독 실행은 임시 디렉터리의 방별 파일을, 단위 테스트는 격리된 메모리 저장소를 사용합니다.
+### 7.1 실시간 대화형 피드백 & 관리자 보안 (`Supabase` + `ADMIN_PASSWORD`)
+- **대화방 저장** — Supabase의 기기별 대화방을 읽고 revision이 일치할 때 갱신합니다. 동시 수정이 발생하면 다시 읽고 병합합니다. 로컬 개발은 임시 파일을 사용할 수 있으며 운영 오류는 사용자에게 알립니다.
 - **사용자 식별** — 기기 브라우저에서 만든 무작위 UUID를 로컬에 저장합니다. 이름은 첫 전송에서만 정하며 익명을 체크하면 '익명'으로 기록합니다. 이름이 같아도 방을 합치지 않습니다. 해당 브라우저의 사이트 데이터를 지우거나 다른 기기에서 사용자 앱을 열면 새 방으로 시작합니다.
 - **읽음과 입력** — 상대방의 마지막 읽음 시각(`userLastReadAt`, `adminLastReadAt`)보다 나중에 보낸 메시지에만 1을 표시합니다. 공개된 대화방 화면에서 읽음 상태를 갱신하며 홈의 알림 조회(`markRead=false`)와 관리자 목록 조회는 읽음 처리하지 않습니다. `feedback-typing`의 입력 신호는 5초 후 만료됩니다. 피드백 응답은 `Cache-Control: no-store`를 사용합니다.
 - **관리자 비밀번호 무노출 원칙**: 관리자 비밀번호는 프론트엔드 번들이나 HTML/설정 파일에 절대 하드코딩하지 않으며, 오직 서버리스 함수(`netlify/functions/_lib/adminAuth.js`)에서 `process.env.ADMIN_PASSWORD`와 SHA-256 상수 시간 비교(`timingSafeEqual`)로 검증한 뒤 HMAC-SHA256 서명 세션 토큰(`Bearer`)을 발급합니다.
@@ -364,7 +364,7 @@ GBIS 도착, TOPIS 도착 API를 단일 규격으로 통합합니다.
 - **자연어·오탈자 검색 추천 색상 구분 (`src/engine/search.js`, `RouteSearchBar.jsx`, `RouteFinderPanel.jsx`)**:
   - `getSearchSuggestionChips`가 문장을 제외한 정류장/후보 이름만 반환하며, 오타·띄어쓰기·약칭 보정 추천(`correction`)은 초록색(`data-suggestion-tone="correction"`), 오타 없이 후보와 글자 그대로 일치하는 입력(`exact`)은 회색(`data-suggestion-tone="exact"`)으로 라이트·다크 모드 모두 높은 대비로 구분합니다.
 - **피드백 저장소 복구 (`netlify/functions/_lib/feedbackStore.js`)**:
-  - `@netlify/blobs` SDK v1/v2 실행 환경 호환성을 보강하여 운영·로컬 양방향 피드백 전송, 조회, 답장, 차단 및 해제 동작을 복구했습니다.
+  - 피드백 전송, 조회, 답장, 차단 및 해제 동작을 복구했습니다.
 - **GBIS 경유 순번 기반 경로·AI 비서 검증 강제 (`route-plan.js`, `ai-assistant.js`, `AiAssistantPanel.jsx`, `aiAssistantLocal.js`)**:
   - 실제 GBIS 경유 순번(`originSeq < destSeq`)이 확인된 직통·1회 환승 노선만 후보로 제시하고, AI 비서는 클라이언트 임의 추측 폴백 없이 서버에서 검증된 경로·도착 응답만 안내합니다.
 - **택시비 비교 단일 표시 & 첫 화면 중복 진입점 정리 (`RouteFinderPanel.jsx`, `App.jsx`)**:
@@ -480,3 +480,21 @@ Windows에서는 프로젝트 루트에서 `npm.cmd ci`, `npm.cmd run cap:sync`,
 - StationPickerInput은 정류장 검색 결과의 단일 방면과 번호를 표시하고, 선택한 ID와 좌표를 기록합니다. ledgerDistance는 좌표 간 Haversine 거리의 1.25배를 먼저 표시합니다. 노선번호와 순방향 구간을 유일하게 확인하면 routeShapeApi와 sliceRouteGeometry의 도로 좌표 누적 거리로 교체합니다. 요금은 미터 단위로 계산하고 화면에는 km 소수점 한 자리로 표시합니다.
 - /privacy는 메인 PWA 안에서 지도와 GPS 구독 없이 실행됩니다. 설정과 가입 화면에서 연결하며 /#delete-account에서 계정을 삭제할 수 있습니다. /admin은 별도 매니페스트와 서비스 워커를 유지합니다.
 - 공지사항은 최초 접근 시 v1 보관 자료를 notices-v49.json으로 인계합니다. 이전 목록이 비어 있으면 그 상태를 유지하며, 이후 관리자가 삭제한 공지는 다시 시딩하지 않습니다.
+
+## Vercel · Netlify 공통 배포
+
+웹에서는 현재 사이트의 `/.netlify/functions/<name>` 또는 `/api/<name>`으로 요청합니다. Netlify는 `netlify.toml`로 후자를 전자에 연결합니다. Vercel은 두 경로를 `api/[...path].js` 하나로 모읍니다. `server/vercelAdapter.js`가 요청과 응답을 변환하며 실제 핸들러는 모두 `netlify/functions/`에 있습니다. `feedback`과 `feedback-room`은 같은 방 API입니다.
+
+두 호스트 모두 Node.js 24, 빌드 명령 `npm run build`, 출력 폴더 `dist`를 사용합니다. 정적 파일과 API가 SPA보다 우선합니다. `/admin`과 하위 경로는 관리자 앱으로, `/privacy`와 나머지 화면은 사용자 앱으로 연결됩니다. 두 서비스 워커는 API를 캐시하지 않습니다. 빌드 시 두 웹 매니페스트에 동일한 내용의 JSON 사본도 생성합니다.
+
+1. Supabase SQL Editor에서 `supabase/schema.sql` 전체를 실행합니다. 기존 운영 피드백과 공지가 있다면 이전 저장소를 백업하고 별도로 내보내 새 테이블로 옮긴 뒤 전환합니다. 스키마 실행만으로 이전 데이터가 복사되지는 않습니다.
+2. 두 사이트의 서버 환경에 동일한 프로젝트의 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`와 관리자·교통·AI 설정을 등록합니다. 새 publishable/secret 키와 기존 JWT 키를 지원합니다. 서버 키에는 VITE 접두사를 붙이지 않습니다. 신뢰하지 않는 프리뷰에는 운영 키를 제공하지 않습니다.
+3. 두 사이트에서 각각 두 API 경로의 공지 조회와 관리자 인증을 확인합니다. 한쪽에서 작성한 테스트 공지를 다른 쪽에서 조회하고 삭제합니다. 브라우저의 로그인 세션과 기기별 식별자는 도메인마다 별개입니다.
+
+| Supabase 테이블 | 저장 단위 | 접근 권한 |
+| --- | --- | --- |
+| `feedback_rooms` | 기기별 대화방과 revision | 서버 서비스 역할만 읽기·쓰기 |
+| `notice_boards` | main 공지 목록과 revision | 공개 읽기, 서버 전용 쓰기 |
+| `gbis_route_shapes` | 노선별 좌표와 만료 시각 | 공개 읽기, 서버 전용 쓰기 |
+
+로컬 개발에서 DB 연결이나 테이블이 없으면 임시 파일을 사용합니다. 배포 환경의 피드백·공지 저장에 실패하면 오류를 반환합니다. 형상 캐시가 없어도 원본 조회와 기존 경로 복구는 계속됩니다.

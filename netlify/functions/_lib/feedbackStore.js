@@ -2,48 +2,39 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
-import { connectBlobLambda, createBlobStore, readOptions } from './blobStore.js';
+import { revisionStore, updateRevision, withPersistence } from './supabasePersistence.js';
 
-const dir = path.join(os.tmpdir(), 'bundang-bus-feedback-v4-rooms');
-const legacyFile = path.join(os.tmpdir(), 'bundang-bus-feedback-v4.json');
-const queues = new WeakMap();
-const storeName = 'bundang-bus-feedback';
-const key = id => `rooms/${id}`;
+const directory = path.join(os.tmpdir(), 'bundang-bus-feedback-v4-rooms');
 const legacyKey = id => `room:${id}`;
-const file = id => path.join(dir, `${id}.json`);
-const parse = value => value == null ? null : typeof value === 'string' ? JSON.parse(value) : structuredClone(value);
-export const connectFeedbackLambda = event => connectBlobLambda(event, storeName);
-function backend(deps) {
-  if (deps.store) return deps.store;
-  return process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT || globalThis.netlifyBlobsContext
-    ? createBlobStore(storeName) : null;
-}
+const file = (dir, id) => path.join(dir, `${id}.json`);
+const database = client => revisionStore(client, 'feedback_rooms', 'client_id', 'room');
+
 export function createMemoryFeedbackStore() {
   const values = new Map();
   return {
-    async get(k) { return values.get(k)?.data ?? null; },
-    async getWithMetadata(k) { return values.get(k) ?? null; },
-    async set(k, data, opts = {}) {
-      const old = values.get(k);
-      if ((opts.onlyIfNew && old) || (opts.onlyIfMatch && old?.etag !== opts.onlyIfMatch)) return { modified: false };
-      const etag = crypto.randomUUID(); values.set(k, { data, etag }); return { modified: true, etag };
+    async get(id) { return structuredClone(values.get(id) ?? null); },
+    async set(id, data, revision) {
+      if (values.get(id)?.revision !== revision) return false;
+      values.set(id, { data: structuredClone(data), revision: crypto.randomUUID() });
+      return true;
     },
-    async list({ prefix = '' } = {}) { return { blobs: [...values.keys()].filter(k => k.startsWith(prefix)).map(key => ({ key })) }; },
-    async delete(k) { values.delete(k); },
+    async list() { return [...values.values()].map(row => structuredClone(row.data)); },
   };
 }
-async function readLocal(id) {
-  try { return JSON.parse(await fs.readFile(file(id), 'utf8')); }
+async function readLocal(dir, id) {
+  try { return JSON.parse(await fs.readFile(file(dir, id), 'utf8')); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    return parse((await readLegacy())[legacyKey(id)]);
+    const value = (await readLegacy(dir))[legacyKey(id)];
+    return typeof value === 'string' ? JSON.parse(value) : value ?? null;
   }
 }
-async function readLegacy() {
+async function readLegacy(dir) {
+  const legacyFile = path.join(path.dirname(dir), 'bundang-bus-feedback-v4.json');
   try { return JSON.parse(await fs.readFile(legacyFile, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
 }
-async function withLock(id, fn) {
+async function withLock(dir, id, fn) {
   await fs.mkdir(dir, { recursive: true });
   const lock = path.join(dir, `${id}.lock`);
   for (let i = 0; i < 400; i++) {
@@ -55,73 +46,38 @@ async function withLock(id, fn) {
   }
   try { return await fn(); } finally { await fs.rmdir(lock); }
 }
+function withRooms(deps, remote, local) {
+  if (deps.store) return remote(deps.store);
+  return withPersistence(deps, client => remote(database(client)), () => local(deps.directory ?? directory));
+}
+
 export async function getRoom(id, deps = {}) {
   if (!id) return null;
-  const store = backend(deps);
-  if (!store) return readLocal(id);
-  const current = await store.get(key(id), readOptions(store));
-  return parse(current ?? await store.get(legacyKey(id), readOptions(store)));
+  return withRooms(deps, async store => (await store.get(id))?.data ?? null, dir => readLocal(dir, id));
 }
-// All writes are conditional on the latest room revision, including read receipts.
-export async function updateRoom(id, updater, deps = {}) {
-  const store = backend(deps);
-  if (!store) return withLock(id, async () => {
-    const next = await updater(await readLocal(id));
+
+export function updateRoom(id, updater, deps = {}) {
+  return withRooms(deps, store => updateRevision(store, id, updater), dir => withLock(dir, id, async () => {
+    const next = await updater(await readLocal(dir, id));
     if (next) {
       const tmp = path.join(dir, `${id}.${crypto.randomUUID()}.tmp`);
-      try { await fs.writeFile(tmp, JSON.stringify(next), 'utf8'); await fs.rename(tmp, file(id)); }
+      try { await fs.writeFile(tmp, JSON.stringify(next), 'utf8'); await fs.rename(tmp, file(dir, id)); }
       finally { await fs.rm(tmp, { force: true }); }
     }
     return next;
-  });
-  if (typeof store.getWithMetadata === 'function') {
-    for (let i = 0; i < 50; i++) {
-      const old = await store.getWithMetadata(key(id), readOptions(store));
-      if (old && !old.etag) throw new Error('Feedback store did not provide an ETag');
-      const legacy = old ? null : await store.get(legacyKey(id), readOptions(store));
-      const next = await updater(parse(old?.data ?? legacy));
-      if (!next) return null;
-      const result = await store.set(key(id), JSON.stringify(next), old ? { onlyIfMatch: old.etag } : { onlyIfNew: true });
-      if (result?.modified === true) return next;
-      if (result?.modified !== false) throw new Error('Feedback store did not confirm write');
-      await new Promise(resolve => setTimeout(resolve, Math.min(100, 5 * (i + 1))));
-    }
-    throw new Error('Feedback store contention');
-  }
-  const operation = (queues.get(store) || Promise.resolve()).catch(() => {}).then(async () => {
-    const current = await store.get(key(id));
-    const next = await updater(parse(current ?? await store.get(legacyKey(id))));
-    if (next) await store.set(key(id), JSON.stringify(next));
-    return next;
-  });
-  queues.set(store, operation);
-  return operation;
+  }));
 }
+
 export async function listRooms(deps = {}) {
-  const store = backend(deps);
-  let ids;
-  if (store) {
-    if (typeof store.list !== 'function') throw new Error('Feedback store cannot list rooms');
-    const keys = [];
-    // The local Blobs server on Windows does not enumerate prefix-filtered keys.
-    const pages = store.list({ paginate: true });
-    if (pages && typeof pages[Symbol.asyncIterator] === 'function') {
-      for await (const page of pages) keys.push(...page.blobs.map(item => item.key));
-    } else { const page = await pages; keys.push(...page.blobs.map(item => item.key)); }
-    // The pre-existing v4 implementation recorded IDs in this index. It also
-    // recovers legacy colon keys that a Windows-backed server cannot enumerate.
-    const index = parse(await store.get('rooms:index', readOptions(store)));
-    const roomIds = keys.filter(k => k.startsWith('rooms/') || k.startsWith('room:'))
-      .map(k => k.startsWith('rooms/') ? k.slice(6) : k.slice(5));
-    ids = [...new Set([...roomIds, ...(Array.isArray(index) ? index : [])])];
-  } else {
+  const rooms = await withRooms(deps, store => store.list(), async dir => {
     await fs.mkdir(dir, { recursive: true });
     const localIds = (await fs.readdir(dir)).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5));
-    const oldIds = Object.keys(await readLegacy()).filter(k => /^room:[0-9a-f-]+$/i.test(k)).map(k => k.slice(5));
-    ids = [...new Set([...localIds, ...oldIds])];
-  }
-  const rooms = (await Promise.all(ids.map(id => getRoom(id, deps)))).filter(r => r && (r.initialized || r.messages?.length));
-  return rooms.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const oldIds = Object.keys(await readLegacy(dir)).filter(k => /^room:[0-9a-f-]+$/i.test(k)).map(k => k.slice(5));
+    const ids = [...new Set([...localIds, ...oldIds])];
+    return Promise.all(ids.map(id => readLocal(dir, id)));
+  });
+  return rooms.filter(r => r && (r.initialized || r.messages?.length))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 export function formatRoomView(room, now = Date.now()) {
   room ||= { clientId: '', initialized: false, messages: [] };

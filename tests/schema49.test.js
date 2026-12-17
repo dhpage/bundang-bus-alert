@@ -23,7 +23,7 @@ test('v4.9 SQL을 PostgreSQL에 두 번 적용하고 실제 역할별 RLS·컬�
   await db.exec(sql);
   const query = async sql => (await db.query(sql)).rows;
   const [meta] = await query("select count(*) as total from pg_tables where schemaname='public' and rowsecurity");
-  assert.equal(Number(meta.total), 5);
+  assert.equal(Number(meta.total), 8);
   const a = randomUUID(), b = randomUUID();
   await db.exec(`
     insert into auth.users values ('${a}','{"nickname":"작성자","role":"admin"}'), ('${b}','{"nickname":"신고자"}');
@@ -59,4 +59,24 @@ test('v4.9 SQL을 PostgreSQL에 두 번 적용하고 실제 역할별 RLS·컬�
   await db.exec(`reset role; delete from auth.users where id='${a}'`);
   for (const table of ['community_posts','community_comments','user_blocks','user_reports'])
     assert.deepEqual(await query('select * from public.' + table), []);
+  await db.exec(`
+    set role service_role;
+    insert into public.feedback_rooms (client_id, room) values ('${a}', '{"messages":[]}');
+    update public.feedback_rooms set room = '{"blocked":true}' where client_id = '${a}';
+    insert into public.notice_boards (id, notices) values ('main', '[{"title":"Live"}]');
+    insert into public.gbis_route_shapes (route_id, coordinates, expires_at)
+      values ('1', '[[127,37],[128,37]]', now() + interval '1 day'),
+             ('2', '[[127,37],[128,37]]', now() - interval '1 day');
+  `);
+  assert.equal((await query('select room from public.feedback_rooms'))[0].room.blocked, true);
+  for (const role of ['anon', 'authenticated']) {
+    await db.exec('set role ' + role);
+    assert.deepEqual(await query('select notices from public.notice_boards'), [{ notices: [{ title: 'Live' }] }]);
+    assert.deepEqual(await query('select route_id from public.gbis_route_shapes'), [{ route_id: '1' }]);
+    await denied('select * from public.feedback_rooms');
+    await denied('update public.feedback_rooms set room = room');
+    await denied('select revision from public.notice_boards');
+    await denied('delete from public.notice_boards');
+    await denied('update public.gbis_route_shapes set expires_at = now()');
+  }
 });

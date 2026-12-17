@@ -1,11 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
 import { requireValue } from './supabaseValidation.js';
-
-async function checked(request) {
-  const { data, error } = await request;
-  if (error) throw error;
-  return data;
-}
+import { checked, createServerClient, serviceKey } from './supabaseClient.js';
 const sessionData = ({ user, session }) => ({
   id: user.id, email: user.email, accessToken: session.access_token,
   refreshToken: session.refresh_token, expiresAt: session.expires_at,
@@ -31,22 +25,10 @@ function database(client, adminMode) {
   };
 }
 export function createSupabaseStore() {
-  const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key, SUPABASE_SERVICE_ROLE_KEY: secret } = process.env;
+  const { SUPABASE_URL: url, SUPABASE_ANON_KEY: key } = process.env;
+  const secret = serviceKey(process.env);
   requireValue(url && key && secret, '계정 서비스 설정을 확인하세요.', 503);
-  const client = (apiKey, token) => createClient(url, apiKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: {
-      ...(token && { headers: { Authorization: 'Bearer ' + token } }),
-      // Some SDK transports still copy the API key into Bearer as a fallback.
-      // Preserve user JWTs and legacy keys, but never present an opaque key as a JWT.
-      async fetch(input, init) {
-        const headers = new Headers(init?.headers);
-        if (/^sb_(publishable|secret)_/.test(apiKey) && headers.get('authorization') === 'Bearer ' + apiKey)
-          headers.delete('authorization');
-        return fetch(input, { ...init, headers });
-      },
-    },
-  });
+  const client = (apiKey, token) => createServerClient(url, apiKey, token);
   const admin = client(secret);
   const auth = client(key).auth;
   return {

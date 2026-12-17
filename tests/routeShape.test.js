@@ -3,6 +3,8 @@ import { mkdtemp, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { mockPersistence } from './helpers/supabasePersistence.js';
+import { createServerClient } from '../netlify/functions/_lib/supabaseClient.js';
 import { createRouteShapeLookup, executeGbisRouteShape } from '../netlify/functions/gbis-route-shape.js';
 
 const routeId = '204000079';
@@ -26,12 +28,12 @@ const xml = () => new Response(`<?xml version="1.0" encoding="UTF-8"?>
   ${rows.map(({ lineSeq, x, y }) => `<busRouteLineList><lineSeq>${lineSeq}</lineSeq><x>${x}</x><y>${y}</y></busRouteLineList>`).join('')}
   </msgBody></response>`);
 
-function blobStore() {
+function memoryStore() {
   const entries = new Map();
   return {
     entries,
     async get(key) { return entries.get(key) ?? null; },
-    async setJSON(key, data) { entries.set(key, data); },
+    async set(key, data) { entries.set(key, data); },
   };
 }
 
@@ -54,12 +56,12 @@ test('route shape validates method and ID and allows the Capacitor origin', asyn
   assert.equal((await invoke(deps, '../invalid')).statusCode, 400);
 });
 
-test('real XML/JSON shapes sort, filter, deduplicate requests and survive a cold process through Blobs', async () => {
+test('real XML/JSON shapes sort, filter, deduplicate requests and survive a cold process through Supabase', async () => {
   for (const [responseFactory, id] of [[json, routeId], [xml, '204000033']]) {
-    const store = blobStore();
+    const db = mockPersistence();
     let upstreamCalls = 0;
     const fixture = {
-      store,
+      supabase: db.client(),
       lookup: createRouteShapeLookup(),
       now: () => 1_000_000,
       async fetchImpl(url) {
@@ -79,7 +81,7 @@ test('real XML/JSON shapes sort, filter, deduplicate requests and survive a cold
       assert.deepEqual(dataOf(response), { routeId: id, coordinates, geometrySource: 'gbis_road', expiresAt: 1_000_000 + TTL_MS });
       assert.equal(response.body.includes('test-only'), false);
     }
-    assert.equal(store.entries.size, 1);
+    assert.equal(db.rows('gbis_route_shapes').size, 1);
     assert.equal(dataOf(await invoke(fixture, id)).geometrySource, 'cache');
     assert.equal(dataOf(await invoke({ ...fixture, lookup: createRouteShapeLookup() }, id)).geometrySource, 'cache');
     assert.equal(upstreamCalls, 1);
@@ -89,16 +91,17 @@ test('real XML/JSON shapes sort, filter, deduplicate requests and survive a cold
   }
 });
 
-test('local cache survives a cold lookup when Blob reads and writes fail', async (t) => {
+test('local cache survives a cold lookup when the Supabase table has not been installed', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'bundang-route-shape-test-'));
   t.after(async () => {
     await unlink(join(directory, `v1-${routeId}.json`)).catch(() => {});
     await rmdir(directory);
   });
-  const unavailable = async () => { throw new Error('Blob storage unavailable'); };
+  const supabase = createServerClient('https://supabase.invalid', 'sb_secret_mock', undefined, async () =>
+    Response.json({ code: 'PGRST205', message: 'Missing table' }, { status: 404 }));
   const fixture = {
     directory,
-    store: { get: unavailable, setJSON: unavailable },
+    env: {}, supabase,
     lookup: createRouteShapeLookup(),
     fetchImpl: async () => json(),
   };
@@ -112,7 +115,7 @@ test('gateway quota returns a safe fallback and pauses uncached requests while c
   let time = 1_000_000;
   let upstreamCalls = 0;
   const fixture = {
-    store: blobStore(), lookup: createRouteShapeLookup(), now: () => time,
+    store: memoryStore(), lookup: createRouteShapeLookup(), now: () => time,
     async fetchImpl() {
       upstreamCalls++;
       if (upstreamCalls !== 2) return json();
@@ -136,7 +139,7 @@ test('gateway quota returns a safe fallback and pauses uncached requests while c
 test('HTTP errors and unusable shapes fall back without persisting a fabricated geometry', async () => {
   for (const responseFactory of [() => new Response(null, { status: 503 }), () => json([rows[0], rows[0]])]) {
     let upstreamCalls = 0;
-    const store = blobStore();
+    const store = memoryStore();
     const fixture = {
       lookup: createRouteShapeLookup(), store,
       async fetchImpl() { upstreamCalls++; return responseFactory(); },

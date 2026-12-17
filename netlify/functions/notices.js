@@ -44,7 +44,7 @@ async function notices(event, deps = {}) {
     };
   }
   try {
-    const items = await noticesStore(event, deps, change);
+    const items = await noticesStore(deps, change);
     items.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     return okEnvelope({ notices: items });
   } catch (e) {

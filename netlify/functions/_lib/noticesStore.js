@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connectBlobLambda, createBlobStore, readOptions } from './blobStore.js';
+import { revisionStore, updateRevision, withPersistence } from './supabasePersistence.js';
 import { DEFAULT_NOTICES } from '../../../src/services/defaultNotices.js';
 
 const name = 'bundang-bus-notices';
@@ -57,23 +57,9 @@ async function local(directory, change) {
   }
 }
 
-export async function noticesStore(event, deps, change) {
-  if (deps.directory) return local(deps.directory, change);
-  const store = deps.store || connectBlobLambda(event, name) ||
-    (process.env.NETLIFY || process.env.NETLIFY_BLOBS_CONTEXT || globalThis.netlifyBlobsContext
-      ? createBlobStore(name) : null);
-  if (!store) return local(join(tmpdir(), name), change);
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const old = await store.getWithMetadata(key, { ...readOptions(store), type: 'json' });
-    if (old && (!old.etag || !Array.isArray(old.data))) throw new Error('Invalid notices revision');
-    const seed = old ? old.data : upgrade((await store.getWithMetadata(legacyKey, { ...readOptions(store), type: 'json' }))?.data);
-    const next = revise(seed, change);
-    if (old && !change) return next;
-    const condition = old ? { onlyIfMatch: old.etag } : { onlyIfNew: true };
-    const result = await store.setJSON(key, next, condition);
-    if (result?.modified === true) return next;
-    if (result?.modified !== false) throw new Error('Unconfirmed notices write');
-    await delay(Math.min(100, (attempt + 1) * 10));
-  }
-  throw new Error('Notices contention');
+export function noticesStore(deps, change) {
+  const save = store => updateRevision(store, 'main', change, { seed: structuredClone(DEFAULT_NOTICES) });
+  if (deps.store) return save(deps.store);
+  return withPersistence(deps, client => save(revisionStore(client, 'notice_boards', 'id', 'notices')),
+    () => local(deps.directory ?? join(tmpdir(), name), change));
 }

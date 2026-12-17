@@ -62,8 +62,8 @@ export function createRouteShapeLookup() {
 
     if (inFlight.has(routeId)) return inFlight.get(routeId);
     const load = async () => {
-      const store = openRouteShapeStore(event, deps, routeId);
-      const saved = await store.get();
+      const store = openRouteShapeStore(deps, routeId);
+      const saved = await store.get(now());
       if (saved?.expiresAt > now() && saved.expiresAt <= now() + SHAPE_TTL_MS &&
           Number.isFinite(saved.expiresAt) && isRouteShape(saved.coordinates)) {
         remember(shapes, routeId, saved);

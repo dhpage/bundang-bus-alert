@@ -1,3 +1,5 @@
+import { RESTRICTED_NOTICE, transitRestriction, isSupportedRoute, isBlockedRoute } from '../../src/services/transitPolicy.js';
+import { loadSupportedRouteBundle } from './_lib/seongnamCarriers.js';
 import { withCors } from './_lib/cors.js';
 import {
   DEFAULT_CACHE_TTL_MS,
@@ -10,19 +12,18 @@ import {
 } from './_lib/gbisClient.js';
 import {
   cleanStr,
-  getRouteMetadataBundle,
   mapRouteType,
   normalizeRoutePolyline,
   normalizeRouteSearchList,
   shouldExcludeNonStopStation,
 } from './_lib/normalizers.js';
-import { filterEligibleSeongnamRoutes } from './_lib/seongnamCarriers.js';
+import { supportedRoutes } from '../../src/services/transitCatalog.js';
 
 const MAX_SEARCH_CANDIDATES = 25;
 
 /**
  * Core handler logic for /api/gbis-route (supports DI for unit testing).
- * - ?keyword=<query> -> mode: "search" (filtered to 17 Seongnam carriers + Seongnam stops)
+ * - ?keyword=<query> -> mode: "search" (verified carriers or city-licensed routes)
  * - ?routeId=<id>    -> mode: "detail"
  */
 async function executeGbisRouteCore(event, deps = {}) {
@@ -40,6 +41,12 @@ async function executeGbisRouteCore(event, deps = {}) {
   const routeId = cleanStr(query.routeId);
   const keyword = cleanStr(query.keyword);
 
+  const restriction = transitRestriction(query);
+  // Airport / other-region IDs stop here before any GBIS call.
+  if (restriction || (routeId && isBlockedRoute({ routeId }))) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', restriction || RESTRICTED_NOTICE, false));
+  }
+
   if (!routeId && !keyword) {
     return jsonResponse(
       400,
@@ -54,17 +61,16 @@ async function executeGbisRouteCore(event, deps = {}) {
 
   try {
     if (routeId) {
-      const [bundle, lineRes] = await Promise.all([
-        getRouteMetadataBundle(routeId, deps),
-        fetchGbisOperation({
+      const bundle = await loadSupportedRouteBundle(routeId, deps);
+      if (!bundle) return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', RESTRICTED_NOTICE, false));
+      const lineRes = await fetchGbisOperation({
           servicePath: 'busrouteservice/v2',
           operation: 'getBusRouteLineListv2',
           params: { routeId },
           listKey: 'busRouteLineList',
           cacheTtlMs: DEFAULT_CACHE_TTL_MS,
           ...deps,
-        }).catch(() => ({ empty: true, items: [] })),
-      ]);
+      }).catch(() => ({ empty: true, items: [] }));
 
       const allStations = bundle?.stations ?? [];
       const stations =
@@ -75,7 +81,7 @@ async function executeGbisRouteCore(event, deps = {}) {
       const firstStation = stations[0] ?? allStations[0] ?? null;
       const lastStation =
         stations[stations.length - 1] ?? allStations[allStations.length - 1] ?? null;
-      const fallbackRouteName = cleanStr(query.routeName) || routeId;
+      const fallbackRouteName = supportedRoutes.get(routeId)?.routeName || routeId;
       const fallbackType = mapRouteType(
         query.routeTypeCd,
         query.routeTypeName,
@@ -87,7 +93,7 @@ async function executeGbisRouteCore(event, deps = {}) {
         routeName: fallbackRouteName,
         routeType: fallbackType.routeType,
         routeTypeLabel: fallbackType.routeTypeLabel,
-        regionName: cleanStr(firstStation?.regionName) || '성남',
+        regionName: cleanStr(firstStation?.regionName),
         startStationId: cleanStr(firstStation?.stationId),
         startStationName: cleanStr(firstStation?.stationName),
         endStationId: cleanStr(lastStation?.stationId),
@@ -98,7 +104,7 @@ async function executeGbisRouteCore(event, deps = {}) {
         downLastTime: '',
         peekAlloc: null,
         nPeekAlloc: null,
-        companyName: '',
+        companyName: supportedRoutes.get(routeId)?.companyName || '',
       };
 
       return jsonResponse(
@@ -137,19 +143,8 @@ async function executeGbisRouteCore(event, deps = {}) {
       );
     }
 
-    const normalizedCandidates = normalizeRouteSearchList(searchRes.items, keyword).slice(
-      0,
-      MAX_SEARCH_CANDIDATES
-    );
-
-    const eligibleEntries = await filterEligibleSeongnamRoutes(normalizedCandidates, deps, {
-      concurrency: 5,
-    });
-
-    const routes = eligibleEntries.map((entry) => ({
-      ...entry.candidate,
-      companyName: entry.companyName || entry.routeBundle?.routeInfo?.companyName || '',
-    }));
+    const routes = normalizeRouteSearchList(searchRes.items, keyword)
+      .filter(isSupportedRoute).slice(0, MAX_SEARCH_CANDIDATES);
 
     return jsonResponse(
       200,

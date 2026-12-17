@@ -3,12 +3,13 @@ import { LEDGER_KEY } from '../src/engine/fareLedger.js';
 
 export async function checkLedger49(page) {
   const board = { stationId: '206990001', stationName: '가계부 출발', position: { lat: 37.36, lng: 127.12 },
-    directionLabel: '판교역 방면 · 서현역 방면', mobileNo: '07991' };
-  const opposite = { ...board, stationId: '206990002', directionLabel: '정자역 방면', mobileNo: '07992' };
+    directionLabel: '판교역 방향 · 서현역 방향', mobileNo: '07991' };
+  const opposite = { ...board, stationId: '206990002', directionLabel: '정자역 방향', mobileNo: '07992' };
   const alight = { stationId: '206990003', stationName: '가계부 도착', position: { lat: 37.45, lng: 127.12 },
-    directionLabel: '분당구청 방면', mobileNo: '07993' };
+    directionLabel: '분당구청 방향', mobileNo: '07993' };
   const coordinates = [[127.12, 37.35], [127.12, 37.36], [127.16, 37.36],
     [127.16, 37.45], [127.12, 37.45], [127.12, 37.46]];
+  const routeIds = { '749': '204000018', '750': '204000083' };
   const shapeRequests = new Map(['749', '750'].map(number => [number, {
     started: Promise.withResolvers(), response: Promise.withResolvers(),
   }]));
@@ -17,15 +18,15 @@ export async function checkLedger49(page) {
     const { pathname, searchParams } = new URL(request.request().url());
     const keyword = searchParams.get('keyword');
     const routeId = searchParams.get('routeId');
-    const number = routeId?.slice(-3);
+    const number = Object.keys(routeIds).find(key => routeIds[key] === routeId);
     const send = data => request.fulfill({ json: { ok: true, fetchedAt: new Date().toISOString(), data } });
     if (pathname.endsWith('/gbis-station') && ['가계부 출발', '가계부 도착'].includes(keyword)) {
       assert.equal(searchParams.get('directions'), 'results');
       return send({ stations: keyword === '가계부 출발' ? [opposite, board] : [alight] });
     }
     if (pathname.endsWith('/gbis-route')) {
-      if (shapeRequests.has(keyword)) return send({ routes: [{ routeId: `999000${keyword}`, routeName: keyword }] });
-      if (routeId === `999000${number}` && shapeRequests.has(number)) {
+      if (shapeRequests.has(keyword)) return send({ routes: [{ routeId: routeIds[keyword], routeName: keyword }] });
+      if (routeId === routeIds[number] && shapeRequests.has(number)) {
         return send({ route: { routeId, routeName: number }, stations: [
           { ...board, stationSeq: 2 },
           { stationId: '206990004', stationName: '가계부 경유', stationSeq: 3, position: { lat: 37.45, lng: 127.16 } },
@@ -33,7 +34,7 @@ export async function checkLedger49(page) {
         ] });
       }
     }
-    if (pathname.endsWith('/gbis-route-shape') && routeId === `999000${number}` && shapeRequests.has(number)) {
+    if (pathname.endsWith('/gbis-route-shape') && routeId === routeIds[number] && shapeRequests.has(number)) {
       const { started, response } = shapeRequests.get(number);
       started.resolve();
       await response.promise;
@@ -61,11 +62,11 @@ export async function checkLedger49(page) {
     await field('승차 정류장').fill('가계부 출발');
     await field('승차 정류장').press('Enter');
     const boardResults = ledger.getByRole('region', { name: '승차 정류장 검색 결과' });
-    await boardResults.getByRole('button', { name: /가계부 출발 판교역 방면 · 07991/ }).click();
+    await boardResults.getByRole('button', { name: /가계부 출발 판교역 방향 · 07991/ }).click();
     await field('하차 정류장').fill('가계부 도착');
     await field('하차 정류장').press('Enter');
     await ledger.getByRole('region', { name: '하차 정류장 검색 결과' })
-      .getByRole('button', { name: /분당구청 방면 · 07993/ }).click();
+      .getByRole('button', { name: /분당구청 방향 · 07993/ }).click();
     await text('추정 약 12.5km').waitFor();
     assert.equal(await field('이동 거리(km)').inputValue(), '12.5');
     await preview('예상 요금 1,750원');
@@ -77,7 +78,7 @@ export async function checkLedger49(page) {
     await text('도로 기준 약 17.1km', row('749')).waitFor();
     await text('1,850원', row('749')).waitFor();
     assert.deepEqual((await stored('749')).boardStation, {
-      id: board.stationId, name: board.stationName, ...board.position, direction: '판교역 방면', mobileNo: '07991',
+      id: board.stationId, name: board.stationName, ...board.position, direction: '판교역 방향', mobileNo: '07991',
     });
     assert.deepEqual((await stored('749')).alightStation, {
       id: alight.stationId, name: alight.stationName, ...alight.position, direction: alight.directionLabel, mobileNo: '07993',
@@ -89,7 +90,7 @@ export async function checkLedger49(page) {
     await shapeRequests.get('750').started.promise;
     await field('이동 거리(km)').fill('14.0');
     await preview('예상 요금 1,750원');
-    const shapeResponse = page.waitForResponse(res => res.url().includes('gbis-route-shape?routeId=999000750'));
+    const shapeResponse = page.waitForResponse(res => res.url().includes('gbis-route-shape?routeId=' + routeIds['750']));
     shapeRequests.get('750').response.resolve();
     await shapeResponse;
     await button('저장').click();
@@ -101,7 +102,7 @@ export async function checkLedger49(page) {
     await field('노선번호').clear();
     await button('하차 정류장 검색').click();
     await ledger.getByRole('region', { name: '하차 정류장 검색 결과' })
-      .getByRole('button', { name: /분당구청 방면 · 07993/ }).click();
+      .getByRole('button', { name: /분당구청 방향 · 07993/ }).click();
     await text('추정 약 12.5km').waitFor();
     assert.equal(await field('이동 거리(km)').inputValue(), '12.5');
     await button('저장').click();

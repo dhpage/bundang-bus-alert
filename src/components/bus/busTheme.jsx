@@ -1,12 +1,11 @@
-import { Sparkles } from 'lucide-react';
-import { sanitizeDirectionText } from '../../services/directionLabels.js';
+import { sanitizeDirectionText, formatDirectionLabel } from '../../services/directionLabels.js';
 
 /**
  * Unified version labels & color palette per routeType across all UI components.
  */
-export const APP_VERSION_LABEL = 'v4.10';
+export const APP_VERSION_LABEL = 'v5.0';
 
-export function formatVersionLabel(rawVersion = '4.10.0-beta.1') {
+export function formatVersionLabel(rawVersion = '5.0.0') {
   if (!rawVersion) return APP_VERSION_LABEL;
   const trimmed = String(rawVersion).trim();
   if (trimmed.startsWith('v')) return trimmed.split('.')[0] + (trimmed.includes('.') && trimmed.split('.').length > 1 ? '.' + trimmed.split('.')[1] : '');
@@ -50,14 +49,6 @@ export const BUS_TYPE_THEMES = {
     dotClass: 'bg-red-600',
     pillClass: 'bg-red-50 text-red-700 border-red-200',
   },
-  AIRPORT: {
-    routeType: 'AIRPORT',
-    shortLabel: '공항',
-    fullLabel: '공항버스',
-    badgeClass: 'bg-amber-900 text-white border border-amber-950',
-    dotClass: 'bg-amber-900',
-    pillClass: 'bg-amber-50 text-amber-900 border-amber-300',
-  },
   NIGHT: {
     routeType: 'NIGHT',
     shortLabel: '심야',
@@ -87,30 +78,6 @@ export function sanitizeDirectionLabel(value) {
 
 export function formatStationDirection(station, fallback = '도착정보') {
   if (!station) return fallback;
-  const next = sanitizeDirectionLabel(station.nextStationName)
-    .replace(/\s*방면\s*$/, '')
-    .trim();
-  if (next) return `다음 정류장: ${next}`;
-  const dir =
-    sanitizeDirectionLabel(station.directionLabel) ||
-    sanitizeDirectionLabel(station.directionText);
-  if (dir) return dir.endsWith('방면') ? dir : `${dir} 방면`;
-  return fallback;
-}
-
-export function BetaBadge({ className = '', size = 'sm' }) {
-  const sizeCls =
-    size === 'xs'
-      ? 'px-1.5 py-0.5 text-[10px]'
-      : 'px-2.5 py-0.5 text-[11px]';
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full font-bold tracking-tight bg-gradient-to-r from-emerald-200 via-teal-200 to-cyan-200 text-slate-950 border border-emerald-300/80 shadow-xs ${sizeCls} ${className}`}
-      title="분당 버스 알리미 v4.10 Beta"
-    >
-      <Sparkles className="w-3 h-3 text-emerald-900 shrink-0" aria-hidden="true" />
-      <span>v4.10 Beta</span>
-    </span>
-  );
+  return formatDirectionLabel(station.nextStationName) || formatDirectionLabel(station.directionLabel) ||
+    formatDirectionLabel(station.directionText) || fallback;
 }

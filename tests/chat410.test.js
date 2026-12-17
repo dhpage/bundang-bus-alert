@@ -1,3 +1,4 @@
+import { parseTransitCard, transitCards } from '../src/engine/transitCard.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -157,6 +158,18 @@ test('PGlite v4.10 스키마 재적용, 방별 RLS, 저장된 암호문, 강퇴�
   const { keys: cKeys } = await call(c, { action: 'messages', room_id: group.id });
   assert.ok(cKeys.length && cKeys.every(key => key.user_id === c.id));
   const cVersionOne = await unwrapRoomKey(cKeys.find(key => key.key_version === 1).encrypted_room_key, c.privateKey);
+  const cards = transitCards({ routeName: '380', companyName: '성남시내버스', startStationName: '검증용시점', endStationName: '검증용종점' },
+    { stationName: '검증정류장', directionLabel: '검증방면' });
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    const payload = JSON.stringify(card);
+    const cipher = await encryptMessage(group.key, payload, 1, group.id, a.id);
+    await call(a, { action: 'send', room_id: group.id, ...cipher });
+    const { rows: [record] } = await db.query('select * from public.chat_messages where ciphertext=$1', [cipher.ciphertext]);
+    assert.equal(record.ciphertext, cipher.ciphertext);
+    assert.doesNotMatch(JSON.stringify(record), /bundang\.transit|검증정류장|검증용시점/);
+    assert.deepEqual(parseTransitCard(await decryptMessage(cVersionOne, record, group.id, a.id)), card);
+  }
   await call(a, { action: 'role', room_id: group.id, user_id: b.id, role: 'vice_owner' });
   const { rooms } = await call(a, { action: 'rooms' });
   const roles = Object.fromEntries(rooms.find(room => room.id === group.id).members.map(member => [member.user_id, member.role]));

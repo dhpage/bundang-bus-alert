@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { point } from '../../engine/mobilityTracker.js';
-import { searchResultDirection } from '../../services/directionLabels.js';
+import { AIRPORT_NOTICE, isAirportQuery } from '../../services/transitPolicy.js';
+import { formatDirectionLabel, searchResultDirection } from '../../services/directionLabels.js';
 import { searchStations } from '../../services/gbisApi.js';
 
 export function StationPickerInput({ label, value, station, onChange, inputClass, buttonClass }) {
@@ -17,6 +18,7 @@ export function StationPickerInput({ label, value, station, onChange, inputClass
     const query = value.trim();
     if (!query) return;
     request.current?.abort();
+    if (isAirportQuery(query)) { setSearch({ notice: AIRPORT_NOTICE }); return; }
     const controller = new AbortController();
     request.current = controller;
     setSearch({ loading: true });
@@ -50,7 +52,7 @@ export function StationPickerInput({ label, value, station, onChange, inputClass
           disabled={!value.trim() || search?.loading} onClick={findStops}>검색</button>
       </div>
       {station && <p className="mt-1 text-xs text-[var(--text-muted)]">
-        {[station.direction, station.mobileNo].filter(Boolean).join(' · ')}
+        {[formatDirectionLabel(station.direction), station.mobileNo].filter(Boolean).join(' · ')}
       </p>}
       {search && (
         <section aria-label={`${label} 검색 결과`} className="mt-1 rounded-lg border border-[var(--border-color)]">
@@ -69,14 +71,14 @@ export function StationPickerInput({ label, value, station, onChange, inputClass
                     }}>
                     <span className="block font-semibold">{stop.stationName}</span>
                     <span className="block text-xs text-[var(--text-muted)]">
-                      {direction || '방면 정보 미확인'}{stop.mobileNo ? ` · ${stop.mobileNo}` : ''}
+                      {direction || '방향 정보 미확인'}{stop.mobileNo ? ` · ${stop.mobileNo}` : ''}
                     </span>
                   </button>
                 </li>;
               })}
             </ul>
           ) : <p role="status" className="p-2 text-xs text-[var(--text-muted)]">
-            {search.loading ? '정류장 검색 중…' : search.failed ? '검색에 실패했습니다. 직접 입력할 수 있습니다.' : '검색 결과가 없습니다. 직접 입력할 수 있습니다.'}
+            {search.notice || (search.loading ? '정류장 검색 중…' : search.failed ? '검색에 실패했습니다. 직접 입력할 수 있습니다.' : '검색 결과가 없습니다. 직접 입력할 수 있습니다.')}
           </p>}
         </section>
       )}

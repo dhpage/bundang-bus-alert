@@ -10,13 +10,12 @@ import {
 } from 'lucide-react';
 import { SEONGNAM_CARRIERS } from '../../services/index.js';
 import { getArrivalWatchKey } from '../../engine/notification.js';
-import { BUS_TYPE_THEMES, BetaBadge, getBusTypeTheme } from './busTheme.jsx';
+import { BUS_TYPE_THEMES, APP_VERSION_LABEL, getBusTypeTheme } from './busTheme.jsx';
 
 const LEGEND_ITEMS = [
   BUS_TYPE_THEMES.VILLAGE,
   BUS_TYPE_THEMES.REGULAR,
   BUS_TYPE_THEMES.WIDE,
-  BUS_TYPE_THEMES.AIRPORT,
 ];
 
 export function IdleMenuPanel({
@@ -33,7 +32,7 @@ export function IdleMenuPanel({
 
   return (
     <section
-      aria-label="분당 버스 알리미 Beta 대기 메뉴"
+      aria-label="분당 버스 알리미 대기 메뉴"
       className={`space-y-3 ${className}`}
     >
       {typeof renderSearchBar === 'function' ? renderSearchBar() : null}
@@ -49,7 +48,7 @@ export function IdleMenuPanel({
               <h2 className="text-sm font-bold text-slate-900">
                 정류소 · 노선을 선택해 시작하세요
               </h2>
-              <BetaBadge size="xs" />
+              <span className="text-xs font-bold text-emerald-700">{APP_VERSION_LABEL}</span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               지도에서 버스 정류장을 클릭하면 정차 노선과 도착 예정 시간이 표시됩니다
@@ -87,7 +86,7 @@ export function IdleMenuPanel({
           </p>
         </div>
 
-        {/* 지원 17개 성남시 소속 운수사 배지 목록 (접기/펼치기) */}
+        {/* 지원 운수사 배지 목록 (접기/펼치기) */}
         <div className="border-t border-slate-100 pt-3">
           <button
             type="button"
@@ -97,7 +96,7 @@ export function IdleMenuPanel({
           >
             <span className="inline-flex items-center gap-1.5">
               <Building2 className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              <span>지원 성남시 소속 운수사 ({SEONGNAM_CARRIERS.length}곳)</span>
+              <span>지원 운수사 ({SEONGNAM_CARRIERS.length}곳)</span>
             </span>
             <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
               <span>{carriersExpanded ? '접기' : '펼쳐보기'}</span>

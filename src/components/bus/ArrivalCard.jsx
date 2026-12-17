@@ -17,9 +17,10 @@ import {
   estimateTimetableDispatch,
   evaluateCrowdingScore,
 } from '../../engine/index.js';
-import { getBusTypeTheme, sanitizeDirectionLabel } from './busTheme.jsx';
+import { formatDirectionLabel } from '../../services/directionLabels.js';
+import { getBusTypeTheme } from './busTheme.jsx';
 
-const SEATED_ROUTE_TYPES = new Set(['WIDE', 'EXPRESS', 'AIRPORT']);
+const SEATED_ROUTE_TYPES = new Set(['WIDE', 'EXPRESS']);
 
 const CROWDING_BADGE_STYLES = {
   LOW: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -273,18 +274,9 @@ export function ArrivalCard({
   const primaryCrowding = hasFirstBus ? firstCrowding : secondCrowding;
   const isWatching = Boolean(watchEntry && !watchEntry.completed);
   const isLinked = arrival?.isLinkedArrival === true || Boolean(arrival?.linkedStation);
-  const headingDirection = sanitizeDirectionLabel(arrival.directionText);
-  const nextStop = sanitizeDirectionLabel(arrival.nextStationName).replace(/\s*방면\s*$/, '').trim();
-  const representativeDirection = sanitizeDirectionLabel(arrival.directionLabel);
-  const directionKey = (value) => value.replace(/\s*방면\s*$/, '').replace(/\s+/g, '');
-  const extraDirections = [];
-  if (nextStop && directionKey(nextStop) !== directionKey(headingDirection)) {
-    extraDirections.push(`다음 정류장: ${nextStop}`);
-  }
-  if (representativeDirection && directionKey(representativeDirection) !== directionKey(headingDirection) &&
-      directionKey(representativeDirection) !== directionKey(nextStop)) {
-    extraDirections.push(representativeDirection.endsWith('방면') ? representativeDirection : `${representativeDirection} 방면`);
-  }
+  const headingDirection = formatDirectionLabel(arrival.directionText);
+  const extraDirections = [...new Set([arrival.nextStationName, arrival.directionLabel]
+    .map(formatDirectionLabel).filter(label => label && label !== headingDirection))];
 
   const timetableSourceMeta = getTimetableSourceMeta(timetable, arrival.schedule);
   const isTemporaryDelay =

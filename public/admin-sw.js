@@ -1,7 +1,7 @@
 // Vite injects the version and hashed build assets in production.
 const CACHE_PREFIX = 'bundang-bus-admin-';
-const CACHE_NAME = CACHE_PREFIX + (typeof BUILD_REVISION === 'undefined' ? 'unversioned' : BUILD_REVISION);
-const STATIC_ASSETS = ['/admin', '/admin.html', '/admin-manifest.webmanifest', '/icons/admin-icon.svg', '/icons/admin-icon-192.png', '/icons/admin-icon-512.png',
+const CACHE_NAME = CACHE_PREFIX + '5.0.0-' + (typeof BUILD_REVISION === 'undefined' ? 'unversioned' : BUILD_REVISION);
+const STATIC_ASSETS = ['/admin', '/admin.html', '/admin-manifest.json', '/admin-manifest.webmanifest', '/icons/admin-icon.svg', '/icons/admin-icon-192.png', '/icons/admin-icon-512.png',
   ...(typeof BUILD_ASSETS === 'undefined' ? [] : BUILD_ASSETS)];
 
 self.addEventListener('install', (event) => {

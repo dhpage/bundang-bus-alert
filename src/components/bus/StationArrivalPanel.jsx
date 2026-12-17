@@ -1,3 +1,4 @@
+import { isBlockedRoute, isAirportStation } from '../../services/transitPolicy.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getValidRawEtaSec } from '../../engine/eta.js';
 import { getArrivalWatchKey } from '../../engine/notification.js';
@@ -138,7 +139,7 @@ export function StationArrivalPanel({
   const dotCls = STATUS_DOT_CLASSES[statusMeta.badgeTone] || STATUS_DOT_CLASSES.slate;
 
   const sortedArrivals = useMemo(() => {
-    let list = Array.isArray(arrivals) ? arrivals : [];
+    let list = Array.isArray(arrivals) ? arrivals.filter(a => !isBlockedRoute(a) && !isAirportStation(a)) : [];
     const isSelectedOrigin = selectedStation?.isOrigin === true || selectedStation?.schedule?.isOrigin === true;
     const selectedSeq = selectedStation?.stationSeq;
     if (viewMode === 'ROUTE' && isSelectedOrigin && selectedRoute?.routeId &&

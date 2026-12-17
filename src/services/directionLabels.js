@@ -10,11 +10,14 @@ export function isInvalidDirectionOrStopName(value) {
 function sanitizeCandidate(value) {
   const raw = String(value ?? '').trim();
   if (!raw) return '';
-  const base = raw.replace(/\s*방면\s*$/, '').trim();
+  const base = raw
+    .replace(/^(?:다음\s*(?:정류[장소])?\s*[:：]\s*)+/u, '')
+    .replace(/(?:\s*(?:방면|방향))+\s*$/u, '')
+    .trim();
   if (!base || INVALID_DIRECTION_PATTERN.test(raw) || INVALID_DIRECTION_PATTERN.test(base)) {
     return '';
   }
-  return raw;
+  return base;
 }
 
 /**
@@ -31,13 +34,11 @@ export function sanitizeDirectionText(value) {
   return sanitizeCandidate(value);
 }
 
-/**
- * Normalizes a direction label and appends ' 방면' when absent as a direction suffix.
- */
 export function formatDirectionLabel(value) {
   const clean = sanitizeDirectionText(value);
   if (!clean) return '';
-  return /방면(?:\s|\)|$)/.test(clean) ? clean : `${clean} 방면`;
+  const text = clean.replace(/(?:\s*(?:방면|방향))+(?=\s*\))/g, ' 방향');
+  return /방향\)$/.test(text) ? text : text + ' 방향';
 }
 
 /**
@@ -55,15 +56,14 @@ export function pickSanitized(candidates = [], sanitizer = sanitizeDirectionText
 export function representativeDirectionLabel(names = []) {
   const counts = new Map();
   for (const value of names) {
-    const clean = sanitizeDirectionText(value);
-    const name = clean.replace(/\s*방면\s*$/, '').trim();
+    const name = sanitizeDirectionText(value);
     if (!name) continue;
     counts.set(name, (counts.get(name) || 0) + 1);
   }
   const ranked = [...counts].sort(([a, countA], [b, countB]) =>
     countB - countA || a.localeCompare(b, 'ko'));
   if (!ranked.length) return '';
-  return `${ranked[0][0]} 방면`;
+  return formatDirectionLabel(ranked[0][0]);
 }
 
 // Each route is an ordered, verified list of actual route stops. Geometry
@@ -94,7 +94,7 @@ export function representativeDirectionFromRoutes(routes = [], stationId) {
       const turn = before === null ? null : ((after - before + 540) % 360) - 180, abs = Math.abs(turn ?? 0);
       const rank = turn === null ? 4 : abs <= 45 ? 0 : abs >= 135 ? 3 : turn > 0 ? 1 : 2;
       const deviation = turn === null ? 0 : rank === 0 ? abs : rank === 3 ? 180 - abs : Math.abs(abs - 90);
-      const name = sanitizeNextStationName(next.stationName).replace(/\s*방면\s*$/, '');
+      const name = sanitizeNextStationName(next.stationName);
       const key = String(next.stationId || name);
       const group = groups.get(key) || { name, rank, deviation, count: 0 };
       group.count++;

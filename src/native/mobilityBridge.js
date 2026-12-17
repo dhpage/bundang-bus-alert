@@ -39,6 +39,7 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
     return { location, notifications: notification };
   }
   async function requestPermissions() {
+    let location;
     if (native()) {
       try { await geolocation.requestPermissions(); } catch { /* report current status */ }
       try { await notifications.requestPermissions(); } catch { /* report current status */ }
@@ -50,11 +51,17 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
         try { notificationRequest = Promise.resolve(environment.Notification.requestPermission()).catch(() => {}); } catch { /* report current status */ }
       }
       if (environment.navigator?.geolocation) {
-        await new Promise(resolve => environment.navigator.geolocation.getCurrentPosition(resolve, resolve, { enableHighAccuracy: true, timeout: 10000 }));
+        await new Promise(resolve => environment.navigator.geolocation.getCurrentPosition(
+          () => { location = 'granted'; resolve(); },
+          error => { if (error?.code === 1) location = 'denied'; resolve(); },
+          { enableHighAccuracy: true, timeout: 10000 },
+        ));
       }
       await notificationRequest;
     }
-    return getPermissions();
+    const result = await getPermissions();
+    if (location && result.location === 'prompt') result.location = location;
+    return result;
   }
   function watchMobility(onSample, onError = () => {}) {
     let closed = false, watchId, previous, activity = 'UNKNOWN', activityAt = 0, motionAt = 0, motionStrength = 0, motionCount = 0;
@@ -88,7 +95,9 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
         if (distance > uncertainty) speedKmh = distance / ((timestamp - previous.timestamp) / 1000) * 3.6;
         else if (uncertainty <= 30) speedKmh = 0;
       }
-      previous = { lat, lng, timestamp, accuracy };
+      if (accuracy > 0 && accuracy <= 50 && (!previous || timestamp > previous.timestamp)) {
+        previous = { lat, lng, timestamp, accuracy };
+      }
       let inferred = Date.now() - activityAt < 30000 ? activity : 'UNKNOWN';
       if (inferred === 'UNKNOWN' && speedKmh !== null) {
         if (speedKmh >= 10) inferred = 'IN_VEHICLE';
@@ -121,7 +130,7 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
       }
     };
   }
-  async function notifyMobility({ title, body }) {
+  async function notifyMobility({ title, body, tag }) {
     try {
       if (native()) {
         if ((await notifications.checkPermissions()).display !== 'granted') return false;
@@ -129,7 +138,11 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
         return true;
       }
       if (environment.Notification?.permission !== 'granted') return false;
-      new environment.Notification(title, { body });
+      const options = { body, tag };
+      // Android browsers deliver web notifications through the active service worker.
+      const registration = await environment.navigator?.serviceWorker?.getRegistration?.();
+      if (registration?.showNotification) await registration.showNotification(title, options);
+      else new environment.Notification(title, options);
       return true;
     } catch { return false; }
   }
@@ -138,3 +151,40 @@ export function createMobilityBridge({ capacitor = Capacitor, geolocation = Geol
 
 const bridge = createMobilityBridge();
 export const { isNativePlatform, getPermissions, requestPermissions, watchMobility, notifyMobility } = bridge;
+
+// Create/resume on the start gesture. Neither an autoplay restriction nor a
+// denied notification permission should prevent the other alert channels.
+export function createNavigationChime(environment = globalThis) {
+  let context;
+  try {
+    const Audio = environment.AudioContext || environment.webkitAudioContext;
+    if (Audio) {
+      context = new Audio();
+      context.resume?.().catch(() => {});
+    }
+  } catch { /* Audio unavailable. */ }
+  return {
+    play() {
+      try { environment.navigator?.vibrate?.([200, 100, 200]); } catch { /* Unsupported. */ }
+      if (!context) return;
+      try {
+        const tone = context.createOscillator(), gain = context.createGain();
+        const now = context.currentTime;
+        tone.frequency.setValueAtTime(660, now);
+        tone.frequency.setValueAtTime(880, now + 0.18);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+        tone.connect(gain);
+        gain.connect(context.destination);
+        tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+        tone.start(now);
+        tone.stop(now + 0.5);
+      } catch { /* Visual banner and system notification remain available. */ }
+    },
+    dispose() {
+      try { context?.close().catch(() => {}); } catch { /* Already closed. */ }
+      context = null;
+    },
+  };
+}

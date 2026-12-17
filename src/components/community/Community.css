@@ -44,3 +44,8 @@
 }
 .community .divider { border-top: 1px solid var(--border-color); padding-top: 1rem; }
 .community .body { white-space: pre-wrap; line-height: 1.8; }
+.community :is(.body, .title) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.community .row > * { max-width: 100%; }
+.community button { min-height: 44px; }
+[data-theme="dark"] .community .badge { background: #064e3b; color: #a7f3d0; }
+[data-theme="dark"] .community .danger { background: #491e2b; color: #fecdd3; border-color: #9f1239; }

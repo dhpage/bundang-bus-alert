@@ -1,3 +1,5 @@
+import { RESTRICTED_NOTICE, transitRestriction, isBlockedRoute } from '../../src/services/transitPolicy.js';
+import { loadSupportedRouteBundle } from './_lib/seongnamCarriers.js';
 import { withCors } from './_lib/cors.js';
 import {
   errorEnvelope,
@@ -9,7 +11,6 @@ import {
 } from './_lib/gbisClient.js';
 import {
   cleanStr,
-  getRouteMetadataBundle,
   normalizeBusLocations,
 } from './_lib/normalizers.js';
 
@@ -31,6 +32,12 @@ async function executeGbisLocationCore(event, deps = {}) {
   const query = event?.queryStringParameters || {};
   const routeId = cleanStr(query.routeId);
 
+  const restriction = transitRestriction(query);
+  // Airport / other-region IDs stop here before any GBIS call.
+  if (restriction || (routeId && isBlockedRoute({ routeId }))) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', restriction || RESTRICTED_NOTICE, false));
+  }
+
   if (!routeId) {
     return jsonResponse(
       400,
@@ -39,17 +46,16 @@ async function executeGbisLocationCore(event, deps = {}) {
   }
 
   try {
-    const [locationRes, routeBundle] = await Promise.all([
-      fetchGbisOperation({
+    const routeBundle = await loadSupportedRouteBundle(routeId, deps);
+    if (!routeBundle) return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', RESTRICTED_NOTICE, false));
+    const locationRes = await fetchGbisOperation({
         servicePath: 'buslocationservice/v2',
         operation: 'getBusLocationListv2',
         params: { routeId },
         listKey: 'busLocationList',
         cacheTtlMs: 0,
         ...deps,
-      }),
-      getRouteMetadataBundle(routeId, deps).catch(() => null),
-    ]);
+    });
 
     if (locationRes.empty || locationRes.items.length === 0) {
       return jsonResponse(200, okEnvelope([], fetchedAt));

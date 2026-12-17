@@ -23,7 +23,6 @@ import {
   BUNDANG_CENTER,
   BUNDANG_ZOOM,
   CROWDING_META,
-  INCIDENT_SEVERITY_META,
   MAP_STYLES,
   MINIMAL_FALLBACK_STYLE,
   ROUTE_TYPE_META,
@@ -33,8 +32,6 @@ import {
   STATION_MIN_ZOOM,
   USER_LOCATION_ZOOM,
   checkWebGLSupport,
-  computeDeclutteredBusLayout,
-  busMarkerGeometry,
   getBusKeys,
   extractPlateLast4,
   extractRouteCoordinates,
@@ -44,11 +41,10 @@ import {
   getCrowdingMeta,
   getDataStatusMeta,
   getRouteTypeMeta,
-  getDisplayStationName,
   getStationDisplayLabel,
+  mapPointName,
   getStationLngLat,
   isNonStopStation,
-  isValidLngLat,
   isYatap3DownboundException,
   normalizeUserLocation,
 } from './mapStyles.js';
@@ -63,6 +59,12 @@ import {
 } from './routeOverlay.js';
 import { clearMobilityMarkers, mobilityCoordinate, syncMobilityLayer, syncMobilityMarkers } from './mobilityOverlay.js';
 
+import { observeMapSize, bindMapDismissal } from './mapInteraction.js';
+import { addMapMarker } from './mapMarker.js';
+import { createStationMarkerDom, createUserLocationMarkerDom } from './stationMarkers.js';
+import { useBusMarkers } from './useBusMarkers.js';
+import { getSignalKey, useTrafficMarkers } from './useTrafficMarkers.js';
+import { isAirportStation, isBlockedRoute, isBlockedTrip } from '../../services/transitPolicy.js';
 const ROUTE_SOURCE_ID = 'bundang-route-source';
 const ROUTE_CASING_LAYER_ID = 'bundang-route-casing';
 const ROUTE_LINE_LAYER_ID = 'bundang-route-line';
@@ -132,21 +134,6 @@ function matchesSelectedStation(station, selectedId, selectedSeq) {
   return station?.stationSeq != null && String(station.stationSeq) === String(selectedSeq);
 }
 
-const MARKER_Z_INDEX = {
-  SIGNAL: '5',
-  STATION: '10',
-  STATION_TURN: '15',
-  INCIDENT: '20',
-  STATION_HOVER: '25',
-  USER_LOCATION: '30',
-  STATION_SELECTED: '35',
-  BUS: '40',
-  SIGNAL_SELECTED: '45',
-  BUS_HOVER: '55',
-  SIGNAL_HOVER: '58',
-  BUS_SELECTED: '60',
-};
-
 function getSelectionKey(id, seq) {
   if (id == null) return null;
   return `${String(id)}::${seq == null || seq === '' ? '' : String(seq)}`;
@@ -173,77 +160,6 @@ function getStationMarkerKey(station, index) {
       ? String(station.stationSeq)
       : String(index);
   return `${idPart}-${seqPart}`;
-}
-
-function getSignalKey(signal, index) {
-  if (signal?.signalId) return String(signal.signalId);
-  if (signal?.intersectionId) return String(signal.intersectionId);
-  return `signal-${index}`;
-}
-
-function createBusSvgElement() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '12');
-  svg.setAttribute('height', '12');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.3');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.style.flexShrink = '0';
-
-  const body = document.createElementNS(ns, 'rect');
-  body.setAttribute('x', '4');
-  body.setAttribute('y', '3');
-  body.setAttribute('width', '16');
-  body.setAttribute('height', '15');
-  body.setAttribute('rx', '3');
-  svg.appendChild(body);
-
-  const divider = document.createElementNS(ns, 'path');
-  divider.setAttribute('d', 'M4 11h16');
-  svg.appendChild(divider);
-
-  const legL = document.createElementNS(ns, 'path');
-  legL.setAttribute('d', 'M7 18v2');
-  svg.appendChild(legL);
-
-  const legR = document.createElementNS(ns, 'path');
-  legR.setAttribute('d', 'M17 18v2');
-  svg.appendChild(legR);
-
-  return svg;
-}
-
-function createBearingArrowElement(bearing) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const wrap = document.createElement('span');
-  wrap.style.display = 'inline-flex';
-  wrap.style.alignItems = 'center';
-  wrap.style.justifyContent = 'center';
-  wrap.style.width = '14px';
-  wrap.style.height = '14px';
-  wrap.style.borderRadius = '9999px';
-  wrap.style.backgroundColor = 'rgba(15, 23, 42, 0.22)';
-  wrap.style.flexShrink = '0';
-
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '10');
-  svg.setAttribute('height', '10');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.style.transform = `rotate(${Math.round(bearing)}deg)`;
-
-  const poly = document.createElementNS(ns, 'polygon');
-  poly.setAttribute('points', '8,2 13,13 8,10.5 3,13');
-  poly.setAttribute('fill', 'currentColor');
-  svg.appendChild(poly);
-  wrap.appendChild(svg);
-
-  return wrap;
 }
 
 function createEmptyGeoJson() {
@@ -308,218 +224,8 @@ function createNearbyStationsGeoJson(nearbyStations, lookupMap) {
   };
 }
 
-function createStationMarkerDom(station, routeColor, isSelected, onClick) {
-  const isTurn = station?.turnYn === 'Y';
-
-  const rootEl = document.createElement('button');
-  rootEl.type = 'button';
-  rootEl.style.minWidth = '0';
-  rootEl.style.minHeight = '0';
-  rootEl.style.minInlineSize = '0';
-  rootEl.style.minBlockSize = '0';
-  rootEl.style.width = isTurn ? '24px' : '20px';
-  rootEl.style.height = isTurn ? '24px' : '20px';
-  rootEl.style.padding = '0';
-  rootEl.style.border = 'none';
-  rootEl.style.background = 'transparent';
-  rootEl.style.display = 'flex';
-  rootEl.style.alignItems = 'center';
-  rootEl.style.justifyContent = 'center';
-  rootEl.style.cursor = 'pointer';
-  rootEl.style.outline = 'none';
-  rootEl.style.zIndex = isSelected
-    ? MARKER_Z_INDEX.STATION_SELECTED
-    : isTurn
-      ? MARKER_Z_INDEX.STATION_TURN
-      : MARKER_Z_INDEX.STATION;
-
-  const stationTitle = getDisplayStationName(station);
-  rootEl.title = stationTitle;
-  rootEl.setAttribute('aria-label', `${stationTitle} 선택`);
-  rootEl.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-
-  const innerWrap = document.createElement('span');
-  innerWrap.style.position = 'relative';
-  innerWrap.style.display = 'flex';
-  innerWrap.style.alignItems = 'center';
-  innerWrap.style.justifyContent = 'center';
-  innerWrap.style.width = '100%';
-  innerWrap.style.height = '100%';
-  innerWrap.style.pointerEvents = 'none';
-  rootEl.appendChild(innerWrap);
-
-  const haloEl = document.createElement('span');
-  haloEl.className = 'animate-ping';
-  haloEl.style.position = 'absolute';
-  haloEl.style.width = '24px';
-  haloEl.style.height = '24px';
-  haloEl.style.borderRadius = '9999px';
-  haloEl.style.backgroundColor = routeColor;
-  haloEl.style.opacity = '0.45';
-  haloEl.style.pointerEvents = 'none';
-  haloEl.style.display = isSelected ? 'block' : 'none';
-  innerWrap.appendChild(haloEl);
-
-  const dotEl = document.createElement('span');
-  dotEl.style.display = 'flex';
-  dotEl.style.alignItems = 'center';
-  dotEl.style.justifyContent = 'center';
-  dotEl.style.borderRadius = '9999px';
-  dotEl.style.transition = 'all 140ms ease';
-  dotEl.style.pointerEvents = 'none';
-
-  const innerCenterEl = document.createElement('span');
-  innerCenterEl.style.borderRadius = '9999px';
-  innerCenterEl.style.pointerEvents = 'none';
-  dotEl.appendChild(innerCenterEl);
-  innerWrap.appendChild(dotEl);
-
-  const labelEl = document.createElement('span');
-  labelEl.className = isYatap3DownboundException(station)
-    ? 'bundang-map-station-label bundang-map-exception-label'
-    : 'bundang-map-station-label';
-  labelEl.style.setProperty('--station-route-color', routeColor);
-  labelEl.style.position = 'absolute';
-  labelEl.style.bottom = '24px';
-  labelEl.style.left = '50%';
-  labelEl.style.transform = 'translateX(-50%)';
-  labelEl.style.whiteSpace = 'normal';
-  labelEl.style.width = 'max-content';
-  labelEl.style.maxWidth = '220px';
-  labelEl.style.textAlign = 'center';
-  labelEl.style.pointerEvents = 'none';
-  labelEl.style.borderRadius = '9999px';
-  labelEl.style.padding = '3px 8px';
-  labelEl.style.fontSize = '11px';
-  labelEl.style.fontWeight = '700';
-  labelEl.style.lineHeight = '1.2';
-  labelEl.style.boxShadow = '0 4px 10px rgba(15, 23, 42, 0.25)';
-  labelEl.textContent = getStationDisplayLabel(station);
-  innerWrap.appendChild(labelEl);
-
-  const applyVisualState = (selected, hovered) => {
-    rootEl.style.zIndex = selected
-      ? MARKER_Z_INDEX.STATION_SELECTED
-      : hovered
-        ? MARKER_Z_INDEX.STATION_HOVER
-        : isTurn
-          ? MARKER_Z_INDEX.STATION_TURN
-          : MARKER_Z_INDEX.STATION;
-    rootEl.setAttribute('aria-pressed', selected ? 'true' : 'false');
-    haloEl.style.display = selected ? 'block' : 'none';
-    labelEl.dataset.selected = selected ? 'true' : 'false';
-    labelEl.dataset.turn = isTurn ? 'true' : 'false';
-
-    if (selected) {
-      dotEl.style.width = '18px';
-      dotEl.style.height = '18px';
-      dotEl.style.backgroundColor = '#0f172a';
-      dotEl.style.border = '3px solid #ffffff';
-      dotEl.style.boxShadow = `0 0 0 3px ${routeColor}, 0 4px 10px rgba(15, 23, 42, 0.35)`;
-      dotEl.style.transform = 'scale(1.05)';
-      innerCenterEl.textContent = isTurn ? '회' : '';
-      innerCenterEl.style.width = isTurn ? 'auto' : '5px';
-      innerCenterEl.style.height = isTurn ? 'auto' : '5px';
-      innerCenterEl.style.backgroundColor = isTurn ? 'transparent' : '#ffffff';
-      innerCenterEl.style.color = '#ffffff';
-      innerCenterEl.style.fontSize = '9px';
-      innerCenterEl.style.fontWeight = '800';
-
-      labelEl.style.display = 'inline-block';
-    } else if (isTurn) {
-      dotEl.style.width = '16px';
-      dotEl.style.height = '16px';
-      dotEl.style.backgroundColor = '#eef2ff';
-      dotEl.style.border = '2.5px solid #4f46e5';
-      dotEl.style.boxShadow = '0 2px 6px rgba(79, 70, 229, 0.32)';
-      dotEl.style.transform = hovered ? 'scale(1.18)' : 'scale(1)';
-      innerCenterEl.textContent = '회';
-      innerCenterEl.style.width = 'auto';
-      innerCenterEl.style.height = 'auto';
-      innerCenterEl.style.backgroundColor = 'transparent';
-      innerCenterEl.style.color = '#4338ca';
-      innerCenterEl.style.fontSize = '9px';
-      innerCenterEl.style.fontWeight = '800';
-
-      labelEl.style.display = hovered || isYatap3DownboundException(station) ? 'inline-block' : 'none';
-    } else {
-      dotEl.style.width = '11px';
-      dotEl.style.height = '11px';
-      dotEl.style.backgroundColor = '#ffffff';
-      dotEl.style.border = `2.5px solid ${routeColor}`;
-      dotEl.style.boxShadow = '0 1px 4px rgba(15, 23, 42, 0.28)';
-      dotEl.style.transform = hovered ? 'scale(1.3)' : 'scale(1)';
-      innerCenterEl.textContent = '';
-      innerCenterEl.style.width = '0px';
-      innerCenterEl.style.height = '0px';
-
-      labelEl.style.display = hovered || isYatap3DownboundException(station) ? 'inline-block' : 'none';
-    }
-  };
-
-  applyVisualState(isSelected, false);
-
-  rootEl.addEventListener('click', (event) => {
-    event.stopPropagation();
-    onClick?.();
-  });
-
-  return { rootEl, applyVisualState };
-}
-
-function createUserLocationMarkerDom() {
-  const rootEl = document.createElement('div');
-  rootEl.style.width = '36px';
-  rootEl.style.height = '36px';
-  rootEl.style.display = 'flex';
-  rootEl.style.alignItems = 'center';
-  rootEl.style.justifyContent = 'center';
-  rootEl.style.pointerEvents = 'none';
-  rootEl.style.zIndex = MARKER_Z_INDEX.USER_LOCATION;
-  rootEl.setAttribute('aria-label', '내 현재 위치');
-
-  const innerWrap = document.createElement('span');
-  innerWrap.style.position = 'relative';
-  innerWrap.style.display = 'flex';
-  innerWrap.style.alignItems = 'center';
-  innerWrap.style.justifyContent = 'center';
-  innerWrap.style.width = '100%';
-  innerWrap.style.height = '100%';
-  rootEl.appendChild(innerWrap);
-
-  const ringEl = document.createElement('span');
-  ringEl.style.position = 'absolute';
-  ringEl.style.width = '34px';
-  ringEl.style.height = '34px';
-  ringEl.style.borderRadius = '9999px';
-  ringEl.style.backgroundColor = 'rgba(37, 99, 235, 0.16)';
-  ringEl.style.border = '1px solid rgba(37, 99, 235, 0.34)';
-  innerWrap.appendChild(ringEl);
-
-  const pulseEl = document.createElement('span');
-  pulseEl.className = 'animate-ping';
-  pulseEl.style.position = 'absolute';
-  pulseEl.style.width = '24px';
-  pulseEl.style.height = '24px';
-  pulseEl.style.borderRadius = '9999px';
-  pulseEl.style.backgroundColor = 'rgba(37, 99, 235, 0.36)';
-  innerWrap.appendChild(pulseEl);
-
-  const dotEl = document.createElement('span');
-  dotEl.style.position = 'relative';
-  dotEl.style.width = '14px';
-  dotEl.style.height = '14px';
-  dotEl.style.borderRadius = '9999px';
-  dotEl.style.backgroundColor = '#2563EB';
-  dotEl.style.border = '2.5px solid #ffffff';
-  dotEl.style.boxShadow = '0 2px 8px rgba(37, 99, 235, 0.55)';
-  innerWrap.appendChild(dotEl);
-
-  return rootEl;
-}
-
 /**
- * 분당 버스 알리미 Beta MapLibre GL JS 지도 컴포넌트
+ * 분당 버스 알리미 MapLibre GL JS 지도 컴포넌트
  *
  * 3단계 카카오버스형 뷰 모드(`IDLE` / `STATION` / `ROUTE`), 유형별 버스 색상,
  * 실시간/추정 속력 태그, 확대 시 교차로 3구 신호등(`zoom >= 15`)을 지원합니다.
@@ -533,7 +239,7 @@ export function BundangMap({
   buses = [],
   selectedStationId = null,
   selectedStationSeq = null,
-  selectedStation = null,
+  selectedStation: requestedStation = null,
   theme = 'light',
   onSelectStation,
   onViewportChange,
@@ -543,10 +249,13 @@ export function BundangMap({
   incidents = [],
   dataStatus = 'LOADING',
   className = '',
-  activeRoutePlan = null,
+  activeRoutePlan: requestedPlan = null,
   isRouteFinderActive = undefined,
   mobility = null,
 }) {
+  const activeRoutePlan = useMemo(() => isBlockedTrip(requestedPlan) || isAirportStation(requestedPlan?.origin) ||
+    isAirportStation(requestedPlan?.destination) ? null : requestedPlan, [requestedPlan]);
+  const selectedStation = isAirportStation(requestedStation) ? null : requestedStation;
   const safeViewMode =
     viewMode === 'ROUTE' ? 'ROUTE' : viewMode === 'STATION' ? 'STATION' : 'IDLE';
   const hasValidRoutePlan = Boolean(activeRoutePlan?.legs?.length);
@@ -556,16 +265,19 @@ export function BundangMap({
   const safeNearbyStations = useMemo(
     () =>
       Array.isArray(nearbyStations)
-        ? nearbyStations.filter((station) => station && !isNonStopStation(station))
+        ? nearbyStations.filter((station) => station && !isAirportStation(station) && !isNonStopStation(station))
         : [],
     [nearbyStations]
   );
   const safeStations = useMemo(
-    () => rawStations.filter((station) => station && !isNonStopStation(station)),
+    () => rawStations.filter((station) => station && !isAirportStation(station) && !isNonStopStation(station)),
     [rawStations]
   );
   const safePolyline = useMemo(() => (Array.isArray(polyline) ? polyline : []), [polyline]);
-  const safeBuses = useMemo(() => (Array.isArray(buses) ? buses : []), [buses]);
+  const safeBuses = useMemo(() => Array.isArray(buses)
+    ? buses.filter(bus => bus && !isBlockedRoute(bus) &&
+      !isAirportStation({ stationName: bus.currentStationName }))
+    : [], [buses]);
   const safeSignals = useMemo(() => (Array.isArray(signals) ? signals : []), [signals]);
   const safeIncidents = useMemo(() => (Array.isArray(incidents) ? incidents : []), [incidents]);
 
@@ -614,7 +326,7 @@ export function BundangMap({
   const [legendExpanded, setLegendExpanded] = useState(() =>
     typeof window === 'undefined' || typeof window.matchMedia !== 'function'
       ? true
-      : !window.matchMedia('(max-width: 768px)').matches
+      : !window.matchMedia('(width < 768px)').matches
   );
   const [currentZoom, setCurrentZoom] = useState(BUNDANG_ZOOM);
   const [retryCount, setRetryCount] = useState(0);
@@ -697,25 +409,11 @@ export function BundangMap({
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
-    const query = window.matchMedia('(max-width: 768px)');
+    const query = window.matchMedia('(width < 768px)');
     const updateLegend = (event) => setLegendExpanded(!event.matches);
     query.addEventListener?.('change', updateLegend);
     return () => query.removeEventListener?.('change', updateLegend);
   }, []);
-
-  useEffect(() => {
-    if (!styleMenuOpen || typeof document === 'undefined') return undefined;
-    const handlePointerDown = (event) => {
-      if (
-        styleMenuContainerRef.current &&
-        !styleMenuContainerRef.current.contains(event.target)
-      ) {
-        setStyleMenuOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [styleMenuOpen]);
 
   const selectedBus = useMemo(() => {
     if (!selectedBusKey || safeViewMode === 'IDLE') return null;
@@ -1015,7 +713,7 @@ export function BundangMap({
       const padTop = Math.min(68, Math.max(20, Math.floor(height * 0.16)));
       const padBottom = Math.min(72, Math.max(20, Math.floor(height * 0.18)));
       const isMobile = typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches;
+        typeof window.matchMedia === 'function' && window.matchMedia('(width < 768px)').matches;
 
       map.fitBounds(bounds, {
         padding: {
@@ -1288,7 +986,6 @@ export function BundangMap({
 
     let isDisposed = false;
     let map = null;
-    let resizeObserver = null;
     const initialStyle = MAP_STYLES[0];
 
     failedStylesRef.current.clear();
@@ -1309,7 +1006,8 @@ export function BundangMap({
         center: BUNDANG_CENTER,
         zoom: BUNDANG_ZOOM,
         minZoom: 9.5,
-        maxZoom: 18.5,
+        maxZoom: 19,
+        trackResize: typeof ResizeObserver === 'undefined',
         attributionControl: false,
       });
 
@@ -1479,17 +1177,16 @@ export function BundangMap({
         canvasEl.addEventListener('webglcontextlost', handleContextLost);
       }
 
-      if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(() => {
-          if (isDisposed || !mapRef.current) return;
-          try {
-            mapRef.current.resize();
-          } catch {
-            // 리사이즈 예외 무시
-          }
-        });
-        resizeObserver.observe(container);
-      }
+      const stopResize = observeMapSize(map, container);
+      const stopDismissal = bindMapDismissal(map, {
+        menu: styleMenuContainerRef,
+        signals: signalMarkersRef,
+        closeMenu: setStyleMenuOpen,
+        closeDetails: () => {
+          setSelectedSignalKey(null);
+          setSelectedBusKey(null);
+        },
+      });
 
       return () => {
         isDisposed = true;
@@ -1501,13 +1198,8 @@ export function BundangMap({
         lastFittedRouteKeyRef.current = '';
         lastFittedRoutePlanKeyRef.current = '';
 
-        if (resizeObserver) {
-          try {
-            resizeObserver.disconnect();
-          } catch {
-            // 무시
-          }
-        }
+        stopResize();
+        stopDismissal();
 
         if (canvasEl) {
           try {
@@ -1776,12 +1468,7 @@ export function BundangMap({
       onSelectStationRef.current?.(selectedNearbyStation);
     });
 
-    selectedStationMarkerRef.current = new maplibregl.Marker({
-      element: rootEl,
-      anchor: 'center',
-    })
-      .setLngLat(coord)
-      .addTo(map);
+    selectedStationMarkerRef.current = addMapMarker(map, maplibregl, rootEl, coord);
 
     const selectedKey = getSelectionKey(selectedStationId, selectedStationSeq);
     const prevKey = prevPannedStationRef.current;
@@ -1821,9 +1508,7 @@ export function BundangMap({
         setSelectedSignalKey(null);
         onSelectStationRef.current?.(station);
       });
-      const marker = new maplibregl.Marker({ element: rootEl, anchor: 'center' })
-        .setLngLat(coord)
-        .addTo(map);
+      const marker = addMapMarker(map, maplibregl, rootEl, coord);
       nearbyExceptionMarkersRef.current.push(marker);
     });
 
@@ -1893,12 +1578,7 @@ export function BundangMap({
         applyVisualState(nowSelected, false);
       });
 
-      const marker = new maplibregl.Marker({
-        element: rootEl,
-        anchor: 'center',
-      })
-        .setLngLat(coord)
-        .addTo(map);
+      const marker = addMapMarker(map, maplibregl, rootEl, coord);
 
       const initialZoom = typeof map.getZoom === 'function' ? map.getZoom() : currentZoom;
       rootEl.style.display =
@@ -1960,572 +1640,15 @@ export function BundangMap({
     }
   }, [safeViewMode, selectedStationId, selectedStationSeq, safeStations]);
 
-  // 6. 실시간 버스 위치 마커 (순수 분산 배치 computeDeclutteredBusLayout + 마커 재사용 + 실제 도로 기준점 및 SVG 연결선)
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || safeViewMode === 'IDLE') {
-      busMarkersRef.current.forEach(({ marker, rootEl }) => {
-        try { marker.remove(); } catch { rootEl.remove(); }
-      });
-      busMarkersRef.current.clear();
-      return;
-    }
-
-    const layouts = computeDeclutteredBusLayout(visibleBuses, {
-      zoom: currentZoom,
-      project: (coord) => {
-        try {
-          return map.project(coord);
-        } catch {
-          return null;
-        }
-      },
-    });
-
-    const activeKeys = new Set();
-    // Badge, line and origin all live in the same MapLibre marker. Re-project
-    // the GeoJSON endpoint while the camera is moving, including fractional zoom.
-    function syncGeometry(entry) {
-      const { rootEl, item, badgeBtn, svgEl, lineEl, baseDot } = entry;
-      const { realCoord, displayCoord, dx, dy, connector } = busMarkerGeometry(item, map);
-      rootEl.dataset.realCoord = JSON.stringify(realCoord);
-      rootEl.dataset.displayCoord = JSON.stringify(displayCoord);
-      rootEl.dataset.offset = String(!!connector);
-      badgeBtn.style.left = dx + 'px';
-      badgeBtn.style.top = dy + 'px';
-      if (connector) {
-        lineEl.dataset.busConnector = JSON.stringify(connector);
-        if (svgEl.parentNode !== rootEl) rootEl.prepend(svgEl, baseDot);
-      } else {
-        svgEl?.remove();
-        baseDot?.remove();
-      }
-    }
-
-    layouts.forEach((item) => {
-      const { key, bus, coord, dx, dy } = item;
-
-      const isSelected = selectedBusKey === key;
-      const crowdingMeta = getCrowdingMeta(bus.crowding);
-      const busRouteMeta = getRouteTypeMeta(bus);
-      const plateLast4 = extractPlateLast4(bus.vehicleNo);
-      const speedLabel = formatSpeedLabel(bus.position?.speedKmh);
-      const bearing = Number(bus.position?.bearing);
-      const hasBearing = bus.position?.bearing != null && Number.isFinite(bearing);
-
-      let entry = busMarkersRef.current.get(key);
-      let rootEl;
-      let marker;
-
-      if (entry) {
-        rootEl = entry.rootEl;
-        marker = entry.marker;
-        try {
-          marker.setLngLat(coord);
-        } catch {
-          // Drop this key in the sweep instead of showing the old location.
-          return;
-        }
-      } else {
-        rootEl = document.createElement('div');
-        // MapLibre owns the root's absolute positioning and transform.
-        rootEl.dataset.busMarker = key;
-        rootEl.style.position = 'absolute';
-        rootEl.style.width = '0px';
-        rootEl.style.height = '0px';
-        rootEl.style.overflow = 'visible';
-        rootEl.style.pointerEvents = 'none';
-
-        marker = new maplibregl.Marker({
-          element: rootEl,
-          anchor: 'center',
-          subpixelPositioning: true,
-        })
-          .setLngLat(coord)
-          .addTo(map);
-
-        entry = { marker, rootEl, badgeBtn: null, coord };
-        busMarkersRef.current.set(key, entry);
-      }
-
-      entry.coord = coord;
-      entry.item = item;
-      activeKeys.add(key);
-      rootEl.style.zIndex = isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS;
-
-      const ariaDesc = [
-        `${bus.routeName || ''}번(${busRouteMeta.label}) 버스`,
-        bus.vehicleNo ? `차량 ${bus.vehicleNo}` : '',
-        `혼잡도 ${crowdingMeta.label}`,
-        speedLabel ? `속력 ${speedLabel}` : '',
-        bus.isLowFloor ? '저상버스' : '',
-        bus.isLastBus ? '막차' : '',
-        bus.currentStationName ? `현재 ${bus.currentStationName}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-
-
-      const isStationMode = safeViewMode === 'STATION';
-      const pillBg = isStationMode ? busRouteMeta.markerBgHex : crowdingMeta.bgHex;
-      const pillText = isStationMode ? busRouteMeta.markerTextHex : crowdingMeta.textHex;
-      const ringShadow = isStationMode ? 'rgba(15, 23, 42, 0.28)' : crowdingMeta.ringHex;
-
-      // Build the next frame off-DOM. Large clusters can exceed 60 px in any direction.
-      entry.svgEl = entry.lineEl = entry.baseDot = null;
-      if (dx !== 0 || dy !== 0) {
-        const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        const padX = Math.max(60, Math.abs(dx) + 4);
-        const padY = Math.max(60, Math.abs(dy) + 4);
-        svgEl.setAttribute('width', String(2 * padX));
-        svgEl.setAttribute('height', String(2 * padY));
-        svgEl.setAttribute('viewBox', [60 - padX, 60 - padY, 2 * padX, 2 * padY].join(' '));
-        svgEl.style.position = 'absolute';
-        svgEl.style.left = -padX + 'px';
-        svgEl.style.top = -padY + 'px';
-        svgEl.style.overflow = 'visible';
-        svgEl.style.pointerEvents = 'none';
-        svgEl.style.zIndex = '1';
-
-        const lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        entry.lineEl = lineEl;
-        lineEl.setAttribute('x1', '60');
-        lineEl.setAttribute('y1', '60');
-        lineEl.setAttribute('x2', String(60 + dx));
-        lineEl.setAttribute('y2', String(60 + dy));
-        lineEl.setAttribute('stroke', busRouteMeta.colorHex || '#16a34a');
-        lineEl.setAttribute('stroke-width', '2');
-        lineEl.style.filter = 'drop-shadow(0 0 1px white)';
-        lineEl.setAttribute('stroke-dasharray', '3,2');
-        lineEl.setAttribute('stroke-opacity', '0.85');
-        svgEl.appendChild(lineEl);
-        entry.svgEl = svgEl;
-
-        const baseDot = document.createElement('div');
-        baseDot.style.position = 'absolute';
-        baseDot.style.left = '-3.5px';
-        baseDot.style.top = '-3.5px';
-        baseDot.style.width = '7px';
-        baseDot.style.height = '7px';
-        baseDot.style.borderRadius = '9999px';
-        baseDot.style.backgroundColor = busRouteMeta.markerBgHex;
-        baseDot.style.border = '1.5px solid #ffffff';
-        baseDot.style.boxShadow = '0 1px 4px rgba(15, 23, 42, 0.35)';
-        baseDot.style.pointerEvents = 'none';
-        baseDot.style.zIndex = '2';
-        entry.baseDot = baseDot;
-      }
-
-      // 2) 클릭 가능한 버스 배지 버튼 (pointer-events: auto)
-      const badgeBtn = entry.badgeBtn || document.createElement('button');
-      if (!entry.badgeBtn) {
-        entry.badgeBtn = badgeBtn;
-        badgeBtn.addEventListener('mouseenter', () => {
-          if (entry.pillEl) entry.pillEl.style.transform = 'scale(1.06)';
-          rootEl.style.zIndex = entry.isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS_HOVER;
-        });
-        badgeBtn.addEventListener('mouseleave', () => {
-          if (entry.pillEl) entry.pillEl.style.transform = 'none';
-          rootEl.style.zIndex = entry.isSelected ? MARKER_Z_INDEX.BUS_SELECTED : MARKER_Z_INDEX.BUS;
-        });
-        badgeBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          setSelectedSignalKey(null);
-          setSelectedBusKey(key);
-          try { map.easeTo({ center: entry.coord, duration: 400 }); } catch { /* map disposed */ }
-        });
-
-      }
-      entry.isSelected = isSelected;
-      badgeBtn.setAttribute('data-bus-badge', '');
-      badgeBtn.title = ariaDesc;
-      badgeBtn.setAttribute('aria-label', ariaDesc);
-      badgeBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-      badgeBtn.replaceChildren();
-      badgeBtn.type = 'button';
-      badgeBtn.style.position = 'absolute';
-      badgeBtn.style.transform = 'translate(-50%, -50%)';
-      badgeBtn.style.minWidth = '0';
-      badgeBtn.style.minHeight = '0';
-      badgeBtn.style.minInlineSize = '0';
-      badgeBtn.style.minBlockSize = '0';
-      badgeBtn.style.display = 'inline-flex';
-      badgeBtn.style.flexDirection = 'column';
-      badgeBtn.style.alignItems = 'center';
-      badgeBtn.style.padding = '0';
-      badgeBtn.style.border = 'none';
-      badgeBtn.style.background = 'transparent';
-      badgeBtn.style.cursor = 'pointer';
-      badgeBtn.style.outline = 'none';
-      badgeBtn.style.pointerEvents = 'auto';
-      badgeBtn.style.zIndex = '10';
-
-      const pillEl = document.createElement('div');
-      entry.pillEl = pillEl;
-      pillEl.style.display = 'inline-flex';
-      pillEl.style.alignItems = 'center';
-      pillEl.style.gap = '4px';
-      pillEl.style.padding = '3px 7px';
-      pillEl.style.borderRadius = '9999px';
-      pillEl.style.backgroundColor = pillBg;
-      pillEl.style.color = pillText;
-      pillEl.style.border = isSelected ? '2.5px solid #0f172a' : '2px solid #ffffff';
-      pillEl.style.boxShadow = isSelected
-        ? `0 0 0 4px ${ringShadow}, 0 8px 18px rgba(15, 23, 42, 0.35)`
-        : '0 3px 10px rgba(15, 23, 42, 0.28)';
-      pillEl.style.fontSize = '11px';
-      pillEl.style.fontWeight = '800';
-      pillEl.style.lineHeight = '1.1';
-      pillEl.style.whiteSpace = 'nowrap';
-
-      pillEl.appendChild(createBusSvgElement());
-
-      if (isStationMode) {
-        const routeSpan = document.createElement('span');
-        routeSpan.style.fontVariantNumeric = 'tabular-nums';
-        routeSpan.textContent = bus.routeName ? `${bus.routeName}` : plateLast4;
-        pillEl.appendChild(routeSpan);
-
-        const crowdingDot = document.createElement('span');
-        crowdingDot.style.width = '7px';
-        crowdingDot.style.height = '7px';
-        crowdingDot.style.borderRadius = '9999px';
-        crowdingDot.style.backgroundColor = crowdingMeta.bgHex;
-        crowdingDot.style.border = '1px solid #ffffff';
-        crowdingDot.style.flexShrink = '0';
-        pillEl.appendChild(crowdingDot);
-      } else {
-        const typeDot = document.createElement('span');
-        typeDot.style.width = '6px';
-        typeDot.style.height = '6px';
-        typeDot.style.borderRadius = '9999px';
-        typeDot.style.backgroundColor = busRouteMeta.markerBgHex;
-        typeDot.style.border = '1px solid rgba(255,255,255,0.85)';
-        typeDot.style.flexShrink = '0';
-        pillEl.appendChild(typeDot);
-
-        const plateSpan = document.createElement('span');
-        plateSpan.style.fontVariantNumeric = 'tabular-nums';
-        plateSpan.style.letterSpacing = '-0.02em';
-        plateSpan.textContent = plateLast4;
-        pillEl.appendChild(plateSpan);
-      }
-
-      if (bus.isLowFloor === true) {
-        const lowFloorBadge = document.createElement('span');
-        lowFloorBadge.style.backgroundColor = 'rgba(255, 255, 255, 0.94)';
-        lowFloorBadge.style.color = '#0f172a';
-        lowFloorBadge.style.borderRadius = '9999px';
-        lowFloorBadge.style.padding = '1px 4px';
-        lowFloorBadge.style.fontSize = '9px';
-        lowFloorBadge.style.fontWeight = '800';
-        lowFloorBadge.style.lineHeight = '1.1';
-        lowFloorBadge.textContent = '저상';
-        pillEl.appendChild(lowFloorBadge);
-      }
-
-      if (bus.isLastBus === true) {
-        const lastBusBadge = document.createElement('span');
-        lastBusBadge.style.backgroundColor = '#0f172a';
-        lastBusBadge.style.color = '#fde047';
-        lastBusBadge.style.borderRadius = '9999px';
-        lastBusBadge.style.padding = '1px 4px';
-        lastBusBadge.style.fontSize = '9px';
-        lastBusBadge.style.fontWeight = '800';
-        lastBusBadge.style.lineHeight = '1.1';
-        lastBusBadge.textContent = '막차';
-        pillEl.appendChild(lastBusBadge);
-      }
-
-      if (hasBearing) {
-        pillEl.appendChild(createBearingArrowElement(bearing));
-      }
-
-      badgeBtn.appendChild(pillEl);
-
-      if (speedLabel !== null) {
-        const speedChip = document.createElement('span');
-        speedChip.style.position = 'absolute';
-        speedChip.style.top = 'calc(100% + 2px)';
-        speedChip.style.left = '50%';
-        speedChip.style.transform = 'translateX(-50%)';
-        speedChip.style.padding = '1px 5px';
-        speedChip.style.borderRadius = '9999px';
-        speedChip.style.backgroundColor = 'rgba(15, 23, 42, 0.88)';
-        speedChip.style.color = '#f8fafc';
-        speedChip.style.border = '1px solid rgba(255, 255, 255, 0.65)';
-        speedChip.style.fontSize = '9px';
-        speedChip.style.fontWeight = '700';
-        speedChip.style.lineHeight = '1.15';
-        speedChip.style.fontVariantNumeric = 'tabular-nums';
-        speedChip.style.whiteSpace = 'nowrap';
-        speedChip.textContent = speedLabel;
-        badgeBtn.appendChild(speedChip);
-      }
-
-      const pointerTip = document.createElement('span');
-      pointerTip.style.position = 'absolute';
-      pointerTip.style.top = 'calc(100% - 4px)';
-      pointerTip.style.left = '50%';
-      pointerTip.style.width = '7px';
-      pointerTip.style.height = '7px';
-      pointerTip.style.backgroundColor = pillBg;
-      pointerTip.style.borderRight = isSelected ? '2px solid #0f172a' : '1.5px solid #ffffff';
-      pointerTip.style.borderBottom = isSelected ? '2px solid #0f172a' : '1.5px solid #ffffff';
-      pointerTip.style.transform = 'translateX(-50%) rotate(45deg)';
-      pointerTip.style.display = speedLabel !== null ? 'none' : 'block';
-      pointerTip.style.pointerEvents = 'none';
-      badgeBtn.appendChild(pointerTip);
-      rootEl.replaceChildren(badgeBtn);
-      syncGeometry(entry);
-    });
-
-    // 목록에서 사라진 버스 마커 정리
-    busMarkersRef.current.forEach((entry, key) => {
-      if (!activeKeys.has(key)) {
-        try {
-          entry.marker.remove();
-        } catch {
-          entry.rootEl.remove();
-        }
-        busMarkersRef.current.delete(key);
-      }
-    });
-    const syncCamera = () => {
-      for (const entry of busMarkersRef.current.values()) {
-        if (entry.lineEl) syncGeometry(entry);
-      }
-    };
-    map.on('move', syncCamera);
-    return () => { map.off('move', syncCamera); };
-  }, [safeViewMode, visibleBuses, selectedBusKey, currentZoom, retryCount, theme]);
-
-  // Only rebuild at the zoom threshold, not on every zoom frame.
-  const showSignals = currentZoom >= SIGNAL_MIN_ZOOM;
-  // 7. 지도 확대 시(zoom >= 15) 교차로 3구 신호등 미니 아이콘 렌더링 (zoom < 15 즉시 숨김)
-  useEffect(() => {
-    const map = mapRef.current;
-    signalMarkersRef.current.forEach((entry) => {
-      try {
-        entry?.marker?.remove?.();
-      } catch {
-        // 무시
-      }
-    });
-    signalMarkersRef.current = [];
-
-    if (!map || !showSignals || safeSignals.length === 0) return;
-
-    safeSignals.forEach((signal, index) => {
-      if (signal?.position?.lng == null || signal?.position?.lat == null) return;
-      const lng = Number(signal?.position?.lng);
-      const lat = Number(signal?.position?.lat);
-      if (!isValidLngLat(lng, lat)) return;
-
-      const sigKey = getSignalKey(signal, index);
-      const phaseKey = String(signal.phaseState || 'UNKNOWN').toUpperCase();
-      const phaseMeta = SIGNAL_PHASE_META[phaseKey] || SIGNAL_PHASE_META.UNKNOWN;
-      const remainText =
-        typeof signal.remainSec === 'number' && Number.isFinite(signal.remainSec)
-          ? `${Math.max(0, Math.round(signal.remainSec))}초`
-          : null;
-      const modeBadgeText = signal.isSimulated === true ? 'Beta 주기 추정' : '실시간';
-      const isInitiallySelected = selectedSignalKeyRef.current === sigKey;
-
-      const rootEl = document.createElement('button');
-      rootEl.type = 'button';
-      rootEl.className = 'bundang-map-signal-marker';
-      rootEl.dataset.signalId = sigKey;
-      rootEl.style.boxSizing = 'border-box';
-      rootEl.style.margin = '0';
-      rootEl.style.minWidth = '0';
-      rootEl.style.minHeight = '0';
-      rootEl.style.minInlineSize = '0';
-      rootEl.style.minBlockSize = '0';
-      rootEl.style.display = 'inline-flex';
-      rootEl.style.alignItems = 'center';
-      rootEl.style.justifyContent = 'center';
-      rootEl.style.padding = '2px';
-      rootEl.style.borderRadius = '9999px';
-      rootEl.style.backgroundColor = '#0f172a';
-      rootEl.style.color = '#ffffff';
-      rootEl.style.border = `1.5px solid ${phaseMeta.borderHex}`;
-      rootEl.style.boxShadow = isInitiallySelected
-        ? `0 0 0 3px ${phaseMeta.bgHex}, 0 4px 12px rgba(15, 23, 42, 0.48)`
-        : '0 3px 8px rgba(15, 23, 42, 0.35)';
-      rootEl.style.cursor = 'pointer';
-      rootEl.style.outline = 'none';
-      rootEl.style.zIndex = isInitiallySelected
-        ? MARKER_Z_INDEX.SIGNAL_SELECTED
-        : MARKER_Z_INDEX.SIGNAL;
-      rootEl.setAttribute('aria-pressed', isInitiallySelected ? 'true' : 'false');
-
-      const innerWrap = document.createElement('span');
-      innerWrap.style.position = 'relative';
-      innerWrap.style.display = 'inline-flex';
-      innerWrap.style.alignItems = 'center';
-      innerWrap.style.gap = '4px';
-      innerWrap.style.pointerEvents = 'none';
-      rootEl.appendChild(innerWrap);
-
-      // 3구 신호등 미니 housing (빨강 #EF4444 / 노랑 #FACC15 / 초록 #22C55E)
-      const bulbsWrap = document.createElement('span');
-      bulbsWrap.style.display = 'inline-flex';
-      bulbsWrap.style.alignItems = 'center';
-      bulbsWrap.style.gap = '1px';
-      bulbsWrap.style.padding = '1px';
-      bulbsWrap.style.borderRadius = '9999px';
-      bulbsWrap.style.backgroundColor = '#1e293b';
-
-      const bulbDefs = [
-        { key: 'red', hex: '#EF4444' },
-        { key: 'yellow', hex: '#FACC15' },
-        { key: 'green', hex: '#22C55E' },
-      ];
-      bulbDefs.forEach((b) => {
-        const bulb = document.createElement('span');
-        const active = phaseMeta.activeBulb === b.key;
-        bulb.style.width = '4px';
-        bulb.style.height = '4px';
-        bulb.style.borderRadius = '9999px';
-        bulb.style.backgroundColor = b.hex;
-        bulb.style.opacity = active ? '1' : '0.24';
-        if (active) {
-          bulb.style.boxShadow = `0 0 6px ${b.hex}`;
-        }
-        bulbsWrap.appendChild(bulb);
-      });
-      innerWrap.appendChild(bulbsWrap);
-
-      // 호버·포커스 시 선명하게 표시되는 교차로명·현시·잔여시간·추정/실시간 구분 툴팁
-      const hoverTip = document.createElement('div');
-      hoverTip.style.position = 'absolute';
-      hoverTip.style.bottom = 'calc(100% + 10px)';
-      hoverTip.style.left = '50%';
-      hoverTip.style.transform = 'translateX(-50%)';
-      hoverTip.style.display = 'none';
-      hoverTip.style.whiteSpace = 'nowrap';
-      hoverTip.style.padding = '5px 8px';
-      hoverTip.style.borderRadius = '10px';
-      hoverTip.style.backgroundColor = 'rgba(15, 23, 42, 0.96)';
-      hoverTip.style.color = '#ffffff';
-      hoverTip.style.border = '1px solid rgba(148, 163, 184, 0.55)';
-      hoverTip.style.fontSize = '10px';
-      hoverTip.style.lineHeight = '1.35';
-      hoverTip.style.boxShadow = '0 6px 16px rgba(15, 23, 42, 0.45)';
-      hoverTip.style.pointerEvents = 'none';
-      hoverTip.style.textAlign = 'left';
-      hoverTip.style.zIndex = '2';
-
-      const line1 = document.createElement('div');
-      line1.style.fontWeight = '800';
-      line1.textContent = signal.intersectionName || '교차로 신호등';
-      hoverTip.appendChild(line1);
-
-      const line2 = document.createElement('div');
-      line2.style.color = '#e2e8f0';
-      line2.textContent = `${phaseMeta.label}${remainText ? ` · ${remainText} 남음` : ''} · ${modeBadgeText}`;
-      hoverTip.appendChild(line2);
-      innerWrap.appendChild(hoverTip);
-
-      const fullDesc = `${signal.intersectionName || '교차로'} · ${phaseMeta.label}${
-        remainText ? ` (${remainText})` : ''
-      } · ${modeBadgeText}`;
-      rootEl.title = fullDesc;
-      rootEl.setAttribute('aria-label', fullDesc);
-
-      const showTooltip = () => {
-        hoverTip.style.display = 'block';
-        rootEl.style.zIndex = MARKER_Z_INDEX.SIGNAL_HOVER;
-      };
-      const hideTooltip = () => {
-        hoverTip.style.display = 'none';
-        rootEl.style.zIndex =
-          selectedSignalKeyRef.current === sigKey
-            ? MARKER_Z_INDEX.SIGNAL_SELECTED
-            : MARKER_Z_INDEX.SIGNAL;
-      };
-
-      rootEl.addEventListener('mouseenter', showTooltip);
-      rootEl.addEventListener('mouseleave', hideTooltip);
-      rootEl.addEventListener('focus', showTooltip);
-      rootEl.addEventListener('blur', hideTooltip);
-      rootEl.addEventListener('click', (event) => {
-        event.stopPropagation();
-        setSelectedBusKey(null);
-        setSelectedSignalKey((prev) => (prev === sigKey ? null : sigKey));
-      });
-
-      const marker = new maplibregl.Marker({ element: rootEl, anchor: 'center' })
-        .setLngLat([lng, lat])
-        .addTo(map);
-      signalMarkersRef.current.push({ marker, rootEl, hoverTip, sigKey, phaseMeta });
-    });
-  }, [safeSignals, showSignals, retryCount]);
-
-  useEffect(() => {
-    signalMarkersRef.current.forEach(({ rootEl, sigKey, phaseMeta }) => {
-      if (!rootEl) return;
-      const isSelected = selectedSignalKey === sigKey;
-      rootEl.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-      rootEl.style.boxShadow = isSelected
-        ? `0 0 0 3px ${phaseMeta.bgHex}, 0 4px 12px rgba(15, 23, 42, 0.48)`
-        : '0 3px 8px rgba(15, 23, 42, 0.35)';
-      if (rootEl.style.zIndex !== MARKER_Z_INDEX.SIGNAL_HOVER) {
-        rootEl.style.zIndex = isSelected
-          ? MARKER_Z_INDEX.SIGNAL_SELECTED
-          : MARKER_Z_INDEX.SIGNAL;
-      }
-    });
-  }, [selectedSignalKey, showSignals, safeSignals, retryCount]);
-
-  // 8. 추후 확장용 돌발정보(NormalizedIncident[]) 오버레이 마커
-  useEffect(() => {
-    const map = mapRef.current;
-    incidentMarkersRef.current.forEach((marker) => {
-      try {
-        marker.remove();
-      } catch {
-        // 무시
-      }
-    });
-    incidentMarkersRef.current = [];
-    if (!map || safeIncidents.length === 0) return;
-
-    safeIncidents.forEach((incident) => {
-      const lng = Number(incident?.position?.lng);
-      const lat = Number(incident?.position?.lat);
-      if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-
-      const sevKey = String(incident.severity || 'MODERATE').toUpperCase();
-      const sevMeta = INCIDENT_SEVERITY_META[sevKey] || INCIDENT_SEVERITY_META.MODERATE;
-
-      const el = document.createElement('div');
-      el.style.display = 'inline-flex';
-      el.style.alignItems = 'center';
-      el.style.justifyContent = 'center';
-      el.style.width = '22px';
-      el.style.height = '22px';
-      el.style.borderRadius = '9999px';
-      el.style.backgroundColor = sevMeta.bgHex;
-      el.style.color = sevMeta.textHex;
-      el.style.border = '2px solid #ffffff';
-      el.style.fontSize = '12px';
-      el.style.fontWeight = '900';
-      el.style.boxShadow = '0 3px 8px rgba(15, 23, 42, 0.35)';
-      el.style.zIndex = MARKER_Z_INDEX.INCIDENT;
-      el.textContent = '!';
-      el.title = `${incident.title || '도로 돌발정보'}${
-        incident.description ? ` - ${incident.description}` : ''
-      }`;
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([lng, lat])
-        .addTo(map);
-      incidentMarkersRef.current.push(marker);
-    });
-  }, [safeIncidents, retryCount]);
-
+  useBusMarkers({
+    mapRef, busMarkersRef, safeViewMode, visibleBuses, selectedBusKey,
+    setSelectedBusKey, setSelectedSignalKey, currentZoom, retryCount, theme,
+  });
+  useTrafficMarkers({
+    mapRef, signalMarkersRef, incidentMarkersRef, safeSignals, safeIncidents,
+    selectedSignalKeyRef, selectedSignalKey, setSelectedSignalKey, setSelectedBusKey,
+    currentZoom, retryCount,
+  });
   // 9. 브라우저 Geolocation 추적 및 내 위치 파란 마커 표시
   useEffect(() => {
     geoActiveRef.current = true;
@@ -2592,12 +1715,7 @@ export function BundangMap({
     }
 
     const rootEl = createUserLocationMarkerDom();
-    userLocationMarkerRef.current = new maplibregl.Marker({
-      element: rootEl,
-      anchor: 'center',
-    })
-      .setLngLat(lngLat)
-      .addTo(map);
+    userLocationMarkerRef.current = addMapMarker(map, maplibregl, rootEl, lngLat);
   }, [effectiveUserLocation, retryCount, mobility?.tracking]);
 
   const hasExplicitHeight = /\b(?:h-|min-h-|max-h-|aspect-)/.test(className);
@@ -2708,7 +1826,7 @@ export function BundangMap({
                           <span className="text-[10px] font-bold text-slate-700">{speed}</span>
                         )}
                         <span className="font-medium text-[11px]">
-                          · {bus.currentStationName || crowding.label}
+                          · {mapPointName(bus.currentStationName) || crowding.label}
                         </span>
                       </span>
                     );
@@ -2761,7 +1879,7 @@ export function BundangMap({
           type="button"
           onClick={handleCenterOnUserLocation}
           disabled={isLocating}
-          title="내 위치 복귀"
+
           aria-label="내 위치 복귀"
           className="bundang-map-compact-btn bundang-map-locate-btn absolute top-2 right-2 z-20 inline-flex items-center justify-center w-8 h-8 rounded-xl bg-white border border-slate-200 text-blue-600 shadow-sm disabled:opacity-60 cursor-pointer"
         >
@@ -2824,7 +1942,7 @@ export function BundangMap({
                     {activeRoutePlan.type === 'TRANSFER' ? '환승' : '직통'}
                   </span>
                   <span className="text-slate-700 font-bold text-[11px] truncate max-w-[170px] sm:max-w-[260px]">
-                    {activeRoutePlan.origin?.name || '출발'} → {activeRoutePlan.destination?.name || '도착'}
+                    {mapPointName(activeRoutePlan.origin?.name) || '출발'} → {mapPointName(activeRoutePlan.destination?.name) || '도착'}
                   </span>
                 </>
               ) : safeViewMode === 'ROUTE' && route?.routeName ? (
@@ -2898,6 +2016,7 @@ export function BundangMap({
                 onClick={() => setStyleMenuOpen((open) => !open)}
                 aria-label="지도 배경 스타일 선택"
                 aria-expanded={styleMenuOpen}
+                data-back-dismiss={styleMenuOpen ? 'popup' : undefined}
                 className="bundang-map-compact-btn bundang-map-style-trigger inline-flex items-center rounded-xl bg-white/95 border border-slate-200 shadow-sm font-semibold text-slate-700 cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2948,7 +2067,7 @@ export function BundangMap({
                     type="button"
                     onClick={handleCenterOnUserLocation}
                     disabled={isLocating}
-                    title="내 위치 복귀"
+
                     aria-label="내 위치 복귀"
                     className="bundang-map-compact-btn bundang-map-locate-btn min-w-0 min-h-0 inline-flex items-center justify-center w-7 h-7 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-slate-600 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
                   >
@@ -2963,7 +2082,7 @@ export function BundangMap({
                   type="button"
                   onClick={handleCenterOnUserLocation}
                   disabled={isLocating}
-                  title="내 위치 복귀"
+
                   aria-label="내 위치 복귀"
                   className="bundang-map-compact-btn bundang-map-locate-btn min-w-0 min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/92 backdrop-blur-md border border-slate-200/90 text-[11px] font-bold text-slate-700 hover:bg-white hover:text-blue-600 disabled:opacity-60 shadow-sm transition cursor-pointer"
                 >
@@ -2996,6 +2115,7 @@ export function BundangMap({
             <button
               type="button"
               onClick={() => setLocationNotice(null)}
+              data-back-dismiss="popup"
               aria-label="위치 안내 닫기"
               className="min-w-0 min-h-0 p-0.5 rounded-md hover:bg-slate-700/70 text-slate-300 cursor-pointer shrink-0"
             >
@@ -3021,6 +2141,7 @@ export function BundangMap({
               <button
                 type="button"
                 onClick={() => setStyleNotice(null)}
+                data-back-dismiss="popup"
                 aria-label="안내 닫기"
                 className="min-w-0 min-h-0 p-0.5 rounded-md hover:bg-amber-200/60 text-amber-800 cursor-pointer"
               >
@@ -3074,6 +2195,7 @@ export function BundangMap({
             <button
               type="button"
               onClick={() => setSelectedBusKey(null)}
+              data-back-dismiss="popup"
               aria-label="버스 상세 정보 닫기"
               className="bundang-map-detail-close min-w-0 min-h-0 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
@@ -3086,7 +2208,7 @@ export function BundangMap({
             <div className="min-w-0">
               <p className="text-[11px] text-slate-500">현재 통과·정차 정류소</p>
               <p className="text-xs font-bold text-slate-800 truncate">
-                {selectedBus.currentStationName || '위치 정보 수신 중'}
+                {mapPointName(selectedBus.currentStationName) || '위치 정보 수신 중'}
                 {selectedBus.currentStationSeq ? ` (${selectedBus.currentStationSeq}번째)` : ''}
               </p>
             </div>
@@ -3149,12 +2271,13 @@ export function BundangMap({
                 {selectedSignal.intersectionName || '교차로 신호등'}
               </p>
               <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-amber-300 border border-slate-700">
-                {selectedSignal.isSimulated === true ? 'Beta 주기 추정' : '실시간'}
+                {selectedSignal.isSimulated === true ? '주기 추정' : '실시간'}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setSelectedSignalKey(null)}
+              data-back-dismiss="popup"
               aria-label="신호등 정보 닫기"
               className="bundang-map-detail-close min-w-0 min-h-0 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
             >
@@ -3204,6 +2327,7 @@ export function BundangMap({
               type="button"
               onClick={() => setLegendExpanded((prev) => !prev)}
               aria-expanded={legendExpanded}
+              data-back-dismiss={legendExpanded ? 'popup' : undefined}
               aria-label={legendExpanded ? '범례 접기' : '범례 펼치기'}
               className="bundang-map-compact-btn bundang-map-legend-toggle min-w-0 min-h-0 p-0.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
             >

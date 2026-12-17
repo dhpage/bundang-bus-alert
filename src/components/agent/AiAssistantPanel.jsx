@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { formatDirectionLabel } from '../../services/directionLabels.js';
 import {
   ArrowRight,
   Bot,
@@ -64,7 +65,7 @@ function normalizeAssistantResponse(raw) {
               : null,
           stationId: item.stationId != null ? String(item.stationId) : null,
           stationName: String(item.stationName || '').trim(),
-          directionLabel: String(item.directionLabel || item.nextStationName || '').trim(),
+          directionLabel: formatDirectionLabel(item.directionLabel || item.nextStationName),
         }))
         .filter((item) => item.routeName || item.stationName)
     : [];
@@ -201,10 +202,16 @@ export function AiAssistantPanel({
   const [lastQuery, setLastQuery] = useState('');
   const [response, setResponse] = useState(null);
 
+  const pending = useRef(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
   async function submitQuery(questionText) {
     const trimmed = String(questionText || '').trim();
     if (!trimmed || isLoading) return;
 
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setLastQuery(trimmed);
     setInputValue('');
     setIsLoading(true);
@@ -224,7 +231,7 @@ export function AiAssistantPanel({
     try {
       let normalized;
       try {
-        const remote = typeof onAskAssistant === 'function' ? await onAskAssistant({ query: trimmed, context }) : null;
+        const remote = typeof onAskAssistant === 'function' ? await onAskAssistant({ query: trimmed, context, signal: controller.signal }) : null;
         normalized = normalizeAssistantResponse(remote);
       } catch {
         normalized = null;
@@ -239,9 +246,9 @@ export function AiAssistantPanel({
         });
       }
 
-      setResponse(normalized);
+      if (!controller.signal.aborted) setResponse(normalized);
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) setIsLoading(false);
     }
   }
 
@@ -308,7 +315,11 @@ export function AiAssistantPanel({
       </div>
 
       <div className="p-4 space-y-3.5">
-        {/* 빠른 추천 질문 칩 */}
+        {response && isLocalMode && lastQuery && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <span>AI 추천을 이용할 수 없을 때는 확인된 교통 정보로 안내합니다.</span>
+          <button type="button" className="py-2 font-bold underline" disabled={isLoading}
+            onClick={() => submitQuery(lastQuery)}>다시 시도</button>
+        </div>}
         <div className="space-y-1.5">
           <p className="text-[11px] font-bold text-slate-600">빠른 추천 질문</p>
           <div className="flex flex-wrap gap-1.5">
@@ -436,7 +447,7 @@ export function AiAssistantPanel({
                 <ul className="divide-y divide-slate-100">
                   {response.fastestArrivals.map((item, idx) => (
                     <li
-                      key={`${item.routeId || item.routeName}-${item.stationId || idx}`}
+                      key={`${item.routeId || item.routeName}-${item.stationId || ''}-${idx}`}
                       className="py-1.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2 text-xs"
                     >
                       <div className="flex items-center gap-2 min-w-0">
@@ -447,6 +458,7 @@ export function AiAssistantPanel({
                               : `${item.routeName}번`
                             : '버스'}
                         </span>
+                        {item.directionLabel && <span className="text-slate-600">{item.directionLabel}</span>}
                         {item.stationName && (
                           <span className="text-slate-700 font-medium break-words">
                             {item.stationName}

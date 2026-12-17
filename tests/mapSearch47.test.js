@@ -76,11 +76,11 @@ test('정류장 제출 결과 전체의 방향을 직진 우선으로 보완하�
   const data = await submit('results');
   assert.equal(data.length, rows.length);
   assert.ok(peak <= 4);
-  assert.deepEqual(data.slice(0, 13).map(searchResultDirection), Array(13).fill('직진역 방면'));
-  assert.equal(searchResultDirection(data.at(-1)), '판교역 방면');
+  assert.deepEqual(data.slice(0, 13).map(searchResultDirection), Array(13).fill('직진역 방향'));
+  assert.equal(searchResultDirection(data.at(-1)), '판교역 방향');
   const count = [via, route];
   await submit('results');
   assert.deepEqual([via, route], count);
-  assert.equal(searchResultDirection({ nextStationName: '야탑역 방면' }), '야탑역 방면');
+  assert.equal(searchResultDirection({ nextStationName: '야탑역 방향' }), '야탑역 방향');
   assert.equal(searchResultDirection({ directionLabel: '차고지대기(미정차)' }), '');
 });

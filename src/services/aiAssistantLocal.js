@@ -1,3 +1,4 @@
+import { AIRPORT_NOTICE, isAirportQuery, isBlockedRoute, isBlockedTrip, isAirportStation } from './transitPolicy.js';
 import {
   formatRouteTime,
   NO_RUNNING_BUS_KO,
@@ -347,7 +348,8 @@ export function buildAiGroundingBundle({
   basisLabelKo = null,
   failureCode = null,
 } = {}) {
-  const rawCandidates = Array.isArray(plan?.candidates) ? plan.candidates : [];
+  if (Array.isArray(fastestArrivals)) fastestArrivals = fastestArrivals.filter(a => !isAirportStation(a) && !isBlockedRoute(a));
+  const rawCandidates = Array.isArray(plan?.candidates) ? plan.candidates.filter(c => !isBlockedTrip(c)) : [];
   const directCandidates = rawCandidates.filter((c) => c.type === 'DIRECT');
 
   let effectiveFailureCode = failureCode || null;
@@ -583,6 +585,7 @@ export function buildAiGroundingBundle({
  * Formats a concise, grounded Korean response from verified bundle data.
  */
 export function buildLocalSmartAnswerKo(bundle) {
+  if (isAirportQuery(bundle?.query) || bundle?.failureCode === 'TRANSIT_RESTRICTED') return AIRPORT_NOTICE;
   if (!bundle) {
     return '실제 버스 경로를 확인할 수 없습니다. 출발지와 도착지를 확인해 주세요.';
   }
@@ -703,7 +706,7 @@ export function buildLocalAiAssistantPayload({ query = '', isNetworkFallback = f
     intentType: hasQuery ? parseAssistantRouteIntent(query).intentType : 'ROUTE_QUERY',
     failureCode: isNetworkFallback ? 'UPSTREAM_ERROR' : null,
     basisLabelKo: null,
-    answerKo: isNetworkFallback
+    answerKo: isAirportQuery(query) ? AIRPORT_NOTICE : isNetworkFallback
       ? '서버 응답 지연 또는 네트워크 오류로 실시간 버스 경로를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'
       : buildLocalSmartAnswerKo(null),
     highlights: [],

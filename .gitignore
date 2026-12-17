@@ -20,3 +20,8 @@ android/app/build/
 android/build/
 *.iml
 local.properties
+*.keystore
+*.jks
+*.p12
+*.aab
+*.apk

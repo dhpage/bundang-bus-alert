@@ -1,3 +1,4 @@
+import { isBlockedRoute } from './transitPolicy.js';
 import { isRouteShape } from '../engine/routeGeometry.js';
 import { buildFunctionUrl } from './apiBase.js';
 
@@ -74,9 +75,9 @@ export function createRouteShapeClient({
     if (memory.size > MAX_MEMORY_ENTRIES) memory.delete(memory.keys().next().value);
   }
 
-  return async (rawId) => {
+  return async (rawId, route = null) => {
     const routeId = String(rawId ?? '').trim();
-    if (!ROUTE_ID_PATTERN.test(routeId)) return fallback();
+    if (!ROUTE_ID_PATTERN.test(routeId) || isBlockedRoute({ routeId, route })) return fallback();
     const nowMs = now();
     const disk = getStorage();
     const cached = memory.get(routeId);

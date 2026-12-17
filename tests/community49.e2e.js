@@ -6,7 +6,7 @@ const password = randomUUID();
 const authorAccount = { email: 'writer49@example.test', nickname: '검증작성자49' };
 const readerAccount = { email: 'reader49@example.test', nickname: '검증신고자49' };
 const privacy = '개인정보처리방침';
-const version = 'v4.10 Beta';
+const version = 'v5.0';
 const originalTitle = '정류장 주변 첫 소식';
 const updatedTitle = '정류장 주변 수정 소식';
 const updatedComment = '수정한 교통 안내 댓글입니다.';
@@ -116,7 +116,7 @@ export async function checkCommunity49({ createPage, adminPassword, visible, hid
   await visible(admin.getByText(version, { exact: true }));
   await admin.getByPlaceholder('비밀번호 입력', { exact: true }).fill(adminPassword);
   await button(admin, '관리자 로그인').click();
-  await visible(admin.getByRole('heading', { name: /관리자 v4\.10 Beta/ }));
+  await visible(admin.getByRole('heading', { name: /관리자 v5\.0/ }));
   const reportsTab = button(admin.getByRole('navigation', { name: '관리 메뉴' }), '신고 · 계정 차단 관리');
   const reportRequest = admin.waitForRequest(request => endpoint(request, 'community-admin'));
   await reportsTab.click();

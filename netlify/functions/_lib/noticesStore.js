@@ -7,8 +7,8 @@ import { revisionStore, updateRevision, withPersistence } from './supabasePersis
 import { DEFAULT_NOTICES } from '../../../src/services/defaultNotices.js';
 
 const name = 'bundang-bus-notices';
-const legacyKeys = ['notices-v49.json', 'notices-v1.json'];
-const key = 'notices-v410.json';
+const legacyKeys = ['notices-v410.json', 'notices-v49.json', 'notices-v1.json'];
+const key = 'notices-v50.json';
 
 // Import the latest local board once, including intentional empty boards.
 function upgrade(legacy) {

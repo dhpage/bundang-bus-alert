@@ -145,9 +145,13 @@ export function AdminApp() {
 
     let isCancelled = false;
 
+    let pending = false;
+    const controller = new AbortController();
     async function loadRooms() {
+      if (pending || document.hidden) return;
+      pending = true;
       try {
-        const res = await fetchAdminRooms({ token });
+        const res = await fetchAdminRooms({ token, signal: controller.signal });
         if (isCancelled) return;
         if (res.ok && Array.isArray(res.rooms)) {
           setRooms(res.rooms);
@@ -155,17 +159,21 @@ export function AdminApp() {
           setToken(null);
           setIsAuthed(false);
         }
-      } catch (err) {
-        console.warn('Admin rooms poll error:', err);
+      } catch {
+        // A temporary failure must not clear the last verified room list.
       } finally {
+        pending = false;
         if (!isCancelled) setRoomsLoading(false);
       }
     }
 
     loadRooms();
     const intervalId = setInterval(loadRooms, 3000);
+    document.addEventListener('visibilitychange', loadRooms);
 
     return () => {
+      document.removeEventListener('visibilitychange', loadRooms);
+      controller.abort();
       isCancelled = true;
       clearInterval(intervalId);
     };
@@ -323,7 +331,7 @@ export function AdminApp() {
               <Shield className="w-7 h-7" />
             </div>
             <h1 className="text-xl font-black text-[var(--text-primary)] tracking-tight">분당 버스 알리미 관리자</h1>
-            <p className="text-xs font-bold text-emerald-700 mt-1">v4.10 Beta</p>
+            <p className="text-xs font-bold text-emerald-700 mt-1">v5.0</p>
             <p className="text-xs text-[var(--text-muted)] mt-1">관리자 비밀번호를 입력해 주세요.</p>
           </div>
 
@@ -372,7 +380,7 @@ export function AdminApp() {
             관리
           </div>
           <div className="min-w-0">
-            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v4.10 Beta</h1>
+            <h1 className="text-base font-black tracking-tight text-[var(--text-primary)] truncate">분당 버스 알리미 관리자 v5.0</h1>
             <p className="text-[11px] text-[var(--text-muted)]">피드백 · 공지사항 · 커뮤니티 관리</p>
           </div>
         </div>

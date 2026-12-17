@@ -50,26 +50,6 @@ function addFareDetails(event, route, state, type, plan, now) {
   if (Number.isFinite(meters)) event.distanceMeters = Math.round(meters);
 }
 
-const simulationRoutes = [
-  {
-    id: 'sim-60',
-    routeNo: '60',
-    stops: [
-      { id: 'a', name: '야탑역', lat: 37.411, lng: 127.129 },
-      { id: 'b', name: '매화마을', lat: 37.414, lng: 127.129 },
-      { id: 'c', name: '판교역', lat: 37.417, lng: 127.129 },
-    ],
-  },
-  {
-    id: 'sim-241',
-    routeNo: '241',
-    stops: [
-      { id: 'a', name: '야탑역', lat: 37.411, lng: 127.129 },
-      { id: 'b', name: '매화마을', lat: 37.414, lng: 127.129 },
-      { id: 'd', name: '서현역', lat: 37.418, lng: 127.13 },
-    ],
-  },
-];
 const readEnabled = () => {
   try {
     return localStorage.getItem(KEY) !== 'false';
@@ -86,12 +66,10 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
   const [permissions, setPermissions] = useState({ location: 'prompt', notifications: 'prompt' }),
     [error, setError] = useState('');
   const [tracker, setTracker] = useState(createMobilityState),
-    [simulation, setSimulation] = useState(false),
     [expanded, setExpanded] = useState(false);
   const trackerRef = useRef(tracker),
     routesRef = useRef(routes),
     planRef = useRef(plan),
-    simRef = useRef(false),
     audioCleanup = useRef(null),
     audioGeneration = useRef(0),
     lastNotice = useRef('');
@@ -103,7 +81,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
     setTracker(next);
     return next;
   }, []);
-  const activeRoutes = simulation ? simulationRoutes : routes;
+  const activeRoutes = routes;
   const planKey = JSON.stringify([
     plan?.destination?.stationId,
     (plan?.legs || []).map((leg) => [
@@ -148,8 +126,6 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
       localStorage.setItem(KEY, String(value));
     } catch {}
     if (!value) {
-      simRef.current = false;
-      setSimulation(false);
       change(() => createMobilityState());
     }
   };
@@ -219,7 +195,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
     };
   }, [refreshPermissions]);
   useEffect(() => {
-    if (!enabled || simulation || navigation?.paused || permissions.location !== 'granted') return undefined;
+    if (!enabled || navigation?.paused || permissions.location !== 'granted') return undefined;
     return watchMobility(
       (sample) => {
         if (navigationRef.current) {
@@ -238,7 +214,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
       },
       (e) => setError(e?.message || '위치 정보를 가져올 수 없습니다.'),
     );
-  }, [enabled, simulation, permissions.location, navigation?.paused, change]);
+  }, [enabled, permissions.location, navigation?.paused, change]);
   useEffect(() => {
     const hide = () => {
       if (document.hidden) stopAudio();
@@ -260,7 +236,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
         : tracker.prompt
           ? `${tracker.prompt.type}:${tracker.prompt.stop?.id || ''}`
           : '';
-    if (notice && notice !== lastNotice.current && !simulation) {
+    if (notice && notice !== lastNotice.current && !navigation) {
       const body = tracker.deviated
         ? '경로를 이탈했습니다. 현재 위치에서 돌아가는 경로를 다시 추천할까요?'
         : tracker.transferDetected
@@ -273,7 +249,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
         .catch(() => setError(body));
     }
     lastNotice.current = notice;
-  }, [tracker.deviated, tracker.transferDetected, tracker.prompt, simulation]);
+  }, [tracker.deviated, tracker.transferDetected, tracker.prompt, !!navigation]);
   useEffect(() => {
     if (tracker.prompt || tracker.transferDetected || tracker.deviated || tracker.status === 'candidate')
       setExpanded(true);
@@ -325,7 +301,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
   const confirm = (type) => {
     change((s) => {
       let next = confirmMobility(s, type, activeRoutes, plan);
-      if (!simulation && ['board', 'alight', 'transfer'].includes(type)) {
+      if (['board', 'alight', 'transfer'].includes(type)) {
         try {
           const saved = JSON.parse(localStorage.getItem(EVENTS_KEY) || '[]');
           const recordState =
@@ -362,69 +338,7 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
       return next;
     });
   };
-  const simulate = (kind) => {
-    simRef.current = true;
-    setSimulation(true);
-    setExpanded(true);
-    const now = Date.now();
-    let s = createMobilityState();
-    const feed = (lat, speedKmh, seconds, activity) => {
-      s = updateMobility(
-        s,
-        { lat, lng: 127.129, speedKmh, timestamp: now + seconds * 1000, accuracy: 10, activity },
-        simulationRoutes,
-      );
-    };
-    feed(37.411, 3, 0, 'WALKING');
-    feed(37.4112, 14, 5);
-    feed(37.4115, 18, 12);
-    feed(37.4119, 20, 20);
-    if (kind !== 'overlap') {
-      s = chooseRoute(s, 'sim-60', simulationRoutes);
-      s = { ...s, targetStopId: 'c' };
-    }
-    if (kind === 'transfer') {
-      feed(37.414, 0, 30);
-      feed(37.414, 3, 36, 'WALKING');
-      feed(37.4142, 14, 42);
-      feed(37.4145, 18, 50);
-      feed(37.4148, 20, 58);
-    }
-    if (kind === 'deviation') {
-      const shifted = simulationRoutes.map((r) => ({
-        ...r,
-        stops: r.stops.map((stop) => ({ ...stop, lng: stop.lng - 0.02 })),
-      }));
-      s = updateMobility(
-        s,
-        { lat: 37.4114, lng: 127.1287, speedKmh: 20, timestamp: now + 30000, accuracy: 10 },
-        shifted,
-      );
-      s = updateMobility(
-        s,
-        { lat: 37.4114, lng: 127.1287, speedKmh: 20, timestamp: now + 65000, accuracy: 10 },
-        shifted,
-      );
-    }
-    trackerRef.current = s;
-    setTracker(s);
-  };
-  const exitSimulation = () => {
-    simRef.current = false;
-    setSimulation(false);
-    change(() => createMobilityState());
-  };
-  const destination = simulation
-    ? {
-        id: '206000188',
-        stationId: '206000188',
-        name: '미금역.청솔마을',
-        stationName: '미금역.청솔마을',
-        lat: 37.3502,
-        lng: 127.1088,
-        position: { lat: 37.3502, lng: 127.1088 },
-      }
-    : plan?.destination || plan?.destinationStop || plan?.alightStop || targetStop;
+  const destination = plan?.destination || plan?.destinationStop || plan?.alightStop || targetStop;
   const canReroute = !!(
     destination &&
     (destination.stationId || destination.id || point(destination)) &&
@@ -434,7 +348,6 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
     if (!tracker.position || !canReroute) return;
     const position = { lat: tracker.position.lat, lng: tracker.position.lng };
     change((s) => ({ ...s, deviated: false, offRouteSince: s.position?.timestamp ?? null }));
-    if (simulation) exitSimulation();
     onReroute(position, destination);
   };
   return {
@@ -480,16 +393,13 @@ export function useMobilitySession({ routes = [], plan = null, arrivals = [], on
         offRouteSince: s.position?.timestamp ?? null,
       })),
     reroute,
-    simulation,
-    simulate,
-    exitSimulation,
     expanded,
     setExpanded,
     map: {
       tracking:
-        (enabled || simulation) &&
+        enabled &&
         !!tracker.position &&
-        (simulation || tracker.status !== 'idle' || !!tracker.prompt || tracker.deviated),
+        (tracker.status !== 'idle' || !!tracker.prompt || tracker.deviated),
       position: tracker.position,
       targetStop,
       deviated: tracker.deviated,

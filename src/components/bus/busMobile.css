@@ -1,4 +1,4 @@
-@media (max-width: 768px) {
+@media (width < 768px) {
   .bus-search-panel {
     padding: 10px;
   }
@@ -8,7 +8,7 @@
   }
 
   .bus-search-panel button {
-    min-block-size: 32px;
+    min-block-size: 40px;
     min-inline-size: 0;
   }
 
@@ -18,12 +18,12 @@
   }
 
   .bus-search-favorites button {
-    min-block-size: 32px;
+    min-block-size: 40px;
     padding-block: 4px;
   }
 
   .bus-search-route > button {
-    min-block-size: 32px;
+    min-block-size: 40px;
   }
 }
 
@@ -31,4 +31,14 @@
   .bus-search-panel [role="tab"] {
     padding-inline: 6px;
   }
+}
+
+@media (pointer: coarse) {
+  .bus-app .bus-info :is(button, label:has(input[type="checkbox"])) { min-height: 44px; }
+}
+@media (768px <= width < 1024px) {
+  .bus-search-panel > :not([hidden]) ~ :not([hidden]) { margin-top: 8px; }
+  .bus-search-panel :is(button, [role=tab]) { padding-inline: 6px; }
+  .bus-search-panel input { min-width: 0; }
+  .bus-info .arrival-card .flex { flex-wrap: wrap; }
 }

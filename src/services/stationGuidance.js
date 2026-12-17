@@ -38,7 +38,7 @@ export function isMokryeonSkStation(stationOrHints) {
 }
 
 /**
- * 야탑3치안센터 하행 (테크노파크·아파트동 방면) 판정
+ * 야탑3치안센터 하행 (테크노파크·아파트동 방향) 판정
  */
 export function isYatap3DownboundStation(stationOrHints) {
   if (!stationOrHints) return false;
@@ -65,7 +65,7 @@ export function getStationGuidance(stationOrHints) {
       stationKey: 'YATAP3_DOWNBOUND',
       titleKo: '무정차 통과 주의',
       messageKo: '이 정류장은 버스가 무정차 통과합니다.',
-      detailKo: '테크노파크·아파트동 방면 하행 정류장은 버스가 정차하지 않고 통과하므로 인접 정류장을 이용해 주세요.',
+      detailKo: '테크노파크·아파트동 방향 하행 정류장은 버스가 정차하지 않고 통과하므로 인접 정류장을 이용해 주세요.',
     };
   }
 

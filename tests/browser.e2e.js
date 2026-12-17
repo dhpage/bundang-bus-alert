@@ -1,5 +1,6 @@
 // npm run build && npm run test:e2e. No production API, credentials or browser profile are used.
 import test from 'node:test';
+import { checkBusProjection50, checkHomeUi50, checkMapUi50 } from './mapUi50.e2e.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -70,15 +71,15 @@ test('두 빌드 진입점은 각자의 버전·매니페스트·아이콘과 �
   const read = path => readFile('dist/' + path, 'utf8');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-  assert.equal(pkg.version, '4.10.0-beta.1');
+  assert.equal(pkg.version, '5.0.0');
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   for (const [entry, prefix, start] of [['index', '', '/'], ['admin', 'admin-', '/admin']]) {
     const html = await read(entry + '.html');
-    const manifestPath = prefix + 'manifest.webmanifest';
+    const manifestPath = prefix + 'manifest.json';
     const manifest = JSON.parse(await read(manifestPath));
-    assert.match(html, /<title>.*v4\.10 Beta<\/title>/);
-    assert.match(manifest.description, /v4\.10 Beta/);
+    assert.match(html, /<title>.*v5\.0<\/title>/);
+    assert.match(manifest.description, /v5\.0/);
     assert.ok(html.includes('href="/' + manifestPath + '"'));
     assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], [start, start, start]);
     assert.equal(manifest.display, 'standalone');
@@ -132,13 +133,13 @@ function testFunctions(deps) {
             { ...seohyeon, mobileNo: '07122', stationSeq: 4 },
           ]);
           const normalRoute = {
-            routeId: '204000703', routeName: '703', routeType: 'CITY',
+            routeId: '204000703', routeName: '703', routeType: 'CITY', companyName: '성남시내버스',
             upFirstTime: '05:20', upLastTime: '23:10', peekAlloc: 10, nPeekAlloc: 15, metadataProvider: 'GBIS',
           };
           const delayedRoute = resolved
-            ? { routeId: '204000704', routeName: '704', routeType: 'CITY', upFirstTime: '05:40', upLastTime: '22:50', peekAlloc: 12, nPeekAlloc: 18, metadataProvider: 'GBIS_PUBLIC' }
-            : { routeId: '204000704', routeName: '704', routeType: 'CITY' };
-          const missingRoute = { routeId: '204000705', routeName: '705', routeType: 'CITY' };
+            ? { routeId: '204000704', routeName: '704', routeType: 'CITY', companyName: '성남시내버스', upFirstTime: '05:40', upLastTime: '22:50', peekAlloc: 12, nPeekAlloc: 18, metadataProvider: 'GBIS_PUBLIC' }
+            : { routeId: '204000704', routeName: '704', routeType: 'CITY', companyName: '성남시내버스' };
+          const missingRoute = { routeId: '204000705', routeName: '705', routeType: 'CITY', companyName: '성남시내버스' };
           const rows = [
             ...normalizeArrivals([{ routeId: '204000703', routeName: '703', stationId: yatap.stationId, staOrder: 3, predictTime1: 4, locationNo1: 2 }], {
               stationId: yatap.stationId, fetchedAt: '2026-12-16T10:00:00+09:00', routeBundle: { stations: stops, routeInfo: normalRoute },
@@ -232,7 +233,7 @@ async function browser49(t, deps) {
   };
 }
 
-test('v4.9 Beta 커뮤니티 가입, 글·댓글 수정, 신고·차단, 관리자 조치와 회원 탈퇴', { timeout: 110000 }, async t => {
+test('v4.9 커뮤니티 가입, 글·댓글 수정, 신고·차단, 관리자 조치와 회원 탈퇴', { timeout: 110000 }, async t => {
   const deps = {
     store: createMemoryFeedbackStore(),
     communityStore: createMemoryCommunityStore(),
@@ -242,14 +243,14 @@ test('v4.9 Beta 커뮤니티 가입, 글·댓글 수정, 신고·차단, 관리�
   await checkCommunity49({ createPage, adminPassword: deps.adminPassword, visible, hidden, tab, fits });
 });
 
-test('v4.9 Beta 교통 가계부의 출발지·도착지 노선·정류장과 요금 검증', { timeout: 75000 }, async t => {
+test('v4.9 교통 가계부의 출발지·도착지 노선·정류장과 요금 검증', { timeout: 75000 }, async t => {
   const createPage = await browser49(t, { store: createMemoryFeedbackStore(), adminPassword: randomUUID() });
   const page = await createPage();
   await page.goto('/');
   await checkLedger49(page);
 });
 
-test('v4.10 Beta 비밀 채팅 실시간 수신·PIN 복구·강퇴·키 교체·차단과 화면 크기별 가로 넘침', { timeout: 110000 }, async t => {
+test('v5.0 비밀 채팅 실시간 수신·PIN 복구·강퇴·키 교체·차단과 화면 크기별 가로 넘침', { timeout: 110000 }, async t => {
   const createPage = await browser49(t, {
     endpoints: {
       chat: executeChat,
@@ -278,11 +279,13 @@ const routeTransfer = region => region.getByRole('list', { name: '추천 경로 
 const routePlanResponse = response => response.url().endsWith('/route-plan') && response.request().method() === 'POST';
 
 function navigationEndpoints() {
-  const firstLines = lines.filter(line => ['703', '704'].includes(line.routeName));
-  const newLines = firstLines.map(line => ({
+  // The route-shape endpoint authorizes official IDs, independent of fixture display numbers.
+  const firstLines = lines.filter(line => ['703', '704'].includes(line.routeName))
+    .map((line, index) => ({ ...line, routeId: ['204000012', '204000013'][index] }));
+  const newLines = firstLines.map((line, index) => ({
     ...line,
     routeName: String(Number(line.routeName) + 10),
-    routeId: String(Number(line.routeId) + 10),
+    routeId: ['204000018', '204000022'][index],
   }));
   const roads = new Map([...firstLines, ...newLines, lines.find(line => line.routeName === '701')]
     .map(({ routeId, stops }, roadIndex) => {
@@ -317,6 +320,7 @@ function navigationEndpoints() {
       const candidate = body.data.candidates.find(row => row.type === 'TRANSFER');
       assert.ok(candidate, '테스트에 필요한 환승 경로가 없습니다.');
       const busLegs = candidate.legs.filter(leg => leg.mode === 'BUS');
+      busLegs.forEach((leg, index) => { leg.routeId = firstLines[index].routeId; });
       if (isReroute) {
         candidate.id = 'E2E-replacement-transfer';
         busLegs.forEach((leg, index) => {
@@ -474,6 +478,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     assert.equal(await user.getByRole('button', { name: /경로 (찾기|안내)/ }).count(), 1);
     await tab(user, '설정');
     const toggles = user.getByRole('region', { name: '선택된 메뉴 화면' }).locator('button[aria-expanded]');
+    await visible(toggles);
     assert.equal(await toggles.count(), 2);
     const widths = () => toggles.evaluateAll(buttons => buttons.flatMap(button => {
       const card = button.closest('section');
@@ -575,6 +580,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       }
     }
     await checkConnector();
+    await checkBusProjection50(user);
     for (const zoom of ['in', 'out']) {
       const before = await dispersed.first().getAttribute('data-display-coord');
       await user.locator('.maplibregl-ctrl-zoom-' + zoom).click();
@@ -606,19 +612,20 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     }
     await user.setViewportSize({ width: 390, height: 844 });
   });
-  await t.test('Beta 공지, 테마 저장·새로고침, 시스템 색상 변경과 관리자·지도 동기화', async () => {
+  await t.test('정식 공지, 테마 저장·새로고침, 시스템 색상 변경과 관리자·지도 동기화', async () => {
     const other = await userContext.newPage();
     await other.goto('/admin');
     await visible(other.locator('input[type=password]'));
     await user.emulateMedia({ colorScheme: 'light' });
     await tab(user, '공지사항');
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.10 Beta', { exact: true }));
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.8 Dev', { exact: true }));
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7 Dev', { exact: true }));
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6 Dev', { exact: true }));
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4 Dev', { exact: true }));
-    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3 Dev', { exact: true }));
-    await visible(user.getByText('v4.1 (Dev 승격)'));
+    await visible(user.getByRole('heading', { name: /v5\.0 정식 출시 및 갤럭시 스토어/ }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.10', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.8', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.7', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.6', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.4', { exact: true }));
+    await visible(user.getByRole('region', { name: '선택된 메뉴 화면' }).getByText('v4.3', { exact: true }));
+    await visible(user.getByText('v4.1 (테마와 검색 개선)'));
     await tab(user, '설정');
     const theme = async (page, name) => {
       await page.locator('html[data-theme="' + name + '"]').waitFor({ state: 'attached' });
@@ -745,7 +752,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await visible(results.getByRole('button').filter({ hasText: '서현역.AK플라자' }));
     await submit('판교 가는 광역버스');
     await visible(results.getByText(/판교.*광역 노선/));
-    await visible(results.getByText('1500-2번 노선', { exact: true }));
+    await visible(results.getByText('9003번 노선', { exact: true }));
     assert.doesNotMatch(await results.innerText(), /시내버스|마을버스/);
   });
   const panel = user.locator('section[aria-labelledby=station-arrival-heading]');
@@ -758,8 +765,8 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       const direction = result.locator('[data-station-direction]');
       await visible(direction);
       assert.equal(await direction.count(), 1);
-      assert.match((await direction.innerText()).trim(), /^(?:[^\n]+) 방면$/);
-      assert.equal(((await result.innerText()).match(/방면/g) || []).length, 1);
+      assert.match((await direction.innerText()).trim(), /^(?:[^\n]+) 방향$/);
+      assert.equal(((await result.innerText()).match(/방향/g) || []).length, 1);
     }
   });
   await t.test('50·60번 선경아파트 시점 잠금, 독립 카드 펼침과 지도 이름 전용 표시', async () => {
@@ -767,10 +774,11 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await user.getByRole('tab', { name: '통합', exact: true }).click();
     await submit('선경아파트');
     await results.getByRole('button').filter({ hasText: /선경아파트.*테크노파크/ }).first().click();
-    await visible(panel.getByText(/다음 정류장: 테크노파크.아파트동/));
+    await visible(panel.getByText(/테크노파크.아파트동 방향/));
+    assert.doesNotMatch(await panel.innerText(), /다음\s?정류장\s?:|방향\s*방향/);
     const pin = user.locator('.maplibregl-marker[aria-label*="선경아파트"]');
     await visible(pin.getByText('선경아파트', { exact: true }));
-    assert.doesNotMatch(await pin.innerText(), /방면|다음|테크노파크/);
+    assert.doesNotMatch(await pin.innerText(), /방향|다음|테크노파크/);
     await visible(panel.getByText('시점', { exact: true }));
     assert.equal(await panel.getByText('시점', { exact: true }).count(), 2);
     assert.equal(await panel.locator('article.arrival-card input[type=checkbox]:visible').count(), 0);
@@ -817,18 +825,23 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
         return signal && Math.abs(signal.x + signal.width / 2 - map.x - map.width / 2) < 1.5 &&
           Math.abs(signal.y + signal.height / 2 + dy - map.y - map.height / 2) < 1.5;
       }, offset);
-      assert.match(await marker.getAttribute('title'), /서현로·황새울로.*주기 추정/);
+      assert.match(await marker.getAttribute('aria-label'), /서현로·황새울로.*주기 추정/);
     }
   });
   await t.test('390·820·1024·1180·1366px에서 도착 카드, 지도 분할, 터치 크기와 하단 여백', async () => {
-    for (const [width, height] of [[390, 844], [820, 1180], [1024, 768], [1180, 820], [1366, 850]]) {
+    for (const [width, height] of [[390, 844], [820, 1180], [1024, 768], [1180, 820], [1280, 800], [1366, 850], [1920, 1080]]) {
       await user.setViewportSize({ width, height });
       await fits(user);
       await visible(panel);
       const frame = await user.locator('.bus-map-frame').boundingBox();
       const card = await panel.boundingBox();
-      if (width >= 1024) {
-        assert.ok(frame.x + frame.width <= card.x + 1 && card.width >= 420);
+      if (width >= 768) {
+        // 좌우 거대 여백 금지: 지도+카드 묶음이 화면 폭의 90% 이상을 사용
+        const used = Math.max(frame.x + frame.width, card.x + card.width) - Math.min(frame.x, card.x);
+        assert.ok(used / width >= 0.9, '좌우 여백 과다 ' + JSON.stringify({ width, used }));
+      }
+      if (width >= 768) {
+        assert.ok(frame.x + frame.width <= card.x + 1 && card.width >= 280, JSON.stringify({ width, frame, card }));
         assert.ok(frame.width / card.width >= 1 && frame.width / card.width <= 1.5);
       } else assert.ok(frame.y + frame.height <= card.y + 1);
       if (width >= 768 && width <= 1280) {
@@ -838,6 +851,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
         assert.ok((await user.getByLabel('내 위치 복귀').first().boundingBox()).height >= 44);
         assert.ok((await user.locator('nav:visible button').first().boundingBox()).height >= 40);
       }
+      await user.locator('.bus-info').evaluate(el => { el.scrollTop = el.scrollHeight; });
       await user.evaluate(() => scrollTo(0, document.body.scrollHeight));
       const bottom = await panel.boundingBox();
       const footer = await user.locator('footer').last().boundingBox();
@@ -961,6 +975,7 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await routeSection.getByLabel('경로 찾기 닫기').click();
     assert.equal(await user.locator('[data-route-marker]').count(), 0);
 
+    await visible(user.getByRole('region', { name: '원터치 루틴' }).getByRole('button', { name: /바로 안내/ }));
     // 새로고침 후 기존 즐겨찾기 패널에서 저장된 경로 원클릭 재탐색 확인
     await user.reload();
     await user.getByRole('button', { name: '즐겨찾기 열기' }).first().click();
@@ -1011,24 +1026,10 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
     await user.getByLabel('경로 찾기 닫기').click();
     await user.setViewportSize({ width: 390, height: 844 });
   });
-  await t.test('v4.5 실시간 탑승 설정과 시뮬레이션, 재탐색을 3개 화면 크기와 두 테마에서 확인한다', async () => {
+  await t.test('실시간 탑승 설정과 마이크 해제, 주행 도구 제거를 3개 화면 크기와 두 테마에서 확인한다', async () => {
     const menu = user.getByRole('region', { name: '선택된 메뉴 화면' });
-    const popup = user.locator('aside[aria-label="실시간 속도계"]');
-    const button = (container, name) => container.getByRole('button', { name, exact: true });
     const toggle = menu.getByLabel('버스 탑승 감지 및 속도계 팝업', { exact: true });
-    const mic = menu.getByLabel('교통카드 소리 감지 (실험실 베타)', { exact: true });
-    const exit = async () => {
-      await button(popup, '시뮬레이션 종료').click();
-      await hidden(popup);
-    };
-    const checkPopup = async () => {
-      await visible(popup.getByText('km/h', { exact: true }));
-      const box = await popup.boundingBox();
-      const viewport = user.viewportSize();
-      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width &&
-        box.y + box.height <= viewport.height, JSON.stringify({ box, viewport }));
-      await fits(user);
-    };
+    const mic = menu.getByLabel('교통카드 소리 감지 (실험실)', { exact: true });
     for (const [width, height] of [[390, 844], [820, 1180], [1366, 850]]) {
       await user.setViewportSize({ width, height });
       for (const mode of ['light', 'dark']) {
@@ -1038,8 +1039,9 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
         const expand = menu.getByRole('button', { name: /실시간 탑승 · 속도계 설정/ });
         const widths = () => menu.locator('section').evaluateAll(els => els.map(el => el.offsetWidth));
         const before = await widths();
-        await expand.click();
-        assert.deepEqual(await widths(), before);
+        if (await expand.getAttribute('aria-expanded') !== 'true') await expand.click();
+        await visible(mic);
+        if (before.length) assert.deepEqual((await widths()).slice(0, before.length), before);
         assert.equal(await mic.isChecked(), false);
         assert.equal(await toggle.isChecked(), true);
         if (width === 390 && mode === 'light') {
@@ -1069,37 +1071,8 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
         assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-enabled')), 'false');
         await toggle.check();
         assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-enabled')), 'true');
-        await button(menu, '겹치는 60·241번').click();
-        await checkPopup();
-        await visible(button(popup, '241번'));
-        await visible(button(popup, '60번'));
-        const use60 = mode === 'light';
-        await button(popup, use60 ? '60번' : '241번').click();
-        await popup.getByLabel('하차·환승 정류장 선택').selectOption({ label: use60 ? '판교역' : '서현역' });
-        await visible(popup.getByText(/정류장까지 약 \d+분 \(\d+정거장\)/));
-        await checkPopup();
-        await exit();
-        await button(menu, '환승').click();
-        await visible(popup.getByText(/환승하셨나요/));
-        await checkPopup();
-        await button(popup, '환승 확인').click();
-        await hidden(popup.getByText(/환승하셨나요/));
-        await exit();
-        await button(menu, '경로 이탈').click();
-        await visible(popup.getByText(/경로를 이탈했습니다/));
-        await checkPopup();
-        const request = user.waitForRequest(r => r.url().endsWith('/route-plan') && r.method() === 'POST');
-        await button(popup, '경로 다시 추천').click();
-        const params = (await request).postDataJSON();
-        assert.deepEqual(params.origin.position, { lat: 37.4114, lng: 127.1287 });
-        assert.equal(params.destination.stationId, '206000188');
-        await hidden(popup);
-        await visible(user.getByLabel('출발지 정류장 또는 장소 검색'));
-        await visible(user.locator('[data-route-marker="destination"]'));
-        await visible(button(user, '선택한 경로 안내 시작'));
+        assert.doesNotMatch(await menu.innerText(), /시뮬레이션|모의 주행|가상 주행|\bBeta\b|\bDev\b/);
         await fits(user);
-        await user.getByLabel('경로 찾기 닫기').click();
-        assert.equal(await user.evaluate(() => localStorage.getItem('bundang-mobility-confirmed-events')), null);
       }
     }
     await user.setViewportSize({ width: 390, height: 844 });
@@ -1217,8 +1190,8 @@ test('PC·태블릿·모바일 화면, 정류장, 양방향 대화와 두 PWA를
       await adminNotice(revised).getByRole('button', { name: '삭제', exact: true }).click();
       await hidden(adminNotice(revised));
       await hidden(publicTitle(revised));
-      await visible(publicNotices.getByText('v4.10 Beta', { exact: true }));
-      await visible(publicNotices.getByText('v4.9 Beta', { exact: true }));
+      await visible(publicNotices.getByText('v5.0', { exact: true }));
+      await visible(publicNotices.getByText('v4.9', { exact: true }));
     } finally {
       await noticeAdmin.close();
     }
@@ -1280,8 +1253,8 @@ test('GPS 안내 두 구간의 재탑승 기록, 이용자별 환승 요금과 �
     };
     navigator.geolocation.clearWatch = key => watches.delete(key);
     window.sendFix = ({ x, y }) => {
-      timestamp += 15000;
-      const coords = { latitude: y, longitude: x, speed: 4, heading: 175, accuracy: 5 };
+      timestamp = Math.max(timestamp + 1, Date.now());
+      const coords = { latitude: y, longitude: x, speed: 4, heading: null, accuracy: 5 };
       for (const callback of watches.values()) callback({ coords, timestamp });
     };
   });
@@ -1296,11 +1269,11 @@ test('GPS 안내 두 구간의 재탑승 기록, 이용자별 환승 요금과 �
   const openLedger = () => tab(page, '교통 가계부');
   const waitForCount = n => page.waitForFunction(n => document.querySelectorAll('[data-ledger] [data-ledger-row]').length === n, n);
   const amount = (locator, fare) => locator.filter({ hasText: new RegExp(`(?:^|[^0-9,])${fare.toLocaleString('ko-KR')}원`) });
-  const popup = page.locator('aside[aria-label="실시간 속도계"]');
+  const popup = page.locator('[data-navigation-panel]');
   const confirmAt = async (stop, prompt) => {
     await page.evaluate(stop => window.sendFix(stop), stop);
     await visible(popup.getByText(prompt));
-    await popup.getByRole('button', { name: '확인', exact: true }).click();
+    await popup.getByRole('button', { name: '다음 단계 넘기기', exact: true }).click();
   };
   let accumulatedFare = 0;
   for (const [index, [fareType, fare]] of [['adult', 1650], ['youth', 1160], ['child', 830]].entries()) {
@@ -1384,7 +1357,7 @@ test('GPS 안내 두 구간의 재탑승 기록, 이용자별 환승 요금과 �
   assert.deepEqual(errors, []);
 });
 
-test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부와 AI 진입', { timeout: 100000 }, async t => {
+test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부와 AI 진입', { timeout: 180000 }, async t => {
   const server = await preview({
     plugins: [testFunctions({
       store: createMemoryFeedbackStore(), adminPassword: randomUUID(), endpoints: navigationEndpoints(),
@@ -1410,15 +1383,31 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   }));
   await page.addInitScript(() => {
     let id = 0;
-    const watches = new Set();
-    navigator.geolocation.watchPosition = () => {
-      watches.add(++id);
+    const watches = new Map();
+    navigator.geolocation.watchPosition = receive => {
+      watches.set(++id, receive);
       return id;
     };
     navigator.geolocation.clearWatch = key => watches.delete(key);
     window.activeGpsWatches = () => watches.size;
+    window.sendFix = ({ lat, lng, speed }) => {
+      const coords = { latitude: lat, longitude: lng, speed, heading: null, accuracy: 5 };
+      for (const receive of watches.values()) receive({ coords, timestamp: Date.now() });
+    };
+    window.vibrations = [];
+    navigator.vibrate = pattern => { window.vibrations.push(pattern); return true; };
   });
+  await page.context().setGeolocation({ latitude: 37.4, longitude: 127.13 });
   await page.goto('/');
+  let clock = Date.parse(WEEKDAY_MORNING);
+  const fix = async (stop, speed = 0, delta = 6000) => {
+    const point = stop.position ?? stop;
+    await page.clock.setFixedTime(new Date(clock += delta));
+    await page.evaluate(data => {
+      if (!window.activeGpsWatches()) throw Error('GPS 구독 없음');
+      window.sendFix(data);
+    }, { lat: point.lat ?? point.y, lng: point.lng ?? point.x, speed });
+  };
   const button = (container, name) => container.getByRole('button', { name, exact: true });
   const panel = page.locator('[data-navigation-panel]');
   const panelAt = (attr, value) => panel.and(page.locator(`[data-${attr}="${value}"]`));
@@ -1431,9 +1420,10 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   const eta = '[data-eta-minutes]';
   const map = page.locator('[data-map-geometry]');
   const oldCanvas = await page.locator('.maplibregl-canvas').elementHandle();
+  await checkHomeUi50(page);
   const gpsBaseline = await page.evaluate(() => window.activeGpsWatches());
   const events = () => page.evaluate(() => JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events') || '[]'));
-  const nextButton = button(panel, '다음 단계');
+  const nextButton = button(panel, '다음 단계 넘기기');
   const next = () => nextButton.click();
   const waitForRoad = async (source = '[data-geometry-source=gbis_road]') => {
     const road = page.locator(source);
@@ -1448,6 +1438,7 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   const { data: firstPlan } = await (await initialResponse).json();
   const [firstCandidate] = firstPlan.candidates;
   await visible(routeTransfer(routeFinder));
+  await checkMapUi50(page);
   await button(routeFinder.getByRole('list', { name: '추천 경로 목록' }), '안내 시작').click();
   await visible(panelAt('route-id', firstCandidate.id));
   await waitForRoad();
@@ -1479,27 +1470,91 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
     }
   }
   await page.setViewportSize({ width: 1366, height: 850 });
-  await button(panel, '시뮬레이션 실행').click();
   await phase('walk');
   await visible(activeStep.filter({ hasText: /도보/ }));
-  await page.waitForFunction(count => window.activeGpsWatches() <= count, gpsBaseline);
   await next();
-  await phase('wait');
+  await visible(panel.getByText(/GPS.*위치|위치.*GPS/));
+  await phase('walk');
+  await fix(migeum);
   await next();
+  await visible(panel.getByText(/아직 다음 단계 위치에 도달하지 않았습니다.*약 [0-9]+m 남음/));
+  await phase('walk');
+  await button(panel, '안내 종료').click();
+  await hidden(panel);
+  const partial = page.getByRole('dialog', { name: '지금까지 탄 버스만 가계부에 저장할까요?' });
+  assert.equal(await partial.count(), 0);
+  assert.deepEqual(await events(), []);
+
+  // Exercise the same live route from the saved routine, without a test-only mode.
+  await routeFinder.getByLabel('현재 경로 즐겨찾기').click();
+  const routine = page.getByRole('region', { name: '원터치 루틴' });
+  // The card must name the wait source: live arrival ("실시간") or schedule estimate ("시간표").
+  await visible(routine.getByText(/703번 · (?:실시간|시간표) · .*총 약 [0-9]+분/)).catch(async error => {
+    throw new Error('루틴 카드 본문: ' + await routine.innerText() + ' / ' + error.message);
+  });
+  await routine.getByRole('button', { name: /바로 안내/ }).click();
+  await waitForRoad('[data-geometry-source=gbis_road], [data-geometry-source=cache]');
+  const firstBus = firstCandidate.legs.find(leg => leg.mode === 'BUS');
+  const midpoint = firstBus.passStations[0];
+  const startAgain = async () => {
+    await button(routeFinder, '선택한 경로 안내 시작').click();
+    await phase('walk');
+    await waitForRoad('[data-geometry-source=gbis_road], [data-geometry-source=cache]');
+  };
+  const reachStop = async () => {
+    await fix(yatap);
+    await fix(yatap);
+    await phase('wait');
+    await fix(yatap);
+  };
+  await reachStop();
+  // Three real samples progressing along the first GBIS road segment.
+  for (const t of [0.09, 0.18, 0.27]) {
+    await fix({ lat: yatap.y + (seohyeon.y - yatap.y) * t / 8,
+      lng: yatap.x + ((seohyeon.x - yatap.x) / 8 - Math.sin(Math.PI / 8) * .003) * t }, 6);
+  }
   await phase('ride');
   await visible(activeStep.filter({ hasText: /703/ }));
-  await visible(speed.getByText(/km\/h/));
   const departureEta = Number(await speed.locator(eta).getAttribute('data-eta-minutes'));
-  const departureStops = Number(await speed.locator(stoppedAt).getAttribute('data-stops-left'));
-  assert.ok(departureEta > 0);
-  assert.ok(departureStops > 1);
-  await next();
+  assert.equal(Number(await speed.locator(stoppedAt).getAttribute('data-stops-left')), 2);
+  await fix(midpoint, 10, 130000);
   await visible(speed.getByText(/36(?:\.0)?\s*km\/h/));
-  const movingEta = Number(await speed.locator(eta).getAttribute('data-eta-minutes'));
-  const movingStops = Number(await speed.locator(stoppedAt).getAttribute('data-stops-left'));
-  assert.ok(movingEta < departureEta, JSON.stringify({ movingEta, departureEta }));
-  assert.ok(movingStops < departureStops, JSON.stringify({ movingStops, departureStops }));
+  await visible(speed.locator('[data-stops-left="1"]'));
+  assert.ok(Number(await speed.locator(eta).getAttribute('data-eta-minutes')) < departureEta);
+  await visible(panel.locator('[data-alight-alert="1"]').filter({ hasText: /환승.*준비|하차.*준비/ }));
+  assert.ok(await page.evaluate(() => window.vibrations.length > 0));
   await next();
+  await visible(panel.getByText(/아직 다음 단계 위치에/));
+  await phase('ride');
+  await button(panel, '안내 종료').click();
+  await visible(partial);
+  assert.match(await partial.innerText(), /703/);
+  assert.doesNotMatch(await partial.innerText(), /704/);
+  assert.match(await partial.innerText(), /1,650원/);
+  await button(partial, '저장하기').click();
+  await hidden(panel);
+  const partialSaved = await events();
+  assert.equal(partialSaved.length, 1);
+  assert.equal(partialSaved[0].routeNo, '703');
+  assert.ok(partialSaved[0].distanceMeters > 1400 && partialSaved[0].distanceMeters < 1700);
+  assert.notEqual(partialSaved[0].alightStop, seohyeon.stationName);
+  await tab(page, '교통 가계부');
+  await visible(page.locator('[data-ledger-row]').filter({ hasText: /703/ }).filter({ hasText: /1,650원/ }));
+  await tab(page, '홈');
+  await startAgain();
+  await reachStop();
+  await next();
+  await phase('ride');
+  await fix(midpoint, 10, 150000);
+  await button(panel, '안내 종료').click();
+  await button(partial, '저장 안 함').click();
+  await hidden(panel);
+  assert.deepEqual(await events(), partialSaved);
+
+  await startAgain();
+  // A real off-route walk triggers a replan without inventing a ride.
+  await fix(migeum);
+  await fix(migeum, 0, 31000);
   await visible(panel.getByText(/경로 이탈/));
   const rerouteResponse = page.waitForResponse(routePlanResponse);
   await button(panel, '경로 재탐색').click();
@@ -1517,25 +1572,30 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   await hidden(panel.getByText(/경로 이탈/));
   await visible(timeline.getByText(/713/));
   await visible(timeline.getByText(/714/));
-  const rode = new Set();
-  for (let step = 0; step < 12 && await nextButton.isVisible(); step++) {
-    if (await panelAt('navigation-phase', 'arrived').isVisible()) break;
-    if (await panelAt('navigation-phase', 'ride').isVisible()) {
-      const stepText = await activeStep.innerText();
-      for (const routeNo of ['713', '714']) if (stepText.includes(routeNo)) rode.add(routeNo);
+  for (const leg of replacement.legs) {
+    if (leg.mode === 'WALK') {
+      await phase('walk');
+      await fix(leg.to);
+      await next();
+    } else {
+      await phase('wait');
+      await fix(leg.boardStation);
+      await next();
+      await phase('ride');
+      await visible(activeStep.filter({ hasText: leg.routeName }));
+      await fix(leg.alightStation, 0, 250000);
+      await fix(leg.alightStation, 0, 9000);
     }
-    await next();
   }
   await phase('arrived');
-  assert.deepEqual([...rode], ['713', '714']);
-  assert.deepEqual(await events(), []);
+  assert.deepEqual(await events(), partialSaved);
   await button(panel, '가계부 기록').click();
   await page.waitForFunction(() =>
-    JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events') || '[]').length === 2
+    JSON.parse(localStorage.getItem('bundang-mobility-confirmed-events') || '[]').length === 3
   );
   const saved = await events();
-  assert.deepEqual(saved.map(event => [String(event.routeNo), event.isTransfer]), [['713', false], ['714', true]]);
-  assert.equal(new Set(saved.map(event => event.id)).size, 2);
+  assert.deepEqual(saved.map(event => [String(event.routeNo), event.isTransfer]), [['703', false], ['713', false], ['714', true]]);
+  assert.equal(new Set(saved.map(event => event.id)).size, 3);
   await button(panel, '안내 종료').click();
   await hidden(panel);
   await visible(routeFinder);
@@ -1549,7 +1609,7 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   const rows = page.locator('[data-ledger-row]');
   await visible(rows.filter({ hasText: /713/ }));
   await visible(rows.filter({ hasText: /714/ }));
-  assert.equal(await rows.count(), 2);
+  assert.equal(await rows.count(), 3);
   await tab(page, '홈');
   await routeFinder.getByLabel('경로 찾기 닫기').click();
 
@@ -1559,7 +1619,7 @@ test('GBIS 도로선을 사용하는 경로 안내·재탐색·환승·가계부
   await ai.getByLabel('AI 질문 전송').click();
   await button(ai, '안내 시작').click();
   await visible(panel);
-  await visible(button(panel, '시뮬레이션 실행'));
+  assert.doesNotMatch(await panel.innerText(), /시뮬레이션|모의 주행/);
   await waitForRoad('[data-geometry-source=gbis_road], [data-geometry-source=cache]');
   await button(panel, '안내 종료').click();
   await hidden(panel);

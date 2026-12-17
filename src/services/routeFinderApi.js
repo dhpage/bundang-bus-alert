@@ -1,3 +1,4 @@
+import { isBlockedTrip, AIRPORT_NOTICE, isAirportStation, isAirportQuery } from './transitPolicy.js';
 /**
  * Frontend client for verified /api/route-plan results.
  */
@@ -17,12 +18,13 @@ export async function planTransitRoute({
   baseUrl,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
-  if (!origin || !destination) {
+  const airport = [origin, destination].some(s => isAirportStation(s) || isAirportQuery(s?.stationName || s?.name || s));
+  if (airport || !origin || !destination) {
     return {
       status: DATA_STATUS.NO_BUSES,
       ok: false,
       isFallback: false,
-      reason: '출발지와 도착지를 모두 선택해 주세요.',
+      reason: airport ? AIRPORT_NOTICE : '출발지와 도착지를 모두 선택해 주세요.',
       fetchedAt: getKstIsoString(),
       origin: null,
       destination: null,
@@ -92,7 +94,7 @@ export async function planTransitRoute({
       serviceStatus: data.serviceStatus || null,
       firstDeparture: data.firstDeparture || null,
       taxiAlternative: data.taxiAlternative || null,
-      candidates: Array.isArray(data.candidates) ? data.candidates : [],
+      candidates: Array.isArray(data.candidates) ? data.candidates.filter(c => !isBlockedTrip(c)) : [],
     };
   } catch (error) {
     if (signal?.aborted) {

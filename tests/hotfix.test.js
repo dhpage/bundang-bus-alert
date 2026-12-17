@@ -20,12 +20,12 @@ test('북향 정류장 직진·우회전·좌회전·유턴 순위와 각도, �
   const u = path('유턴', 0, -1), left = path('왼쪽', -1, 0), right = path('오른쪽', 1, 0);
   const north = path('정북', 0, 1), ne = path('북동', .5, 1), more = path('최빈', 0, 1);
   const pick = (...routes) => representativeDirectionFromRoutes(routes, '현재');
-  assert.equal(pick(u), '유턴 방면');
-  assert.equal(pick(u, left), '왼쪽 방면');
-  assert.equal(pick(left, left, right, u), '오른쪽 방면');
-  assert.equal(pick(right, left, ne, u), '북동 방면');
-  assert.equal(pick(ne, ne, north), '정북 방면');
-  assert.equal(pick(north, more, more), '최빈 방면');
+  assert.equal(pick(u), '유턴 방향');
+  assert.equal(pick(u, left), '왼쪽 방향');
+  assert.equal(pick(left, left, right, u), '오른쪽 방향');
+  assert.equal(pick(right, left, ne, u), '북동 방향');
+  assert.equal(pick(ne, ne, north), '정북 방향');
+  assert.equal(pick(north, more, more), '최빈 방향');
   assert.equal(pick(north.slice(0, 3)), '');
 });
 

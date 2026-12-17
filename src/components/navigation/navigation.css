@@ -5,7 +5,7 @@ body:has([data-guiding]) { overflow: hidden; }
   inset: 0;
   z-index: 100;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(342px, 31vw, 416px);
+  grid-template: minmax(0, 1fr) / minmax(0, 58fr) minmax(0, 42fr);
   gap: 0;
   align-items: stretch;
   background: var(--surface);
@@ -17,6 +17,8 @@ body:has([data-guiding]) { overflow: hidden; }
 [data-guiding] .bus-map-frame { position: relative; top: auto; height: 100%; min-height: 0; }
 [data-guiding] .bundang-map-root { border-radius: 0; min-height: 0; }
 [data-navigation-panel] {
+  min-width: 0;
+  padding-right: env(safe-area-inset-right, 0px);
   grid-area: 1 / 2;
   --accent: #047857;
   --tint: #e6f7ef;
@@ -125,7 +127,7 @@ body:has([data-guiding]) { overflow: hidden; }
   gap: 8px;
   border-top: 1px solid var(--border-color);
 }
-.nav-actions :is(.nav-demo, .nav-hint), .nav-actions .nav-hint + button, .nav-actions button:only-child {
+.nav-actions .nav-hint, .nav-actions .nav-hint + button, .nav-actions button:only-child {
   grid-column: 1 / -1;
 }
 [data-navigation-panel] button {
@@ -134,7 +136,7 @@ body:has([data-guiding]) { overflow: hidden; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 6px 10px;
   font-weight: 700;
   font-size: 13px;

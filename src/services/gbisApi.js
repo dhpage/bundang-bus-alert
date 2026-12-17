@@ -1,10 +1,4 @@
-/**
- * Frontend serverless API client for Bundang Bus Notifier (Dev Stage 2).
- * Calls ONLY `/.netlify/functions/*` endpoints and strictly distinguishes:
- *  1. LIVE: ok: true with active route/buses/arrivals/stations
- *  2. NO_BUSES: ok: true with 0 operating buses or no scheduled arrival (no fake buses mixed in)
- *  3. FALLBACK: network/HTTP/non-JSON/ok: false failure -> automatic Bundang mock fallback
- */
+import { isAirportStation, isBlockedRoute, transitRestriction, RESTRICTED_NOTICE } from './transitPolicy.js';
 
 import { getValidRawEtaSec } from '../engine/eta.js';
 import { buildFunctionUrl } from './apiBase.js';
@@ -13,7 +7,6 @@ import {
   DEFAULT_STATION_ID,
   getKstIsoString,
   getMockNearbyStations,
-  getMockRouteLocations,
   getMockRouteOverview,
   getMockStationArrivals,
   getMockTrafficSignals,
@@ -28,6 +21,7 @@ export const NON_STOP_STATION_PATTERN =
   /\(\s*미정차\s*\)|\[\s*미정차\s*\]|미정차|\(\s*경유\s*\)|\[\s*경유\s*\]|미정차정류소|가상\s*(?:정류[소장]|경유)/i;
 
 export function isNonStopStation(stationOrName) {
+  if (isAirportStation(stationOrName)) return true;
   if (stationOrName && typeof stationOrName === 'object' && stationOrName.isNonStopException === true) {
     return false;
   }
@@ -63,9 +57,9 @@ const STATUS_META_MAP = {
   },
   FALLBACK: {
     status: 'FALLBACK',
-    label: '모의 데이터 폴백',
+    label: '실시간 정보 지연',
     badgeTone: 'amber',
-    description: '서버리스 API 미연결 또는 일시적 장애로 분당 실제 좌표 모의 데이터를 표시합니다.',
+    description: '실시간 정보가 지연되고 있습니다. 잠시 후 다시 시도해 주세요.',
   },
   LOADING: {
     status: 'LOADING',
@@ -259,9 +253,7 @@ async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs 
     const isTimeout = error?.message === 'REQUEST_TIMEOUT' || error?.name === 'AbortError';
     return {
       ok: false,
-      reason: isTimeout
-        ? '서버리스 API 응답 시간이 초과되어 모의 데이터로 전환되었습니다.'
-        : '네트워크 연결 또는 로컬 서버리스 함수 미실행으로 모의 데이터를 표시합니다.',
+      reason: STATUS_META_MAP.FALLBACK.description,
       code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
     };
   } finally {
@@ -275,8 +267,15 @@ async function fetchServerlessEnvelope(path, queryObj = {}, { signal, timeoutMs 
 /**
  * Search bus routes by route number or keyword (filtered to Seongnam carriers).
  */
+function unavailable(reason, data) {
+  return { status: DATA_STATUS.NO_BUSES, reason, isFallback: false, fetchedAt: getKstIsoString(), ...data };
+}
+const emptyOverview = { route: null, stations: [], polyline: [], defaultStation: null };
+
 export async function searchBusRoutes(keyword = '', options = {}) {
   const trimmed = String(keyword || '').trim();
+  const restriction = transitRestriction({ keyword: trimmed });
+  if (restriction) return unavailable(restriction, { routes: [] });
   if (!trimmed) {
     return {
       status: DATA_STATUS.LIVE,
@@ -300,9 +299,7 @@ export async function searchBusRoutes(keyword = '', options = {}) {
   }
 
   const rawRoutes = Array.isArray(result.envelope.data?.routes) ? result.envelope.data.routes : [];
-  const routes = rawRoutes.some((r) => r?.companyName)
-    ? filterSeongnamCarrierRoutes(rawRoutes)
-    : rawRoutes;
+  const routes = filterSeongnamCarrierRoutes(rawRoutes);
 
   return {
     status: DATA_STATUS.LIVE,
@@ -355,6 +352,8 @@ export async function loadNearbyStations({ lat = 37.3852, lng = 127.1232, bounds
  * Search Seongnam bus stations by name or mobileNo.
  */
 export async function searchStations(keyword = '', options = {}) {
+  const restriction = transitRestriction({ keyword });
+  if (restriction) return unavailable(restriction, { stations: [] });
   const trimmed = String(keyword || '').trim();
   if (!trimmed) {
     return {
@@ -454,18 +453,22 @@ export async function loadTrafficSignals(
  */
 export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}) {
   const targetRouteId = String(routeId || DEFAULT_ROUTE_ID).trim();
+  const restriction = transitRestriction({ ...options, routeId: targetRouteId });
+  if (restriction) return unavailable(restriction, emptyOverview);
   const result = await fetchServerlessEnvelope(
     'gbis-route',
     { routeId: targetRouteId },
     options
   );
 
+  if (result.code === 'TRANSIT_RESTRICTED') return unavailable(result.reason, emptyOverview);
   if (!result.ok || !result.envelope.data?.route) {
     const fallback = getMockRouteOverview(targetRouteId);
+    if (!fallback.route) return { ...unavailable(STATUS_META_MAP.FALLBACK.description, emptyOverview), status: DATA_STATUS.FALLBACK, isFallback: true };
     const fallbackStations = (fallback.stations || []).filter((s) => !isNonStopStation(s));
     return {
       status: DATA_STATUS.FALLBACK,
-      reason: result.ok ? '노선 상세 정보가 비어 있어 분당 모의 데이터로 전환되었습니다.' : result.reason,
+      reason: STATUS_META_MAP.FALLBACK.description,
       fetchedAt: getKstIsoString(),
       route: withoutMockTimetable(fallback.route),
       stations: fallbackStations,
@@ -476,7 +479,8 @@ export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}
   }
 
   const { route, stations: rawStations, polyline: rawPolyline } = result.envelope.data;
-  const allStations = Array.isArray(rawStations) ? rawStations : [];
+  if (isBlockedRoute(route) || String(route.routeId) !== targetRouteId) return unavailable(RESTRICTED_NOTICE, emptyOverview);
+  const allStations = Array.isArray(rawStations) ? rawStations.filter(s => !isAirportStation(s)) : [];
   const validPolyline =
     Array.isArray(rawPolyline) && rawPolyline.length > 0
       ? rawPolyline
@@ -503,6 +507,8 @@ export async function loadRouteOverview(routeId = DEFAULT_ROUTE_ID, options = {}
  */
 export async function loadRouteLocations(routeId = DEFAULT_ROUTE_ID, options = {}) {
   const targetRouteId = String(routeId || DEFAULT_ROUTE_ID).trim();
+  const restriction = transitRestriction({ ...options, routeId: targetRouteId });
+  if (restriction) return unavailable(restriction, { buses: [] });
   const result = await fetchServerlessEnvelope(
     'gbis-location',
     { routeId: targetRouteId },
@@ -514,12 +520,12 @@ export async function loadRouteLocations(routeId = DEFAULT_ROUTE_ID, options = {
       status: DATA_STATUS.FALLBACK,
       reason: result.reason,
       fetchedAt: getKstIsoString(),
-      buses: getMockRouteLocations(targetRouteId),
+      buses: [],
       isFallback: true,
     };
   }
 
-  const buses = Array.isArray(result.envelope.data) ? result.envelope.data : [];
+  const buses = Array.isArray(result.envelope.data) ? result.envelope.data.filter(b => !isBlockedRoute(b) && !isAirportStation(b) && (!b.routeId || String(b.routeId) === targetRouteId)) : [];
   if (buses.length === 0) {
     return {
       status: DATA_STATUS.NO_BUSES,
@@ -544,9 +550,11 @@ export async function loadRouteLocations(routeId = DEFAULT_ROUTE_ID, options = {
  * Distinguishes LIVE, NO_BUSES (ok: true with empty or all null firstBus/secondBus), and FALLBACK.
  */
 export async function loadStationArrivals(
-  { stationId, routeId = null, stationSeq = null, stationName = '', mobileNo = '' } = {},
+  { stationId, routeId = null, stationSeq = null, stationName = '', mobileNo = '', ...hints } = {},
   options = {}
 ) {
+  const restriction = transitRestriction({ ...hints, stationId, routeId, stationName, mobileNo });
+  if (restriction) return unavailable(restriction, { arrivals: [] });
   if (!stationId) {
     return {
       status: DATA_STATUS.NO_BUSES,
@@ -566,6 +574,7 @@ export async function loadStationArrivals(
   const result = await fetchServerlessEnvelope('gbis-arrival', query, options);
 
   if (!result.ok) {
+    if (result.code === 'TRANSIT_RESTRICTED') return unavailable(result.reason, { arrivals: [] });
     const mockArrivals = getMockStationArrivals({ stationId, routeId, stationSeq, stationName, mobileNo })
       .map((arrival) => ({ ...arrival, schedule: withoutMockTimetable(arrival.schedule) }));
     return {
@@ -577,7 +586,8 @@ export async function loadStationArrivals(
     };
   }
 
-  const arrivals = Array.isArray(result.envelope.data) ? result.envelope.data : [];
+  const arrivals = Array.isArray(result.envelope.data) ? result.envelope.data.filter(item => !isBlockedRoute(item) && !isAirportStation(item) &&
+    (!routeId || String(item.routeId) === String(routeId))) : [];
   const hasActiveVehicle = arrivals.some(
     (item) => item && [item.firstBus, item.secondBus].some((bus) => getValidRawEtaSec(bus) !== null)
   );

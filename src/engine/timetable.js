@@ -1,3 +1,4 @@
+import { isBlockedRoute, isAirportStation } from '../services/transitPolicy.js';
 /**
  * Pure timetable dispatch estimation engine (Browser & Node.js compatible).
  * Computes service status, next scheduled departure/arrival time (HH:MM),
@@ -405,7 +406,7 @@ function estimateIntervalDispatch({
 
 /** Shared by the API and UI. Only provider-supplied fixed slots are exact. */
 export function estimateTimetableDispatch({ schedule = null, status = 'NO_INFO', nowIso = '' } = {}) {
-  const safe = schedule && typeof schedule === 'object' ? schedule : {};
+  const safe = schedule && typeof schedule === 'object' && !isBlockedRoute(schedule) && !isAirportStation(schedule) ? schedule : {};
   const result = estimateIntervalDispatch({ schedule: safe, status, nowIso });
   const order = toOptionalInt(safe.staOrder);
   const turn = toOptionalInt(safe.turnSeq);

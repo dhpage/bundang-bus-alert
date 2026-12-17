@@ -1,3 +1,4 @@
+import { isBlockedRoute, isAirportQuery, isAirportStation } from '../services/transitPolicy.js';
 /** Plain, deterministic query interpretation shared by UI and future tools. */
 export function parseSearchQuery(input) {
   const query = String(input || '').trim();
@@ -39,6 +40,7 @@ function extractCandidateLabels(candidates = []) {
   return [
     ...new Set(
       (Array.isArray(candidates) ? candidates : [])
+        .filter(c => !isBlockedRoute(c) && !isAirportStation(c))
         .map((c) => (typeof c === 'string' ? c : c?.stationName || c?.routeName || ''))
         .map((s) => String(s).trim())
         .filter(Boolean)
@@ -47,6 +49,7 @@ function extractCandidateLabels(candidates = []) {
 }
 
 export function suggestSearchCorrections(query, candidates = [], limit = 5) {
+  if (isAirportQuery(query)) return [];
   const parsed = parseSearchQuery(query);
   if (parsed.isNatural && parsed.place && parsed.place !== String(query).trim()) {
     const exact = candidates.map((c) => typeof c === 'string' ? c : c?.stationName || c?.routeName || '').filter((name) => name && decomposeSearchText(name) === decomposeSearchText(parsed.place));
@@ -76,7 +79,7 @@ export function suggestSearchCorrections(query, candidates = [], limit = 5) {
  */
 export function getSearchSuggestionChips(query, candidates = [], limit = 5) {
   const rawQuery = String(query || '').trim();
-  if (!rawQuery || decomposeSearchText(rawQuery).length < 2) return [];
+  if (!rawQuery || isAirportQuery(rawQuery) || decomposeSearchText(rawQuery).length < 2) return [];
   const labels = extractCandidateLabels(candidates);
   if (!labels.length) return [];
 

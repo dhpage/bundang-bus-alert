@@ -1,9 +1,10 @@
+import { isAirportStation } from '../services/transitPolicy.js';
 import { useCallback, useEffect, useState } from 'react';
 
 export const ROUTE_PLANS_KEY = 'bundang-bus:favorites:route-plans:v1';
 
 function normalizeEndpoint(endpoint) {
-  if (!endpoint || typeof endpoint !== 'object') return null;
+  if (!endpoint || typeof endpoint !== 'object' || isAirportStation(endpoint)) return null;
   const stationId = endpoint.stationId != null ? String(endpoint.stationId).trim() : '';
   const stationName = String(endpoint.stationName || endpoint.name || '').trim();
   const lat = Number(endpoint.position?.lat ?? endpoint.lat);

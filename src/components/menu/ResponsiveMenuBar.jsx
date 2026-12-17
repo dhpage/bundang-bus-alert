@@ -13,7 +13,7 @@ export function ResponsiveMenuBar({
   activeTab = 'home',
   onSelectTab,
   unreadFeedbackCount = 0,
-  versionLabel = 'v4.10 Beta',
+  versionLabel = 'v5.0',
 }) {
   return (
     <>

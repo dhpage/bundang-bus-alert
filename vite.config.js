@@ -17,9 +17,21 @@ function pwaBuildAssets() {
     async writeBundle({ dir }, bundle) {
       for (const [entry, prefix, icon] of [['index', '', 'app'], ['admin', 'admin-', 'admin']]) {
         const worker = `${prefix}sw.js`;
-        await copyFile(resolve(dir, `${prefix}manifest.webmanifest`), resolve(dir, `${prefix}manifest.json`));
+        await copyFile(resolve(dir, `${prefix}manifest.json`), resolve(dir, `${prefix}manifest.webmanifest`));
         const html = await readFile(resolve(dir, `${entry}.html`), 'utf8');
         const assets = new Set(Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), m => m[1]));
+        // Traverse this entry's own lazy imports, including their styles for offline use.
+        const seen = new Set();
+        function include(name) {
+          const chunk = bundle[name];
+          if (!chunk || seen.has(name)) return;
+          seen.add(name);
+          assets.add('/' + name);
+          if (chunk.type !== 'chunk') return;
+          for (const file of chunk.viteMetadata?.importedCss ?? []) assets.add('/' + file);
+          for (const next of [...chunk.imports, ...chunk.dynamicImports]) include(next);
+        }
+        for (const path of assets) include(path.slice(1));
         if (entry === 'index') {
           for (const path of Object.keys(bundle)) {
             if (path.endsWith('.mjs')) assets.add(`/${path}`);

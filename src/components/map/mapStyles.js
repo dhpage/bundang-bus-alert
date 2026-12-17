@@ -1,7 +1,7 @@
-import { sanitizeDirectionText, sanitizeNextStationName } from '../../services/directionLabels.js';
+import { formatDirectionLabel } from '../../services/directionLabels.js';
 
 /**
- * 분당 버스 알리미 Beta 지도 스타일·유형별 색상·좌표 정규화 유틸리티
+ * 분당 버스 알리미 지도 스타일·유형별 색상·좌표 정규화 유틸리티
  *
  * 유료 API 키나 클라이언트 노출용 환경변수를 일절 사용하지 않고,
  * 무료 오픈소스 벡터 타일(CARTO / OpenFreeMap)과 내부 폴백 스타일만 정의합니다.
@@ -330,8 +330,15 @@ export function isNonStopStation(station) {
   return station.isNonStop === true || NON_STOP_STATION_PATTERN.test(name);
 }
 
+export function mapPointName(value) {
+  const raw = String(value ?? '').trim();
+  return /^(?:다음\s*정류[장소]\s*[:：])|방면(?:\s*\)|$)/.test(raw)
+    ? formatDirectionLabel(raw)
+    : raw;
+}
+
 export function getDisplayStationName(station, fallback = '정류소') {
-  const rawName = String(station?.stationName ?? station?.name ?? '').trim();
+  const rawName = mapPointName(station?.stationName ?? station?.name);
   const baseName = rawName || fallback;
   if (!isYatap3DownboundException(station)) {
     return baseName;
@@ -348,21 +355,10 @@ export function getDisplayStationName(station, fallback = '정류소') {
   return `${baseName} (미정차)`;
 }
 
-function normalizeDirectionCandidate(value, appendSuffix = false) {
-  const raw = appendSuffix ? sanitizeNextStationName(value) : sanitizeDirectionText(value);
-  if (!raw) return '';
-  const cleaned = raw.replace(/\s*방면\s*$/, '').trim();
-  if (!cleaned) return '';
-  if (appendSuffix) return `${cleaned} 방면`;
-  return /방면$/.test(raw) ? raw : cleaned;
-}
-
 export function getStationDirection(station) {
-  const nextDir = normalizeDirectionCandidate(station?.nextStationName, true);
-  if (nextDir) return nextDir;
-  const labelDir = normalizeDirectionCandidate(station?.directionLabel, false);
-  if (labelDir) return labelDir;
-  return normalizeDirectionCandidate(station?.directionText, false);
+  return formatDirectionLabel(station?.nextStationName)
+    || formatDirectionLabel(station?.directionLabel)
+    || formatDirectionLabel(station?.directionText);
 }
 
 export function getStationDisplayLabel(station) {

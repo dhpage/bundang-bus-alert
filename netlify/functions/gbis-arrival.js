@@ -1,3 +1,5 @@
+import { RESTRICTED_NOTICE, transitRestriction , isBlockedRoute, isAirportStation } from '../../src/services/transitPolicy.js';
+import { loadSupportedRouteBundle } from './_lib/seongnamCarriers.js';
 import { withCors } from './_lib/cors.js';
 import { representativeDirectionFromRoutes } from '../../src/services/directionLabels.js';
 import {
@@ -20,7 +22,6 @@ import {
 import { getPublicStationBundle } from './_lib/gbisPublic.js';
 import {
   cleanStr,
-  getRouteMetadataBundle,
   normalizeArrivals,
   pickOrderFromObject,
 } from './_lib/normalizers.js';
@@ -94,7 +95,7 @@ async function fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cac
     const merged = mergeArrivalAndViaRoutes(arrivalRes.items, viaRoutesRes.items);
     const route8Candidate = merged.find(c => c.routeId === LINKED_ROUTE_8_ID && c.arrivalItem)
       || merged.find(c => c.routeId === LINKED_ROUTE_8_ID);
-    const route8Candidates = route8Candidate ? [route8Candidate] : [];
+    const route8Candidates = route8Candidate && !isBlockedRoute(route8Candidate) ? [route8Candidate] : [];
 
     if (route8Candidates.length === 0) {
       linkedRoute8Cache.set(cacheKey, { timestamp: now, data: [] });
@@ -105,8 +106,9 @@ async function fetchLinkedRoute8Uncached({ targetStationId, fetchedAt, deps, cac
     for (const c of route8Candidates) {
       if (c.routeId) {
         try {
-          const bundle = await getRouteMetadataBundle(c.routeId, deps);
-          if (bundle) routeBundlesById.set(c.routeId, bundle);
+          const bundle = await loadSupportedRouteBundle(c.routeId, deps, c);
+          if (!bundle) return [];
+          routeBundlesById.set(c.routeId, bundle);
         } catch {
           // ignore
         }
@@ -278,6 +280,12 @@ async function executeGbisArrivalCore(event, deps = {}) {
   const mobileNoHint = cleanStr(query.mobileNo);
   const stationSeqHint = cleanStr(query.stationSeq);
 
+  const restriction = transitRestriction(query);
+  // Airport / other-region IDs stop here before any GBIS call.
+  if (restriction || (routeId && isBlockedRoute({ routeId }))) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', restriction || RESTRICTED_NOTICE, false));
+  }
+
   if (!stationId) {
     return jsonResponse(
       400,
@@ -308,9 +316,10 @@ async function executeGbisArrivalCore(event, deps = {}) {
     const getPublicStation = createPublicStationFallback(stationId, deps);
     // Route-scoped backward-compatible mode
     if (routeId) {
-      const [arrivalRes, routeBundle, linked] = await Promise.all([
+      const routeBundle = await loadSupportedRouteBundle(routeId, deps);
+      if (!routeBundle) return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', RESTRICTED_NOTICE, false));
+      const [arrivalRes, linked] = await Promise.all([
         fetchStationArrivalsWithFallback(stationId, deps, getPublicStation),
-        getRouteMetadataBundle(routeId, deps).catch(() => null),
         linkedPromise,
       ]);
 
@@ -320,6 +329,9 @@ async function executeGbisArrivalCore(event, deps = {}) {
           : arrivalRes.items.filter((item) => cleanStr(item.routeId) === routeId &&
               (!cleanStr(item.stationId) || cleanStr(item.stationId) === stationId));
 
+      if (filteredItems.some(item => isBlockedRoute(item) || isAirportStation(item))) {
+        return jsonResponse(200, okEnvelope([], fetchedAt));
+      }
       if (stationSeqHint) {
         const stations = routeBundle?.stations ?? [];
         const sequences = stations.map((station) => Number(station.stationSeq));
@@ -381,8 +393,6 @@ async function executeGbisArrivalCore(event, deps = {}) {
     if (mergedCandidates.length > 0) {
       const eligibleEntries = await filterEligibleSeongnamRoutes(mergedCandidates, deps, {
         concurrency: 5,
-        allowEmptyRegionFallback: true,
-        assumeSeongnamStop: true,
       });
 
       if (eligibleEntries.length > 0) {

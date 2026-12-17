@@ -1,4 +1,5 @@
-import { searchResultDirection } from '../../services/directionLabels.js';
+import { isBlockedRoute, isAirportStation, transitRestriction } from '../../services/transitPolicy.js';
+import { formatDirectionLabel, searchResultDirection } from '../../services/directionLabels.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './busMobile.css';
 import {
@@ -41,8 +42,7 @@ function formatRouteEndpoints(item) {
   const start = typeof item?.startStationName === 'string' ? item.startStationName.trim() : '';
   const end = typeof item?.endStationName === 'string' ? item.endStationName.trim() : '';
   if (start && end) return `${start} ↔ ${end}`;
-  if (start) return `${start} 방면`;
-  if (end) return `${end} 방면`;
+  if (start || end) return formatDirectionLabel(start || end);
   const region = typeof item?.regionName === 'string' ? item.regionName.trim() : '';
   const name = typeof item?.routeName === 'string' ? item.routeName.trim() : '';
   if (name) return `${region ? `${region} ` : ''}${name}번 노선`;
@@ -102,14 +102,25 @@ export function RouteSearchBar({
   );
 
   useEffect(() => {
-    function handleOutsideClick(event) {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
-        setIsDropdownOpen(false);
-      }
+    if (!isDropdownOpen) return;
+    const close = () => setIsDropdownOpen(false);
+    function dismissOutside(event) {
+      if (!(event.target instanceof Node) || !containerRef.current?.contains(event.target)) close();
     }
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
+    const escape = event => { if (event.key === 'Escape') close(); };
+    const zoom = event => { if (event.ctrlKey || event.metaKey) close(); else dismissOutside(event); };
+    const scale = window.visualViewport?.scale;
+    const viewportResize = () => { if (window.visualViewport?.scale !== scale) close(); };
+    const events = { pointerdown: dismissOutside, focusin: dismissOutside, scroll: dismissOutside, wheel: zoom, keydown: escape };
+    for (const [type, listener] of Object.entries(events)) document.addEventListener(type, listener, true);
+    window.addEventListener('popstate', close);
+    window.visualViewport?.addEventListener('resize', viewportResize);
+    return () => {
+      for (const [type, listener] of Object.entries(events)) document.removeEventListener(type, listener, true);
+      window.removeEventListener('popstate', close);
+      window.visualViewport?.removeEventListener('resize', viewportResize);
+    };
+  }, [isDropdownOpen]);
 
   useEffect(() => {
     if (activeStationChipRef.current) {
@@ -126,7 +137,7 @@ export function RouteSearchBar({
 
   useEffect(() => {
     const text = keyword.trim().replace(/\s+/g, '');
-    if (text.length < 2) { setSuggestionCandidates([]); return undefined; }
+    if (text.length < 2 || transitRestriction({ keyword: text })) { setSuggestionCandidates([]); return undefined; }
     let cancelled = false;
     const seq = ++suggestionSeqRef.current;
     const timer = setTimeout(async () => {
@@ -141,7 +152,7 @@ export function RouteSearchBar({
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [keyword, onSearch, onSearchStations]);
-  const suggestions = useMemo(() => getSearchSuggestionChips(keyword, [
+  const suggestions = useMemo(() => transitRestriction({ keyword }) ? [] : getSearchSuggestionChips(keyword, [
     ...MOCK_SEONGNAM_STATIONS, ...searchMockRoutes(''), ...stations, ...suggestionCandidates,
     ...searchHistory.map((item) => item.label), '야탑역', '미금역', '서현역', '판교역',
   ]), [keyword, stations, suggestionCandidates, searchHistory]);
@@ -201,6 +212,12 @@ export function RouteSearchBar({
     setRouteResults([]);
     setStationResults([]);
     setIsDropdownOpen(true);
+    const restriction = transitRestriction({ keyword: trimmed });
+    if (restriction) {
+      setIsSearching(false);
+      setSearchNotice(restriction);
+      return;
+    }
 
     try {
       const parsed = parseSearchQuery(trimmed);
@@ -270,11 +287,11 @@ export function RouteSearchBar({
       if (seq !== searchSeqRef.current) return;
       setInterpretation(nextInterpretation);
       setAlternatives(nextAlternatives);
-      setRouteResults(rList);
+      setRouteResults(rList.filter(item => !isBlockedRoute(item)));
       setStationResults(displayedStations);
 
       if (routeRes?.isFallback || hasFallback) {
-        setSearchNotice('분당 모의 목록 기준 검색 결과입니다.');
+        setSearchNotice('실시간 정보 지연으로 저장된 목록을 표시합니다. 잠시 후 다시 시도해 주세요.');
       }
     } catch {
       if (seq !== searchSeqRef.current) return;
@@ -289,7 +306,7 @@ export function RouteSearchBar({
   }
 
   function handleSelectRouteItem(item) {
-    if (!item?.routeId) return;
+    if (!item?.routeId || isBlockedRoute(item)) return;
     setSearchHistory(addSearchHistoryItem({ type: 'route', ...item }));
     setIsDropdownOpen(false);
     setKeyword(item.routeName || '');
@@ -297,7 +314,7 @@ export function RouteSearchBar({
   }
 
   function handleSelectStationItem(station) {
-    if (!station?.stationId) return;
+    if (!station?.stationId || isAirportStation(station)) return;
     setSearchHistory(addSearchHistoryItem({ type: 'station', ...station }));
     setIsDropdownOpen(false);
     setKeyword(station.stationName || '');
@@ -311,7 +328,7 @@ export function RouteSearchBar({
   }
 
   function handleSelectHistoryItem(entry) {
-    if (!entry) return;
+    if (!entry || isBlockedRoute(entry) || isAirportStation(entry)) return;
     setSearchHistory(addSearchHistoryItem(entry));
     setIsDropdownOpen(false);
     if (entry.type === 'route' && entry.routeId) {
@@ -481,7 +498,7 @@ export function RouteSearchBar({
           <div
             role="region"
             aria-label="노선 및 정류장 검색 결과"
-            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-80 overflow-y-auto overscroll-contain"
           >
             {!isSearching && suggestions.length > 0 && (
               <div aria-label="검색어 추천" className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-slate-100">
@@ -508,7 +525,7 @@ export function RouteSearchBar({
             )}
             {interpretation && <p role="status" className="px-3.5 py-2 text-xs text-slate-700 bg-slate-50">{interpretation}</p>}
             {searchNotice && (
-              <div className="px-3.5 py-2 text-[11px] font-medium text-amber-700 bg-amber-50 border-b border-amber-100">
+              <div role="status" className="px-3.5 py-2 text-[11px] font-medium text-amber-700 bg-amber-50 border-b border-amber-100">
                 {searchNotice}
               </div>
             )}
@@ -601,7 +618,7 @@ export function RouteSearchBar({
                                     {station.stationName}
                                   </p>
                                   <p data-station-direction="" className="mt-0.5 text-xs font-bold text-emerald-700">
-                                    {searchResultDirection(station) || '방면 정보 미확인'}
+                                    {searchResultDirection(station) || '방향 정보 미확인'}
                                   </p>
                                   <p className="text-[11px] text-slate-500 truncate">
                                     {station.mobileNo || ''}{station.searchDistanceMeters != null ? ` · 직선거리 ${station.searchDistanceMeters}m` : ''}

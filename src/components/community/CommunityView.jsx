@@ -39,9 +39,9 @@ function Editor({ item, admin, send, cancel }) {
   </form>;
 }
 
-export function CommunityView({ adminToken, onExpired, SecretChat }) {
+export function CommunityView({ adminToken, onExpired, SecretChat, route, station }) {
   const [me, setMe] = useState(null);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() => Boolean(SecretChat && location.hash === '#chat'));
   const [feed, setFeed] = useState({ posts: [], comments: [], blocks: [] });
   const [selected, setSelected] = useState(null);
   const [editor, setEditor] = useState(null);
@@ -122,18 +122,18 @@ export function CommunityView({ adminToken, onExpired, SecretChat }) {
   return <fieldset disabled={busy} className="community min-w-0 pb-16">
     <div className="stack">
       {!admin && SecretChat && <div className="row">
-        <button aria-pressed={!chatOpen} onClick={() => { setChatOpen(false); if (chatOpen) run(() => load()); }}>게시판</button>
+        <button data-back-dismiss={chatOpen ? 'detail' : undefined} aria-pressed={!chatOpen} onClick={() => { setChatOpen(false); if (chatOpen) run(() => load()); }}>게시판</button>
         <button aria-pressed={chatOpen} onClick={() => setChatOpen(true)}>비밀 채팅</button>
       </div>}
       {chatOpen && !admin && SecretChat ? <>
-        {me ? <SecretChat me={me} key={me.id} close={() => setChatOpen(false)} /> : <>
+        {me ? <SecretChat route={route} station={station} me={me} key={me.id} close={() => setChatOpen(false)} /> : <>
           <p>비밀 채팅을 시작하려면 로그인하세요.</p>
           {message && <p role="status">{message}</p>}
           <AccountPanel {...{ me, setMe, run, send }} reload={load} blocks={feed.blocks} />
         </>}
       </> : <>
       <div className="row"><h2 className="mr-auto">{admin ? '커뮤니티 관리' : '자유 커뮤니티'}</h2>
-        <button onClick={() => run(() => load())}>{post || editor ? '목록으로' : '새로고침'}</button>
+        <button data-back-dismiss={post || editor ? 'detail' : undefined} onClick={() => run(() => load())}>{post || editor ? '목록으로' : '새로고침'}</button>
         {(me || admin) && !post && !editor && <button className="primary" onClick={() => setEditor({ action: 'post' })}>글쓰기</button>}
       </div>
       {message && <p role="status" className="panel font-bold">{message}</p>}
@@ -150,7 +150,7 @@ export function CommunityView({ adminToken, onExpired, SecretChat }) {
           }}>
             <Field label="신고 사유" multiline name="reason" maxLength={500} />
             <div className="row"><button className="primary">신고 접수</button>
-              <button type="button" onClick={() => setReport(null)}>취소</button></div>
+              <button type="button" data-back-dismiss="popup" onClick={() => setReport(null)}>취소</button></div>
           </form>}
           <div className="panel stack"><h3>댓글 {feed.comments.length}</h3>
             {feed.comments.map(c => <article key={c.id} className="stack divider">

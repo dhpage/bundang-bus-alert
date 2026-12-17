@@ -430,7 +430,7 @@ test('할당량 초과 시 via 대체 호출 없이 도착 응답 및 CORS를 �
       calls.push(operation);
       if (operation === 'getBusArrivalListv2')
         return new Response(
-          success('busArrivalList', [{ routeId: 'r', routeName: '50', stationId: 's', predictTime1: 3 }])
+          success('busArrivalList', [{ routeId: '204000012', routeName: '50', stationId: 's', predictTime1: 3 }])
         );
       return new Response(quota);
     },

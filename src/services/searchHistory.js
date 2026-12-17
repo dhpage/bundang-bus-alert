@@ -3,6 +3,7 @@
  * Protected with try/catch so SSR/Node.js, private browsing, or quota errors never crash the app.
  */
 
+import { isAirportStation, isBlockedRoute } from './transitPolicy.js';
 import { formatDirectionLabel, sanitizeNextStationName } from './directionLabels.js';
 
 const STORAGE_KEY = 'bundang_bus_search_history_v1';
@@ -34,7 +35,7 @@ function normalizeHistoryItem(item) {
 
   if (inferredType === 'route') {
     const routeId = String(item.routeId || item.id || '').trim();
-    if (!routeId) return null;
+    if (!routeId || isBlockedRoute(item)) return null;
     const routeName = String(item.routeName || '').trim();
     const label = String(item.label || (routeName ? `${routeName}번` : routeId)).trim();
     const stationId = String(item.stationId || '').trim();
@@ -65,7 +66,7 @@ function normalizeHistoryItem(item) {
 
   if (inferredType === 'station') {
     const stationId = String(item.stationId || item.id || '').trim();
-    if (!stationId) return null;
+    if (!stationId || isAirportStation(item)) return null;
     const stationName = String(item.stationName || item.label || stationId).trim();
     const lat = Number(item.position?.lat);
     const lng = Number(item.position?.lng);

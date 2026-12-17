@@ -7,14 +7,22 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Credentials come only from the developer's Gradle properties, outside the repository.
+def signedRelease = project.hasProperty('bundangSignedRelease')
+if (signedRelease) {
+    ['BUNDANG_STORE_FILE', 'BUNDANG_STORE_PASSWORD', 'BUNDANG_KEY_ALIAS', 'BUNDANG_KEY_PASSWORD'].each { name ->
+        if (!project.findProperty(name)) throw new GradleException("Missing Gradle user property: " + name)
+    }
+}
+
 android {
     namespace = "com.bundang.busalert"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.bundang.busalert"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 41000
-        versionName "4.10.0-beta.1"
+        versionCode 50000
+        versionName "5.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +30,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    if (signedRelease) {
+        signingConfigs {
+            release {
+                storeFile file(project.property('BUNDANG_STORE_FILE'))
+                storePassword project.property('BUNDANG_STORE_PASSWORD')
+                keyAlias project.property('BUNDANG_KEY_ALIAS')
+                keyPassword project.property('BUNDANG_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signedRelease) signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

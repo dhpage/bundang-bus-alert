@@ -1,3 +1,4 @@
+import { isAirportStation, isAirportQuery, isBlockedRoute } from '../../../src/services/transitPolicy.js';
 // Server-only fallback to the public route and stop data on 경기버스정보.
 // Never forward the data.go.kr service key or cache the live bus positions.
 
@@ -52,6 +53,7 @@ function station(row) {
 
 export async function getPublicRouteBundle(routeId, { signal, fetchImpl, timeoutMs } = {}) {
   const cleanRouteId = String(routeId || '').trim();
+  if (isBlockedRoute(cleanRouteId)) throw new Error('Unsupported route');
   if (!/^\d{1,12}$/.test(cleanRouteId)) throw new Error('Invalid GBIS route id');
   const { gg, estimateTime } = await query(
     { cmd: 'searchRouteJson', routeId: cleanRouteId },
@@ -79,6 +81,7 @@ export async function getPublicRouteBundle(routeId, { signal, fetchImpl, timeout
     peekAlloc: route.peekAlloc ?? '',
     nPeekAlloc: route.nPeekAlloc ?? route.npeekAlloc ?? '',
   };
+  if (isBlockedRoute(rawInfo)) return { rawInfo, rawStations: [] };
   const stops = [...(gg.up?.list || []), ...(gg.down?.list || [])];
   const indexed = new Map(
     stops.map((s) => [`${s.estiSeq ?? s.staOrder ?? s.stationSeq}/${s.stationId}`, s])
@@ -109,6 +112,7 @@ export async function getPublicRouteBundle(routeId, { signal, fetchImpl, timeout
 
 export async function getPublicStationBundle(stationId, { signal, fetchImpl, timeoutMs } = {}) {
   const cleanStationId = String(stationId || '').trim();
+  if (isAirportStation({stationId: cleanStationId})) throw new Error('Unsupported station');
   if (!/^\d{1,12}$/.test(cleanStationId)) throw new Error('Invalid GBIS station id');
   const result = await query(
     { cmd: 'searchBusStationJson', stationId: cleanStationId },
@@ -125,7 +129,9 @@ export async function getPublicStationBundle(stationId, { signal, fetchImpl, tim
       stationId: cleanStationId,
       stationName,
       routeId: String(row.routeId).trim(),
-      routeName: row.routeName != null ? String(row.routeName).trim() : '',
+      routeName: String(row.routeName || row.routeNm || '').trim(),
+      companyName: row.companyName || row.companyNm || '',
+      licenseRegionName: row.licenseRegionName || row.licenseRegion || '',
       routeTypeCd: row.routeTypeCd != null ? String(row.routeTypeCd).trim() : '',
       routeTypeName: row.routeTypeName ?? '',
       regionName: row.regionName ?? '',
@@ -156,6 +162,7 @@ export async function getPublicStationBundle(stationId, { signal, fetchImpl, tim
 }
 
 export async function searchPublicStations(keyword, { signal, fetchImpl, timeoutMs } = {}) {
+  if (isAirportQuery(keyword)) return [];
   const result = await query(
     {
       cmd: 'searchAllJson',

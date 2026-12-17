@@ -1,3 +1,4 @@
+import { AIRPORT_NOTICE, isAirportStation, isAirportQuery } from '../../src/services/transitPolicy.js';
 import { withCors } from './_lib/cors.js';
 import {
   errorEnvelope,
@@ -100,6 +101,10 @@ async function executeRoutePlanCore(event, deps = {}) {
         fetchedAt
       )
     );
+  }
+
+  if ([originInput, destInput].some(s => isAirportStation(s) || isAirportQuery(s.stationName))) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', AIRPORT_NOTICE, false, fetchedAt));
   }
 
   const sortByRaw = cleanStr(mergedParams.sortBy).toUpperCase();

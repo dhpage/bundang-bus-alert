@@ -1,6 +1,13 @@
-/* 모바일 뷰포트(max-width: 768px) 전용 지도 오버레이 콤팩트 스타일
- * PC(> 768px) 레이아웃·크기·AttributionControl에는 영향을 주지 않습니다.
- */
+/* Marker positions are computed relative to the canvas. In-flow roots stack
+   their heights, shifting each subsequent point away from its coordinate. */
+.bundang-map-root .maplibregl-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  transition: none;
+  animation: none;
+}
 .bundang-map-mobile-styles,
 .bundang-map-attribution,
 .bundang-map-notice-mobile,
@@ -38,15 +45,15 @@
   border: 1px solid #cbd5e1;
 }
 
-@media (min-width: 769px) {
+@media (min-width: 768px) {
   .bundang-map-root .bundang-map-exception-label {
     top: 26px;
     bottom: auto !important;
   }
 }
 
-@media (max-width: 768px) {
-  .bundang-map-root {
+@media (width < 768px) {
+  .bus-dashboard:not([data-guiding]) .bundang-map-root {
     /* 부모의 모바일 높이를 따르되 기존 PC용 min-height와 충돌하지 않는다. */
     min-height: 210px !important;
   }
@@ -68,13 +75,11 @@
     display: inline;
   }
 
-  /* src/index.css의 pointer: coarse 전역 --target-size: 44px 강제 크기를 지도 콤팩트 컨트롤에서만 해제 */
+  /* 작은 화면에서도 지도 컨트롤의 터치 영역을 확보한다. */
   .bundang-map-root .bundang-map-compact-btn,
   .bundang-map-root .maplibregl-ctrl-group button {
-    min-width: 0;
-    min-height: 0;
-    min-inline-size: 0;
-    min-block-size: 0;
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
 
   /* 모바일에서 MapLibre AttributionControl ("지도 정보" (i) 버튼) 완전 숨김 */
@@ -116,8 +121,8 @@
   }
 
   .bundang-map-root .maplibregl-ctrl-group button {
-    width: 28px;
-    height: 28px;
+    width: 44px;
+    height: 44px;
   }
 
   /* 상단 오버레이 바 & 좌측 상태 배지 축소 */
@@ -180,7 +185,7 @@
     border-radius: 0.625rem;
     font-size: 10.5px;
     gap: 0.25rem;
-    height: 28px;
+    height: 44px;
   }
 
   .bundang-map-root .bundang-map-style-menu {
@@ -206,13 +211,13 @@
     padding: 0.25rem 0.5rem;
     border-radius: 0.625rem;
     font-size: 10.5px;
-    height: 28px;
+    height: 44px;
     gap: 0.25rem;
   }
 
   .bundang-map-root .bundang-map-locate-btn {
-    width: 30px;
-    height: 30px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border-radius: 0.625rem;
     justify-content: center;
@@ -282,7 +287,7 @@
   }
 
   .bundang-map-root .bundang-map-action-btn {
-    width: 28px;
+    width: 44px;
     padding: 0;
     justify-content: center;
   }
@@ -586,7 +591,7 @@
 }
 
 /* 승차 중 현재 위치와 목표 정류장 */
-.bundang-mobility-position { position: relative; width: 52px; height: 52px; display: grid; place-items: center; pointer-events: none; z-index: 48; }
+.bundang-mobility-position { width: 52px; height: 52px; display: grid; place-items: center; pointer-events: none; z-index: 48; }
 .bundang-mobility-ring { position: relative; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 2px solid #2563eb; background: rgba(37, 99, 235, .18); box-shadow: 0 0 0 5px rgba(37, 99, 235, .12); }
 .bundang-mobility-position[data-deviated='true'] .bundang-mobility-ring { border-color: #ef4444; background: rgba(239, 68, 68, .18); box-shadow: 0 0 0 5px rgba(239, 68, 68, .12); }
 .bundang-mobility-dot { width: 14px; height: 14px; border-radius: 50%; background: #2563eb; border: 3px solid white; box-shadow: 0 2px 6px #1e40af80; }
@@ -596,6 +601,27 @@
 .bundang-mobility-position[data-deviated='true'] .bundang-mobility-heading::before { border-bottom-color: #ef4444; }
 .bundang-mobility-speed { position: absolute; top: 48px; padding: 2px 6px; border-radius: 999px; background: #0f172a; color: white; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .bundang-mobility-speed:empty { display: none; }
-.bundang-mobility-target { position: relative; width: 26px; height: 26px; display: grid; place-items: center; pointer-events: none; z-index: 49; }
+.bundang-mobility-target { width: 26px; height: 26px; display: grid; place-items: center; pointer-events: none; z-index: 49; }
 .bundang-mobility-target-dot { width: 20px; height: 20px; border-radius: 50%; border: 3px solid white; background: #f97316; box-shadow: 0 0 0 4px #f9731666, 0 2px 8px #0f172a66; }
 .bundang-mobility-target-label { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); padding: 3px 8px; border-radius: 999px; background: #9a3412; color: white; font-size: 11px; font-weight: 700; white-space: nowrap; }
+
+@media (width < 1024px) {
+  .bundang-map-root .bundang-map-toprow { flex-wrap: nowrap; }
+  .bundang-map-root .bundang-map-status-pill { min-width: 0; }
+  .bundang-map-root .bundang-map-status-badge,
+  .bundang-map-root .bundang-map-controls { flex-shrink: 0; }
+  .bundang-map-root :is(.bundang-map-action-label, .bundang-map-locate-label) { display: none; }
+  .bundang-map-root :is(.bundang-map-action-btn, .bundang-map-locate-btn) {
+    width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@media (width < 768px) {
+  .bundang-map-root .bundang-map-detail-card { right: 62px; }
+  .bundang-map-root .bundang-map-style-menu { max-height: 150px; overflow-y: auto; }
+  .bundang-map-root .bundang-map-legend { max-width: calc(100% - 80px); }
+}
+@media (width < 380px) {
+  .bundang-map-style-trigger > span { display: none; }
+}

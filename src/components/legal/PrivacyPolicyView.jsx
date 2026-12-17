@@ -3,13 +3,13 @@ import { useTheme } from '../../hooks/useTheme.js';
 
 export function PrivacyPolicyView() {
   useTheme();
-  useEffect(() => { document.title = '개인정보처리방침 · 분당 버스 알리미 v4.10 Beta'; }, []);
+  useEffect(() => { document.title = '개인정보처리방침 · 분당 버스 알리미 v5.0'; }, []);
   return <main className="min-h-dvh bg-[var(--surface-muted)] text-[var(--text-primary)] px-4 py-8 sm:py-14">
     <article className="mx-auto max-w-3xl rounded-3xl bg-[var(--surface)] border border-[var(--border-color)] p-5 sm:p-10 space-y-8 text-[.96rem] leading-7 break-keep [overflow-wrap:anywhere] [&_h2]:font-extrabold [&_h2]:text-lg [&_h2]:mb-2 [&_a]:font-bold [&_a]:underline [&_a]:underline-offset-4">
       <header>
         <a href="/">분당 버스 알리미로 돌아가기</a>
         <h1 className="mt-6 mb-2 text-3xl font-black tracking-tight">개인정보처리방침</h1>
-        <p className="text-sm text-[var(--text-muted)]">분당 버스 알리미 v4.10 Beta · 시행일 2026년 12월 17일</p>
+        <p className="text-sm text-[var(--text-muted)]">분당 버스 알리미 v5.0 · 시행일 2026년 12월 17일</p>
       </header>
       <p>분당 버스 알리미 운영팀은 버스 조회와 길 안내, 커뮤니티 운영, 문의 답변에 필요한 정보를 아래와 같이 처리합니다. 회원가입 없이도 버스 정보를 조회하고 공개된 글과 댓글을 읽을 수 있습니다.</p>
       <section>
@@ -30,7 +30,7 @@ export function PrivacyPolicyView() {
       </section>
       <section>
         <h2>종단간 암호화(E2EE) 비밀 채팅</h2>
-        <p>1:1·단체 메시지는 참여자 기기에서 암호화합니다. 서버는 본문을 암호문으로만 저장하며 관리자 화면과 API로 원문을 열람할 수 없습니다. 방 제목, 참여자, 역할, 발신자와 전송·읽음 시각은 동기화에 사용합니다. 신고하면 대상 사용자와 방 식별자, 직접 입력한 사유가 운영팀에 전달됩니다. 사유에 대화 원문을 적지 마세요.</p>
+        <p>1:1·단체 메시지와 공유한 버스·정류장 카드는 참여자 기기에서 암호화합니다. 카드에는 선택한 노선이나 정류장 이름과 방향 정보만 담고 내 위치는 담지 않습니다. 서버는 본문을 암호문으로만 저장하며 관리자 화면과 API로 원문을 열람할 수 없습니다. 방 제목, 참여자, 역할, 발신자와 전송·읽음 시각은 동기화에 사용합니다. 신고하면 대상 사용자와 방 식별자, 직접 입력한 사유가 운영팀에 전달됩니다. 사유에 대화 원문을 적지 마세요.</p>
         <p className="mt-3">공개키와 복구 PIN으로 암호화한 개인키 백업을 계정에 저장합니다. PIN과 복호화한 개인키는 서버로 보내지 않습니다. 로그아웃하거나 탈퇴하면 이 기기의 개인키를 지웁니다. 새 기기에서는 PIN으로 백업을 열 수 있습니다. PIN을 잊어 새 키를 만들면 이전 대화를 복구할 수 없습니다.</p>
         <p className="mt-3">회원 탈퇴 시 계정과 발신자를 연결하는 정보는 해제·삭제합니다. 이미 방에 전달된 메시지의 암호문은 다른 참여자의 대화 기록 및 동기화를 위해 방에 남을 수 있으며, 발신자 연결이 해제된 뒤에는 운영팀이 해당 암호문의 원문을 확인할 수 없습니다.</p>
       </section>

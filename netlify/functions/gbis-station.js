@@ -1,3 +1,4 @@
+import { RESTRICTED_NOTICE, transitRestriction, isBlockedRoute } from '../../src/services/transitPolicy.js';
 import { withCors } from './_lib/cors.js';
 import { searchPublicStations, getPublicStationBundle, getPublicRouteBundle } from './_lib/gbisPublic.js';
 import {
@@ -68,7 +69,9 @@ async function enrichStationDirections(stations, deps, { publicSource = false, s
         publicOnly = true;
       }
     }
-    const ids = rows => [...new Set(rows.map(row => cleanStr(row.routeId)).filter(Boolean))];
+    // Direction hints only: known airport/other-region routes are dropped; the route bundle
+    // loader re-checks the GBIS carrier before any stop is used.
+    const ids = rows => [...new Set(rows.filter(row => !isBlockedRoute(row)).map(row => cleanStr(row.routeId)).filter(Boolean))];
     const routeIds = publicOnly ? await cachedPublic('stop:' + id,
       async () => ids((await getPublicStationBundle(id, publicOptions)).viaItems)) : ids(routes);
     if (!expired && routeIds.length) details.set(station, { routeIds, publicOnly });
@@ -90,7 +93,7 @@ async function enrichStationDirections(stations, deps, { publicSource = false, s
     await pool([...jobs.values()].sort((a, b) => a.order - b.order), 3, async ({ id, publicOnly }) => {
       const bundle = publicOnly ? await cachedPublic('route:' + id, async () => {
         const result = await getPublicRouteBundle(id, publicOptions);
-        return { stations: normalizeRouteStations(result.rawStations) };
+        return result?.rawInfo && !isBlockedRoute(result.rawInfo) ? { stations: normalizeRouteStations(result.rawStations) } : null;
       }) : await getRouteMetadataBundle(id, deps);
       if (!expired && bundle?.stations) bundles.set(id, bundle);
     });
@@ -168,6 +171,11 @@ async function executeGbisStationCore(event, deps = {}) {
   const keyword = cleanStr(query.keyword);
   const lat = parseOptionalCoord(query.lat);
   const lng = parseOptionalCoord(query.lng);
+
+  const restriction = transitRestriction(query);
+  if (restriction) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', restriction || RESTRICTED_NOTICE, false));
+  }
 
   const hasAroundParams = query.lat !== undefined || query.lng !== undefined;
 

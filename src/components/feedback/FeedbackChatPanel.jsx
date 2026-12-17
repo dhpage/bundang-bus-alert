@@ -219,7 +219,7 @@ export function FeedbackChatPanel({ isActive = true, onUnreadChange }) {
           </div>
         ) : (
           /* KakaoTalk Style Bubble Stream */
-          <div className="max-w-2xl mx-auto space-y-3 w-full pb-4">
+          <div className="w-full space-y-3 pb-4">
             <div className="text-center my-2">
               <span className="px-3 py-1 bg-slate-200/70 text-slate-600 text-[11px] font-semibold rounded-full">
                 실시간 1:1 대화방이 연결되었습니다.
@@ -299,7 +299,7 @@ export function FeedbackChatPanel({ isActive = true, onUnreadChange }) {
       {/* Footer input if initialized */}
       {isInitialized && (
         <div className="bg-white border-t border-slate-200 p-3 shadow-md">
-          <form onSubmit={handleSend} className="max-w-2xl mx-auto flex items-center gap-2">
+          <form onSubmit={handleSend} className="w-full flex items-center gap-2">
             <input
               type="text"
               value={text}

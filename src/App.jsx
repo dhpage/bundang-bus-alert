@@ -1,21 +1,23 @@
-import { CommunityView } from './components/community/CommunityView.jsx';
-import { SecretChat } from './components/chat/SecretChat.jsx';
-import { TransitLedgerPanel } from './components/mobility/TransitLedgerPanel.jsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Bus, ChevronDown, ChevronUp, Download, MapPin, RefreshCw, Route as RouteIcon } from 'lucide-react';
+import { useAndroidBack } from './hooks/useAndroidBack.js';
+import { useUnreadFeedback } from './hooks/useUnreadFeedback.js';
+import { TabContent } from './components/menu/TabContent.jsx';
+import { StatusHeader } from './components/menu/StatusHeader.jsx';
+import { PanelBoundary, ConnectionStatus } from './components/PanelBoundary.jsx';
+import { RoutineCards } from './components/route/RoutineCards.jsx';
+import { isAirportStation, isBlockedRoute } from './services/transitPolicy.js';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, ChevronDown, ChevronUp } from 'lucide-react';
 import { version } from '../package.json';
 import { useFavorites } from './hooks/useFavorites.js';
 import { distanceMeters, useNearbyFavoritePrompt } from './hooks/useNearbyFavoritePrompt.js';
-import { usePwaInstall } from './hooks/usePwaInstall.js';
 import { useTheme } from './hooks/useTheme.js';
 import { useNavigationSession } from './hooks/useNavigationSession.js';
 import { NavigationPanel } from './components/navigation/NavigationPanel.jsx';
 import { SpeedometerPopup } from './components/mobility/SpeedometerPopup.jsx';
 import {
   BUNDANG_CENTER,
-  BundangMap,
   SIGNAL_MIN_ZOOM,
-} from './components/map/index.js';
+} from './components/map/mapStyles.js';
 import {
   AlertToastBanner,
   FavoritesPanel,
@@ -25,12 +27,7 @@ import {
   StationArrivalPanel,
   formatVersionLabel,
 } from './components/bus/index.js';
-import {
-  NoticesView,
-  ResponsiveMenuBar,
-  SettingsView,
-} from './components/menu/index.js';
-import { FeedbackChatPanel } from './components/feedback/index.js';
+import { ResponsiveMenuBar } from './components/menu/ResponsiveMenuBar.jsx';
 import { AiAssistantPanel } from './components/agent/index.js';
 import { RouteFinderPanel } from './components/route/index.js';
 import {
@@ -43,8 +40,7 @@ import {
   askAiTrafficAssistant,
   dispatchApproachBrowserAlert,
   extractClosestBusesFromArrivals,
-  fetchFeedbackRoom,
-  getOrCreateFeedbackClientId,
+  formatDirectionLabel,
   getStatusMeta,
   isNonStopStation,
   loadNearbyStations,
@@ -60,26 +56,14 @@ import {
   searchStations,
 } from './services/index.js';
 
+const BundangMap = lazy(() => import('./components/map/BundangMap.jsx'));
+
 const MAX_CACHED_NEARBY_STATIONS = 600;
 const NEARBY_RELOAD_METERS = 150;
 const MAP_CENTER_SYNC_METERS = 20;
 const SIGNAL_POLL_INTERVAL_MS = 6000;
 const WATCH_BG_POLL_INTERVAL_MS = 10000;
 const INITIAL_MAP_CENTER = { lat: BUNDANG_CENTER[1], lng: BUNDANG_CENTER[0] };
-
-const HEADER_BADGE_CLASSES = {
-  emerald: 'bg-emerald-500/20 text-emerald-50 border-emerald-300/40',
-  amber: 'bg-amber-400/20 text-amber-100 border-amber-300/40',
-  slate: 'bg-slate-800/40 text-slate-100 border-slate-400/30',
-  sky: 'bg-sky-400/20 text-sky-100 border-sky-300/40',
-};
-
-const HEADER_DOT_CLASSES = {
-  emerald: 'bg-emerald-300 animate-pulse',
-  amber: 'bg-amber-300',
-  slate: 'bg-slate-300',
-  sky: 'bg-sky-300 animate-pulse',
-};
 
 function isAbortError(error) {
   return (
@@ -128,10 +112,9 @@ function mergeStationCache(prevList, incomingList, maxCount = MAX_CACHED_NEARBY_
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState(() => ({ '#delete-account': 'community', '#feedback': 'feedback' }[window.location.hash] || 'home'));
-  const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
-  const { canInstall, promptInstall } = usePwaInstall();
-  const versionLabel = `${formatVersionLabel(version)} Beta`;
+  const [activeTab, setActiveTab] = useState(() => ({ '#delete-account': 'community', '#feedback': 'feedback', '#ledger': 'ledger', '#chat': 'community' }[window.location.hash] || 'home'));
+  const [unreadFeedbackCount, setUnreadFeedbackCount] = useUnreadFeedback(activeTab);
+  const versionLabel = formatVersionLabel(version);
   const { mode, theme, setMode } = useTheme();
 
   // 3-stage KakaoBus-style view mode: 'IDLE' | 'STATION' | 'ROUTE'
@@ -162,12 +145,12 @@ export default function App() {
       ? first.nextStationName : '';
     const ranked = viewMode === 'ROUTE' ? '' : first?.stationDirectionLabel;
     const nextStationName = [ranked, shared, selectedStation.nextStationName]
-      .map(sanitizeNextStationName).find(Boolean)?.replace(/\s*방면$/, '') || '';
+      .map(sanitizeNextStationName).find(Boolean)?.replace(/\s*(?:방면|방향)$/, '') || '';
     return {
       ...selectedStation,
       nextStationName,
       directionText: '',
-      directionLabel: nextStationName ? `${nextStationName} 방면` : '',
+      directionLabel: formatDirectionLabel(nextStationName),
     };
   }, [selectedStation, arrivals, viewMode]);
 
@@ -201,7 +184,7 @@ export default function App() {
   const [isAgentExpanded, setIsAgentExpanded] = useState(false);
 
   // Route Finder mode & active route plan overlay state
-  const [isRouteFinderOpen, setIsRouteFinderOpen] = useState(false);
+  const [isRouteFinderOpen, setIsRouteFinderOpen] = useState(() => window.location.hash === '#route');
   const [routeFinderSeed, setRouteFinderSeed] = useState({ origin: null, destination: null });
   const [activeRoutePlan, setActiveRoutePlan] = useState(null);
   const [routeCandidates, setRouteCandidates] = useState([]);
@@ -544,7 +527,11 @@ export default function App() {
   useEffect(() => {
     if (activeWatchList.length === 0) return undefined;
 
+    const controller = new AbortController();
+    let running = false;
     const timerId = setInterval(async () => {
+      if (running) return;
+      running = true;
       // A station-wide response may only include the first visit of a loop.
       const queries = new Map();
       for (const w of Object.values(watchMapRef.current)) {
@@ -561,21 +548,24 @@ export default function App() {
             stationSeq: staOrder,
             stationName: sampleWatch.stationName,
             mobileNo: sampleWatch.mobileNo || '',
-          });
+          }, { signal: controller.signal });
+          if (controller.signal.aborted) return;
           evaluateWatchesAgainstArrivals(res.arrivals, stationId);
         } catch {
           // Non-fatal background check; retries next cycle
         }
+        if (controller.signal.aborted) return;
       }
+      running = false;
     }, WATCH_BG_POLL_INTERVAL_MS);
 
-    return () => clearInterval(timerId);
+    return () => { controller.abort(); clearInterval(timerId); };
   }, [activeWatchList.length, evaluateWatchesAgainstArrivals]);
 
   // Enter STATION mode (from map pin click or search dropdown)
   const enterStationMode = useCallback(
     (source) => {
-      if (!source?.stationId) return;
+      if (!source?.stationId || isAirportStation(source)) return;
       // A route favourite may refer to one visit. Its onward stop and endpoints
       // are not properties of the physical stop shared by all routes.
       const station = source.stationSeq == null ? source : {
@@ -756,7 +746,7 @@ export default function App() {
 
   const handleSelectRoute = useCallback(
     (nextRouteId, source) => {
-      if (!nextRouteId) return;
+      if (!nextRouteId || isBlockedRoute(source)) return;
       loadRouteBundle(nextRouteId, source);
     },
     [loadRouteBundle]
@@ -764,7 +754,7 @@ export default function App() {
 
   const handleSelectStation = useCallback(
     (station, source = 'map') => {
-      if (!station?.stationId) return;
+      if (!station?.stationId || isAirportStation(station)) return;
       if (source === 'route-stop' && viewModeRef.current === 'ROUTE' && routeRef.current?.routeId) {
         setIsFavoritesOpen(false);
         setSelectedStation(station);
@@ -1011,38 +1001,6 @@ export default function App() {
   );
 
   // 대화방을 연 적이 있는 사용자만 읽음 처리 없이 알림 수를 갱신한다.
-  useEffect(() => {
-    if (activeTab === 'feedback') return undefined;
-    const clientId = getOrCreateFeedbackClientId({ create: false });
-    if (!clientId) return undefined;
-    const controller = new AbortController();
-    let pending = false;
-
-    const checkUnread = async () => {
-      if (document.hidden || pending) return;
-      pending = true;
-      try {
-        const res = await fetchFeedbackRoom({ clientId, markRead: false, signal: controller.signal });
-        if (!controller.signal.aborted && res?.ok && res.room) {
-          setUnreadFeedbackCount(res.room.unreadForUser || 0);
-        }
-      } catch {
-        // 연결이 복구되면 다음 주기에 다시 확인한다.
-      } finally {
-        pending = false;
-      }
-    };
-
-    checkUnread();
-    document.addEventListener('visibilitychange', checkUnread);
-    const timerId = setInterval(checkUnread, 8000);
-    return () => {
-      controller.abort();
-      document.removeEventListener('visibilitychange', checkUnread);
-      clearInterval(timerId);
-    };
-  }, [activeTab]);
-
   const handleOpenRouteFinder = useCallback((seed = {}) => {
     setActiveTab('home');
     setIsFavoritesOpen(false);
@@ -1088,6 +1046,7 @@ export default function App() {
     const res = await planTransitRoute({
       ...params, origin: endpoint(params.origin), destination: endpoint(params.destination),
     });
+    if (params.signal?.aborted) return res;
     setRouteCandidates(res?.ok && !res.isFallback && Array.isArray(res.candidates) ? res.candidates : []);
     return res;
   }, []);
@@ -1299,10 +1258,12 @@ export default function App() {
       ? overviewReason
       : arrivalsReason;
 
-  const headerBadgeCls =
-    HEADER_BADGE_CLASSES[bundleMeta.badgeTone] || HEADER_BADGE_CLASSES.slate;
-  const headerDotCls =
-    HEADER_DOT_CLASSES[bundleMeta.badgeTone] || HEADER_DOT_CLASSES.slate;
+  const backNotice = useAndroidBack({
+    activeTab, navigation, suggestedStation, dismissSuggestion, isFavoritesOpen, isRouteFinderOpen,
+    isAgentExpanded, viewMode, originStation, home: () => setActiveTab('home'),
+    closeFavorites: () => setIsFavoritesOpen(false), closeAgent: () => setIsAgentExpanded(false),
+    closeFinder: handleCloseRouteFinder, backToStation: handleBackToStation, clearSelection: handleClearSelection,
+  });
 
   return (
     <div className={`bus-app min-h-dvh bg-slate-100 text-slate-900 flex flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom,0px))] md:pb-0 ${
@@ -1328,111 +1289,13 @@ export default function App() {
       />}
 
       {/* 상단 실시간 상태 & 모드 바 (모바일에서는 메인 헤더, PC에서는 홈 탭 실시간 상태 툴바) */}
-      <header
-        className={`shrink-0 bg-emerald-700 text-white shadow-sm border-b border-emerald-800/40 ${
-          activeTab !== 'home' ? 'md:hidden' : ''
-        }`}
-      >
-        <div className="bus-header max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 md:py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="bus-brand flex items-center gap-3 min-w-0">
-            <div className="bus-logo md:hidden w-10 h-10 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0">
-              <Bus className="w-5 h-5 text-white" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="bus-title flex items-center gap-2 flex-wrap">
-                <h1 className="md:hidden text-lg sm:text-xl font-extrabold tracking-tight">
-                  분당 버스 알리미
-                </h1>
-                <span className="md:hidden text-[11px] font-bold text-emerald-100">{versionLabel}</span>
-                {activeTab === 'home' && <span
-                  className={`bus-status inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${headerBadgeCls}`}
-                  title={bundleMeta.description}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${headerDotCls}`} aria-hidden="true" />
-                  {bundleMeta.label}
-                </span>}
-              </div>
-              <p className="bus-subtitle text-xs text-emerald-100/90 truncate mt-0.5">
-                성남시 17개 운수사 실시간 탐색 · 내 위치 주변 정류소 · 시간표·승차 알림
-              </p>
-            </div>
-          </div>
-
-          {/* 현재 모드 요약, PWA 설치 및 새로고침 */}
-          <div className="bus-header-actions flex items-center gap-2 sm:gap-3 ml-auto">
-            {canInstall && (
-              <button
-                type="button"
-                onClick={promptInstall}
-                aria-label="분당 버스 알리미 앱 설치"
-                className="h-9 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-xs"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>앱 설치</span>
-              </button>
-            )}
-
-            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-800/60 border border-emerald-500/30 text-xs">
-              {isRouteFinderOpen ? (
-                <>
-                  <RouteIcon className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
-                  <span className="font-semibold text-white max-w-[240px] truncate">
-                    {activeRoutePlan
-                      ? `${activeRoutePlan.origin?.name || '출발'} → ${activeRoutePlan.destination?.name || '도착'}`
-                      : '경로 찾기 · 택시비 비교'}
-                  </span>
-                </>
-              ) : viewMode === 'IDLE' ? (
-                <span className="font-medium text-emerald-100">
-                  정류장 또는 노선을 선택하세요
-                </span>
-              ) : viewMode === 'STATION' ? (
-                <>
-                  <MapPin className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
-                  <span className="font-semibold text-white max-w-[200px] truncate">
-                    {selectedStation?.stationName}
-                  </span>
-                  {selectedStation?.mobileNo && (
-                    <span className="font-mono text-[11px] text-emerald-200">
-                      ({selectedStation.mobileNo})
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="font-bold text-white px-2 py-0.5 rounded-md bg-emerald-600">
-                    {route?.routeName || '...'}번
-                  </span>
-                  <MapPin className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
-                  <span className="font-medium text-emerald-50 max-w-[180px] truncate">
-                    {selectedStation?.stationName || '정류소'}
-                  </span>
-                </>
-              )}
-            </div>
-
-            {activeTab === 'home' && viewMode !== 'IDLE' && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                disabled={isRefreshing || isLoadingRoute}
-                aria-label="실시간 위치 및 도착 정보 새로고침"
-                className="h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 disabled:opacity-55 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>새로고침</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+      <StatusHeader {...{ activeTab, versionLabel, bundleMeta, isRouteFinderOpen, activeRoutePlan, viewMode, selectedStation, route, handleRefresh, isRefreshing, isLoadingRoute }} />
+      <ConnectionStatus retry={handleRefresh} />
+      {backNotice && <div role="status" className="fixed inset-x-4 bottom-24 z-[110] mx-auto w-fit rounded-full bg-slate-900 px-4 py-3 text-sm text-white">{backNotice}</div>}
 
       {/* 실시간 승차 접근 알림 토스트 배너 (3전 -> 2전 -> 1전) */}
       {activeTab === 'home' && alertToasts.length > 0 && (
-        <div className="w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-3">
+        <div className="bus-alerts w-full mx-auto px-3.5 sm:px-6 pt-3">
           <AlertToastBanner
             alerts={alertToasts}
             onDismiss={(id) =>
@@ -1444,48 +1307,57 @@ export default function App() {
         </div>
       )}
 
-      {/* 비-홈 메뉴 화면 (공지사항 · 피드백 · 커뮤니티 · 설정) */}
-      {activeTab !== 'home' && (
-        <section
-          aria-label="선택된 메뉴 화면"
-          className={`flex-1 min-w-0 w-full max-w-4xl mx-auto flex flex-col ${
-            activeTab === 'feedback' ? 'min-h-0 md:px-6 md:py-5' : 'px-3.5 sm:px-6 py-4 sm:py-6'
-          }`}
-        >
-          {activeTab === 'ledger' && <TransitLedgerPanel />}
-          {activeTab === 'notices' && (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex-1">
-              <NoticesView />
-            </div>
-          )}
-          {activeTab === 'feedback' && (
-            <div className="bg-white md:rounded-2xl md:border border-slate-200/90 shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
-              <FeedbackChatPanel
-                onUnreadChange={setUnreadFeedbackCount}
-              />
-            </div>
-          )}
-          {activeTab === 'settings' && (
-            <SettingsView mode={mode} theme={theme} onModeChange={setMode} mobility={mobility} />
-          )}
-          {activeTab === 'community' && <CommunityView SecretChat={SecretChat} />}
-        </section>
-      )}
+      {activeTab !== 'home' && <TabContent {...{ activeTab, mode, theme, setMode, mobility, route }}
+        station={displayedStation} onUnreadChange={setUnreadFeedbackCount} />}
 
       {/* 반응형 3단계 대시보드 본문 (WebGL 지도 상태 유지를 위해 언마운트 대신 hidden 토글) */}
       <main
-        className={`bus-main flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5 ${
+        className={`bus-main flex-1 w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-5 ${
           activeTab === 'home' ? '' : 'hidden'
         }`}
       >
-        <div data-guiding={navigation ? 'true' : undefined} className="bus-dashboard grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr] gap-4 lg:gap-5 items-start">
-          {navigation && <NavigationPanel navigation={navigation} mobility={mobility} />}
-          {/* 1. 노선·정류장 통합 검색바 / 즐겨찾기 / 경로 찾기 모드 */}
-          <div
-            className={`min-w-0 lg:col-start-2 lg:row-start-1 ${
-              isRouteFinderOpen && !isFavoritesOpen ? 'lg:row-span-2' : ''
-            }`}
-          >
+        <div data-guiding={navigation ? 'true' : undefined} className="bus-dashboard grid grid-cols-1 gap-4 lg:gap-5 items-start">
+          {navigation && <PanelBoundary label="경로 안내"><NavigationPanel navigation={navigation} mobility={mobility} /></PanelBoundary>}
+          {/* 2. 카카오버스형 3단계 대화형 지도 + Wave 2 경로 오버레이 */}
+          <div className="min-w-0" data-map-geometry=""
+            data-geometry-source={mappedBus?.geometrySource || shape?.geometrySource || 'station_fallback'}
+            data-road-points={mappedBus?.coordinates?.length ?? shape?.coordinates?.length ?? 0}>
+            <div className="bus-map-frame h-[380px] min-h-[360px] sm:h-[460px]">
+              <PanelBoundary label="지도"><BundangMap
+                mobility={navigation?.map || mobility.map}
+                theme={theme}
+                selectedStation={displayedStation}
+                viewMode={viewMode}
+                nearbyStations={nearbyStations}
+                route={viewMode === 'ROUTE' ? route : null}
+                stations={viewMode === 'ROUTE' ? stations : []}
+                polyline={viewMode === 'ROUTE' ? shape?.coordinates || polyline : []}
+                buses={viewMode === 'IDLE' ? [] : buses}
+                selectedStationId={selectedStation?.stationId || null}
+                selectedStationSeq={selectedStation?.stationSeq ?? null}
+                onSelectStation={navigation ? undefined : (st) =>
+                  handleSelectStation(
+                    st,
+                    viewMode === 'ROUTE' && st.stationSeq != null ? 'route-stop' : 'map'
+                  )
+                }
+                onViewportChange={handleViewportChange}
+                signals={signals}
+                incidents={incidents}
+                dataStatus={bundleStatus}
+                userLocation={userLocation}
+                onUserLocationChange={handleUserLocationChange}
+                activeRoutePlan={mapPlan}
+                isRouteFinderActive={Boolean(navigation) || isRouteFinderOpen}
+                className="w-full h-full min-h-0"
+              /></PanelBoundary>
+            </div>
+          </div>
+
+          <div className="bus-info" tabIndex={0} role="region" aria-label="교통 정보">
+          <div className="min-w-0">
+            {activeTab === 'home' && !navigation && !isFavoritesOpen && <RoutineCards plans={favorites.favoriteRoutePlans} onStart={start} />}
+            <PanelBoundary key={isFavoritesOpen ? 'favorites' : isRouteFinderOpen ? 'route' : 'search'} label="검색">
             {isFavoritesOpen ? (
               <FavoritesPanel
                 favoriteStations={favorites.favoriteStations}
@@ -1540,47 +1412,13 @@ export default function App() {
                 onToggleRouteFavorite={() => favorites.toggleFavoriteRoute(route)}
               />
             )}
-          </div>
-
-          {/* 2. 카카오버스형 3단계 대화형 지도 + Wave 2 경로 오버레이 */}
-          <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-3 lg:h-full" data-map-geometry=""
-            data-geometry-source={mappedBus?.geometrySource || shape?.geometrySource || 'station_fallback'}
-            data-road-points={mappedBus?.coordinates?.length ?? shape?.coordinates?.length ?? 0}>
-            <div className="bus-map-frame lg:sticky lg:top-4 h-[380px] min-h-[360px] sm:h-[460px] lg:h-[clamp(460px,calc(100dvh-9.5rem),840px)]">
-              <BundangMap
-                mobility={navigation?.map || mobility.map}
-                theme={theme}
-                selectedStation={displayedStation}
-                viewMode={viewMode}
-                nearbyStations={nearbyStations}
-                route={viewMode === 'ROUTE' ? route : null}
-                stations={viewMode === 'ROUTE' ? stations : []}
-                polyline={viewMode === 'ROUTE' ? shape?.coordinates || polyline : []}
-                buses={viewMode === 'IDLE' ? [] : buses}
-                selectedStationId={selectedStation?.stationId || null}
-                selectedStationSeq={selectedStation?.stationSeq ?? null}
-                onSelectStation={navigation ? undefined : (st) =>
-                  handleSelectStation(
-                    st,
-                    viewMode === 'ROUTE' && st.stationSeq != null ? 'route-stop' : 'map'
-                  )
-                }
-                onViewportChange={handleViewportChange}
-                signals={signals}
-                incidents={incidents}
-                dataStatus={bundleStatus}
-                userLocation={userLocation}
-                onUserLocationChange={handleUserLocationChange}
-                activeRoutePlan={mapPlan}
-                isRouteFinderActive={Boolean(navigation) || isRouteFinderOpen}
-                className="w-full h-full min-h-0"
-              />
-            </div>
+            </PanelBoundary>
           </div>
 
           {/* 3. IDLE 기본 메뉴 OR STATION/ROUTE 도착 패널 (경로 찾기 모드 활성 중에는 숨김) */}
           {(!isRouteFinderOpen || isFavoritesOpen) && (
-            <div className="min-w-0 lg:col-start-2 lg:row-start-2">
+            <div className="min-w-0">
+              <PanelBoundary label="도착 정보">
               {viewMode === 'IDLE' ? (
                 <IdleMenuPanel
                   watchEntries={Object.values(watchMap)}
@@ -1613,11 +1451,12 @@ export default function App() {
                   autoRefreshIntervalSec={15}
                 />
               )}
+              </PanelBoundary>
             </div>
           )}
 
           {/* 4. 접을 수 있는 4단계 대화형 AI 교통 비서 패널 */}
-          <div className="min-w-0 lg:col-start-2 lg:row-start-3">
+          <div className="min-w-0">
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
               <button
                 type="button"
@@ -1643,7 +1482,7 @@ export default function App() {
 
               {isAgentExpanded && (
                 <div className="border-t border-slate-100">
-                  <AiAssistantPanel
+                  <PanelBoundary label="AI 교통 비서"><AiAssistantPanel
                     selectedStation={displayedStation}
                     route={route}
                     arrivals={arrivalsStatus === DATA_STATUS.LIVE ? arrivals : []}
@@ -1655,10 +1494,11 @@ export default function App() {
                     onStartNavigation={start}
                     onExecuteAction={handleExecuteAiAction}
                     className="border-0 shadow-none rounded-none"
-                  />
+                  /></PanelBoundary>
                 </div>
               )}
             </div>
+          </div>
           </div>
         </div>
       </main>
@@ -1667,7 +1507,7 @@ export default function App() {
 
       {/* 하단 푸터 */}
       {activeTab !== 'feedback' && <footer className="bg-white border-t border-slate-200/80 px-4 pt-4 pb-[calc(4rem+env(safe-area-inset-bottom,0px))] text-center text-xs text-slate-500">
-        분당 버스 알리미 {versionLabel} · 성남 17개 운수사
+        분당 버스 알리미 {versionLabel} · 성남시 버스 안내
         <span className="block mt-1">교차로 위치 © <a href="https://www.openstreetmap.org/copyright" className="underline">OpenStreetMap 기여자</a> · OpenFreeMap</span>
       </footer>}
     </div>

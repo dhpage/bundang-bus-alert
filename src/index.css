@@ -38,7 +38,7 @@ body {
 }
 
 /* 주소창이 움직일 때 지도 높이만 따라가고, 긴 도착 목록은 문서와 함께 스크롤한다. */
-@media (max-width: 768px) {
+@media (width < 768px) {
   .bus-app {
     min-height: 100dvh;
   }
@@ -271,6 +271,108 @@ body {
   }
   .bus-search-panel { padding: 1rem; }
   .bus-dashboard { gap: 1rem; }
-  .bus-main { padding-bottom: max(6rem, calc(5rem + env(safe-area-inset-bottom, 0px))); }
+
 }
 [data-theme="dark"] :is(.bg-amber-400.text-slate-950, .bg-gradient-to-r.text-slate-950) { color: #0f172a; }
+
+/* The map stays mounted when switching tabs. The information column becomes
+   one independently scrollable region from 768px, including portrait tablets. */
+.bus-app :is(.bus-main, .bus-page, .bus-header, .bus-alerts) {
+  width: 100%;
+  max-width: min(100%, 1840px);
+  margin-inline: auto;
+}
+.bus-dashboard, .bus-info, .bus-info > * {
+  min-width: 0;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.bus-dashboard:not([data-guiding]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.bus-page :is(.max-w-3xl, .max-w-2xl) { width: 100%; max-width: none; }
+.bus-page > .max-w-3xl { padding-inline: 0; }
+.bus-page > * { min-width: 0; }
+.bus-app :is(button, [role="button"], .badge, .bus-status, nav, [data-navigation-panel],
+  .bundang-map-root, .maplibregl-marker, .arrival-card span.rounded-full, [data-bus-badge]) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.bus-app :is(input, textarea, [contenteditable="true"]) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.bus-app :is(button, [role="button"], a, .bus-info):focus-visible {
+  outline: 3px solid #2563eb !important;
+  outline-offset: 2px;
+}
+[data-theme=dark] .bus-app :focus-visible { outline-color: #93c5fd !important; }
+@media (width < 768px) {
+  .bus-dashboard:not([data-guiding]) > .bus-info { display: contents; }
+  .bus-info > :first-child { order: -1; }
+  .bus-info > :not(:first-child) { order: 1; }
+  .bus-header-actions button { min-width: 44px; min-height: 44px; }
+  .bus-app > nav { gap: 0; padding-inline: max(4px, env(safe-area-inset-left)); }
+  .bus-app > nav button { min-height: 48px; }
+  .bus-app input:not([type=checkbox], [type=radio]), .bus-app textarea { font-size: 16px; }
+}
+@media (min-width: 768px) {
+  .bus-app { --page-padding: clamp(16px, 1.5vw, 24px); }
+  .bus-app :is(.bus-main, .bus-page, .bus-header, .bus-alerts) {
+    padding-inline: max(var(--page-padding), env(safe-area-inset-left)) max(var(--page-padding), env(safe-area-inset-right));
+  }
+  .bus-app > header:has(nav) {
+    padding-inline: max(var(--page-padding), calc((100% - 1840px) / 2 + var(--page-padding)));
+    gap: .5rem;
+    flex-wrap: wrap;
+  }
+  .bus-header-actions, .bus-header-actions > div { min-width: 0; }
+  .bus-header-actions > div { max-width: 43vw; }
+  .bus-main { padding-block: 16px; }
+  .bus-dashboard:not([data-guiding]) {
+    --panel-height: max(360px, calc(100dvh - 182px));
+    grid-template: auto / minmax(0, 58fr) minmax(0, 42fr);
+    gap: var(--page-padding);
+  }
+  .bus-dashboard:not([data-guiding]) > [data-map-geometry] {
+    grid-area: 1 / 1;
+    min-width: 0;
+    position: sticky;
+    top: 16px;
+  }
+  .bus-dashboard:not([data-guiding]) .bus-map-frame {
+    height: var(--panel-height);
+    min-height: 0;
+  }
+  .bus-dashboard:not([data-guiding]) > .bus-info {
+    grid-area: 1 / 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 16px;
+    height: var(--panel-height);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scroll-padding-block: 8px;
+  }
+  .bus-app :is(nav, .bus-header-actions, .bus-info, .bus-page) button { min-height: 44px; }
+  .bus-app footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+}
+@media (768px <= width < 1024px) {
+  .bus-app > header nav button { padding-inline: 6px; }
+  .bus-app > header nav { margin-left: auto; }
+  .bus-info .arrival-card, .bus-info .bus-arrival-panel > div:first-child, .bus-info .bus-search-panel {
+    padding: .75rem;
+  }
+  .bus-info .bus-agent-note { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bus-app :is(.animate-pulse, .animate-ping) { animation: none; }
+}

@@ -1,3 +1,4 @@
+import { AIRPORT_NOTICE, isAirportQuery } from './transitPolicy.js';
 /**
  * Frontend client for /api/ai-assistant with automatic Smart Local AI fallback
  * when offline, in vite preview, or when serverless functions return 503/network error.
@@ -17,6 +18,7 @@ export async function askAiTrafficAssistant({
   timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
   const trimmedQuery = String(query || '').trim();
+  if (isAirportQuery(trimmedQuery)) return { ok: true, mode: 'LOCAL_SMART', answerKo: AIRPORT_NOTICE, actions: [] };
   if (!trimmedQuery) {
     const emptyPayload = buildLocalAiAssistantPayload({ query: '', context });
     return {

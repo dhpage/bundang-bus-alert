@@ -295,10 +295,12 @@ test('ArrivalCard, NoticesView, and SettingsView render timetable badges, retry 
 
   // 7) SettingsView & NoticesView preserve all version labels and v4.6 notes
   const settingsHtml = renderToStaticMarkup(React.createElement(SettingsView, { mode: 'dark', theme: 'dark' }));
-  assert.match(settingsHtml, /v4\.10 Beta/);
+  assert.match(settingsHtml, /v5\.0/);
+  assert.doesNotMatch(settingsHtml, /\b(?:Beta|Dev)\b/);
 
   const noticesHtml = renderToStaticMarkup(React.createElement(NoticesView));
-  for (const label of ['v4.10 Beta', 'v4.9 Beta', 'v4.8 Dev', 'v4.7 Dev', 'v4.6 Dev', 'v4.5 Dev', 'v4.4 Dev', 'v4.3 Dev', 'v4.1 (Dev 승격)']) {
+  // v5.0 keeps every past release notice but drops the Beta/Dev labels.
+  for (const label of ['v5.0', 'v4.10', 'v4.9', 'v4.8', 'v4.7', 'v4.6', 'v4.5', 'v4.4', 'v4.3', 'v4.1']) {
     assert.ok(noticesHtml.includes(label), `공지사항에 ${label} 보존 필요`);
   }
   assert.match(noticesHtml, /GBIS 공식/);

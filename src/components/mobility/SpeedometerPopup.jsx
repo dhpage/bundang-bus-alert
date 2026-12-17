@@ -1,7 +1,7 @@
 import { Bus, ChevronDown, ChevronUp, Gauge, X } from 'lucide-react';
 
 export function SpeedometerPopup({ mobility }) {
-  if (!(mobility?.enabled || mobility?.simulation) || !mobility.map.tracking) return null;
+  if (!mobility?.enabled || !mobility.map.tracking) return null;
   const { tracker, candidates, selectedRoute, targetStop, stopsLeft, minutes, expanded, setExpanded } =
     mobility;
   const status = tracker.transferDetected
@@ -36,18 +36,6 @@ export function SpeedometerPopup({ mobility }) {
       </div>
       {expanded && (
         <div className="p-3 space-y-3 text-sm max-h-[55vh] overflow-y-auto">
-          {mobility.simulation && (
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-amber-700">개발·검증용 시뮬레이션 중</p>
-              <button
-                type="button"
-                onClick={mobility.exitSimulation}
-                className="rounded-lg border px-2 py-1 text-xs"
-              >
-                시뮬레이션 종료
-              </button>
-            </div>
-          )}
           {candidates.length > 0 && (
             <div>
               <p className="text-xs text-slate-600 mb-2">탑승한 버스를 선택해 주세요</p>

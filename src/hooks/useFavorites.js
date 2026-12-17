@@ -1,3 +1,4 @@
+import { isAirportStation, isBlockedRoute } from '../services/transitPolicy.js';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouteFavorites } from './useRouteFavorites.js';
 
@@ -7,7 +8,8 @@ const ROUTES_KEY = 'bundang-bus:favorites:routes:v1';
 function readList(key, idField) {
   try {
     const value = JSON.parse(window.localStorage.getItem(key) || '[]');
-    return Array.isArray(value) ? value.filter((item) => item && item[idField] != null) : [];
+    return Array.isArray(value) ? value.filter((item) => item && item[idField] != null &&
+      !(key === STATIONS_KEY ? isAirportStation(item) : isBlockedRoute(item))) : [];
   } catch {
     return [];
   }
@@ -35,6 +37,7 @@ export function useFavorites() {
   const update = useCallback((setList, key, idField, value, action) => {
     const id = action === 'remove' ? value : value?.[idField];
     if (id == null || String(id).trim() === '') return;
+    if (action !== 'remove' && (key === STATIONS_KEY ? isAirportStation(value) : isBlockedRoute(value))) return;
     setList((previous) => {
       const exists = previous.some((item) => sameId(item[idField], id));
       const next = action === 'remove' || (action === 'toggle' && exists)

@@ -1,3 +1,4 @@
+import { isAirportStation, isSupportedRoute } from '../../../src/services/transitPolicy.js';
 /**
  * Pure JS Bundang/Seongnam transit graph, fare calculator, Seongnam taxi comparison,
  * and DIRECT / 1-TRANSFER route planner (safe for both Node.js Netlify Functions and browser).
@@ -13,7 +14,6 @@ export const BUS_FARES_KRW = Object.freeze({
   REGULAR: { adult: 1450, youth: 1010 },
   WIDE: { adult: 2800, youth: 1960 },
   EXPRESS: { adult: 2800, youth: 1960 },
-  AIRPORT: { adult: 12000, youth: 8500 },
   NIGHT: { adult: 1450, youth: 1010 },
   OTHER: { adult: 1450, youth: 1010 },
 });
@@ -123,7 +123,7 @@ export function calculateTaxiComparison({
 function buildStationMap(extraStations = []) {
   const map = new Map();
   for (const st of extraStations) {
-    if (!st || !st.stationId || st.isNonStop || st.isNonStopException) continue;
+    if (!st || isAirportStation(st) || !st.stationId || st.isNonStop || st.isNonStopException) continue;
     const lat = Number(st.position?.lat ?? st.lat);
     const lng = Number(st.position?.lng ?? st.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat === 0 || lng === 0) continue;
@@ -169,6 +169,7 @@ function toEndpointSummary(station, rawInputName) {
  * into a concrete anchor station + optional walk offset when starting from arbitrary coordinates.
  */
 export function resolveTransitEndpoint(rawInput, extraStations = [], verifiedOnly = false) {
+  if (isAirportStation(rawInput)) return null;
   if (!rawInput) return null;
   const stationMap = buildStationMap(extraStations, verifiedOnly);
   const allStations = [...stationMap.values()];
@@ -259,9 +260,9 @@ function buildDirectedRoutePatterns(stationMap, extraRoutes = [], verifiedOnly =
   const patterns = [];
 
   for (const extra of extraRoutes) {
-    if (!extra || !extra.routeId || !Array.isArray(extra.stations)) continue;
+    if (!extra || !isSupportedRoute(extra) || !extra.routeId || !Array.isArray(extra.stations)) continue;
     const validStops = extra.stations
-      .filter((s) => s && s.stationId && !s.isNonStop && !s.isNonStopException)
+      .filter((s) => s && s.stationId && !isAirportStation(s) && !s.isNonStop && !s.isNonStopException)
       .map((s) => ({ ...stationMap.get(String(s.stationId)), ...s }))
       .filter((s) => s.position && Number.isFinite(s.position.lat) && Number.isFinite(s.position.lng));
     if (validStops.length < 2) continue;
@@ -334,7 +335,7 @@ function estimateBusSegmentMetrics(stationsSlice, routeType, isViaSynthesized = 
     }
   }
   const distanceMeters = Math.max(250, Math.round(straightTotal * 1.28));
-  const speedMps = routeType === 'WIDE' || routeType === 'AIRPORT' ? 9.2 : routeType === 'VILLAGE' ? 5.6 : 6.7;
+  const speedMps = routeType === 'WIDE' ? 9.2 : routeType === 'VILLAGE' ? 5.6 : 6.7;
   const seqDiff =
     isViaSynthesized &&
     stationsSlice.length === 2 &&
@@ -803,15 +804,7 @@ export function planLocalTransitRoutes({
     return c.totalDurationSec <= fastestDirectSec * 1.25;
   });
 
-  const allowAirportPriority = Boolean(origin?.allowAirportPriority || destination?.allowAirportPriority);
-  const isAirportCandidate = (c) =>
-    !allowAirportPriority && c.legs.some((l) => l.mode === 'BUS' && l.routeType === 'AIRPORT');
-
   const sorted = filtered.sort((a, b) => {
-    const aAir = isAirportCandidate(a) ? 1 : 0;
-    const bAir = isAirportCandidate(b) ? 1 : 0;
-    if (aAir !== bAir) return aAir - bAir;
-
     if (normalizedSort === 'MIN_TRANSFER') {
       if (a.transferCount !== b.transferCount) return a.transferCount - b.transferCount;
       if (a.totalDurationSec !== b.totalDurationSec) return a.totalDurationSec - b.totalDurationSec;

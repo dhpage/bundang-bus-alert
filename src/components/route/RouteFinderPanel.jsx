@@ -25,6 +25,7 @@ import { getSearchSuggestionChips, parseSearchQuery } from '../../engine/search.
 import { useRouteFavorites, buildRoutePlanId } from '../../hooks/useRouteFavorites.js';
 import { isNonStopStation, searchStations } from '../../services/gbisApi.js';
 import { planTransitRoute } from '../../services/routeFinderApi.js';
+import { AIRPORT_NOTICE, RESTRICTED_NOTICE, isAirportQuery, isAirportStation, isBlockedTrip } from '../../services/transitPolicy.js';
 import { formatStationDirection, getBusTypeTheme } from '../bus/busTheme.jsx';
 
 const SORT_TABS = [
@@ -60,7 +61,7 @@ function mergeStationCandidates(...lists) {
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const st of list) {
-      if (!st?.stationId || isNonStopStation(st)) continue;
+      if (!st?.stationId || isAirportStation(st) || isNonStopStation(st)) continue;
       const key = String(st.stationId);
       if (!seen.has(key)) {
         seen.set(key, st);
@@ -89,7 +90,15 @@ function EndpointPicker({
   const [lookupFailed, setLookupFailed] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
-  const searchSeqRef = useRef(0);
+  const lookup = useRef(null);
+  const blocked = isAirportQuery(query) || isAirportStation(value);
+  useEffect(() => () => lookup.current?.abort(), []);
+  useEffect(() => {
+    if (lookup.current?.query !== query.trim() || value) {
+      lookup.current?.abort();
+      setIsOpen(false);
+    }
+  }, [query, value]);
 
   const allLocalStations = useMemo(
     () => mergeStationCandidates(stationsCatalog),
@@ -98,9 +107,9 @@ function EndpointPicker({
 
   const suggestions = useMemo(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2 || (value && value.stationName === trimmed)) return [];
+    if (blocked || trimmed.length < 2 || (value && value.stationName === trimmed)) return [];
     return getSearchSuggestionChips(trimmed, allLocalStations, 3);
-  }, [query, value, allLocalStations]);
+  }, [query, value, allLocalStations, blocked]);
 
   useEffect(() => {
     function onOutside(event) {
@@ -115,14 +124,17 @@ function EndpointPicker({
   const executeLookup = useCallback(
     async (rawText) => {
       const trimmed = String(rawText || '').trim();
-      if (!trimmed) {
+      lookup.current?.abort();
+      if (!trimmed || isAirportQuery(trimmed)) {
         setResults([]);
         setIsOpen(false);
         return;
       }
       const parsed = parseSearchQuery(trimmed);
       const searchKeyword = parsed.place || trimmed;
-      const seq = ++searchSeqRef.current;
+      const controller = new AbortController();
+      controller.query = trimmed;
+      lookup.current = controller;
       setIsSearching(true);
       setLookupFailed(false);
       setIsOpen(true);
@@ -132,7 +144,7 @@ function EndpointPicker({
         let failed = false;
         try {
           const fetcher = onSearchStations || searchStations;
-          const res = await fetcher(searchKeyword);
+          const res = await fetcher(searchKeyword, { signal: controller.signal, directions: 'results' });
           if (res?.isFallback) failed = true;
           remoteStations = res?.isFallback ? [] : Array.isArray(res?.stations)
             ? res.stations
@@ -144,17 +156,17 @@ function EndpointPicker({
           remoteStations = [];
         }
 
-        if (seq !== searchSeqRef.current) return;
+        if (controller.signal.aborted) return;
         setLookupFailed(failed);
         const combined = mergeStationCandidates(remoteStations);
         setResults(combined.slice(0, 10));
       } finally {
-        if (seq === searchSeqRef.current) {
+        if (!controller.signal.aborted) {
           setIsSearching(false);
         }
       }
     },
-    [allLocalStations, onSearchStations]
+    [onSearchStations]
   );
 
   return (
@@ -248,7 +260,8 @@ function EndpointPicker({
         </div>
       )}
 
-      {isOpen && (
+      {blocked && <p role="alert" className="text-xs font-medium text-[var(--warn)]">{AIRPORT_NOTICE}</p>}
+      {!blocked && isOpen && (
         <div
           role="region"
           aria-label={`${label} 정류장 검색 결과`}
@@ -330,7 +343,8 @@ export function RouteFinderPanel({
   const [sortBy, setSortBy] = useState(ROUTE_SORT_OPTIONS.FASTEST);
   const [timeMode, setTimeMode] = useState('NOW');
   const [specifiedTime, setSpecifiedTime] = useState('');
-  const [passengerType, setPassengerType] = useState('ADULT');
+  const [fareChoice, setPassengerType] = useState(null);
+  const passengerType = fareChoice || 'ADULT';
   const [candidates, setCandidates] = useState([]);
   const [internalSelectedId, setInternalSelectedId] = useState(null);
   const [isPlanning, setIsPlanning] = useState(false);
@@ -339,7 +353,9 @@ export function RouteFinderPanel({
   const [planError, setPlanError] = useState(false);
   const [planDetails, setPlanDetails] = useState(null);
 
-  const planSeqRef = useRef(0);
+  const pendingPlan = useRef(null);
+  const pendingPair = useRef(null);
+  useEffect(() => () => pendingPair.current?.abort(), [originQuery, destQuery]);
   const activeSelectedId = selectedCandidateId ?? internalSelectedId;
 
   useEffect(() => {
@@ -358,11 +374,17 @@ export function RouteFinderPanel({
 
   const runPlanSearch = useCallback(
     async (nextOrigin, nextDestination, nextSortBy = sortBy) => {
-      if (!nextOrigin || !nextDestination) {
+      pendingPlan.current?.abort();
+      if (!nextOrigin || !nextDestination || [nextOrigin, nextDestination].some(endpoint =>
+        isAirportStation(endpoint) || isAirportQuery(endpoint.stationName || endpoint.name))) {
+        onSelectCandidate?.(null);
+        setIsPlanning(false);
+        setPlanDetails(null);
         setCandidates([]);
         return;
       }
-      const seq = ++planSeqRef.current;
+      const controller = new AbortController();
+      pendingPlan.current = controller;
       setIsPlanning(true);
       setStatusMessage(null);
       setPlanError(false);
@@ -372,6 +394,7 @@ export function RouteFinderPanel({
         let res;
         try {
           res = await request({
+            signal: controller.signal,
             origin: nextOrigin,
             destination: nextDestination,
             sortBy: nextSortBy,
@@ -384,8 +407,9 @@ export function RouteFinderPanel({
         const failed = res?.ok === false || Boolean(details?.isFallback);
         const rawList = failed ? [] : Array.isArray(details?.candidates) ? details.candidates : Array.isArray(res) ? res : [];
 
-        if (seq !== planSeqRef.current) return;
-        const sorted = sortRouteCandidates(rawList, nextSortBy);
+        if (controller.signal.aborted) return;
+        const sorted = sortRouteCandidates(rawList.filter(trip => !isBlockedTrip(trip)), nextSortBy);
+        if (failed && [AIRPORT_NOTICE, RESTRICTED_NOTICE].includes(res.reason)) setStatusMessage(res.reason);
         setCandidates(sorted);
         setPlanError(failed);
         setPlanDetails(failed ? null : details);
@@ -398,7 +422,7 @@ export function RouteFinderPanel({
           onSelectCandidate?.(null);
         }
       } finally {
-        if (seq === planSeqRef.current) {
+        if (!controller.signal.aborted) {
           setIsPlanning(false);
         }
       }
@@ -415,7 +439,7 @@ export function RouteFinderPanel({
       setPlanDetails(null);
       setIsPlanning(false);
     }
-    return () => { planSeqRef.current += 1; };
+    return () => pendingPlan.current?.abort();
   }, [origin, destination, runPlanSearch, sortBy, onSelectCandidate, specifiedTime, timeMode]);
 
   const sortedCandidates = useMemo(
@@ -513,9 +537,14 @@ export function RouteFinderPanel({
 
   const handleQuickSample = async (sample) => {
     setStatusMessage(null);
+    pendingPair.current?.abort();
+    const controller = new AbortController();
+    pendingPair.current = controller;
     try {
       const fetcher = onSearchStations || searchStations;
-      const [originRes, destinationRes] = await Promise.all([fetcher(sample.origin), fetcher(sample.destination)]);
+      const [originRes, destinationRes] = await Promise.all([sample.origin, sample.destination].map(
+        query => fetcher(query, { signal: controller.signal })));
+      if (controller.signal.aborted) return;
       const originList = originRes?.isFallback ? [] : Array.isArray(originRes) ? originRes : originRes?.stations || [];
       const destinationList = destinationRes?.isFallback ? [] : Array.isArray(destinationRes) ? destinationRes : destinationRes?.stations || [];
       const o = mergeStationCandidates(originList)[0];
@@ -526,7 +555,7 @@ export function RouteFinderPanel({
       setDestination(d);
       setDestQuery(d.stationName);
     } catch {
-      setStatusMessage('실제 정류장 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+      if (!controller.signal.aborted) setStatusMessage('실제 정류장 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.');
     }
   };
 
@@ -604,7 +633,7 @@ export function RouteFinderPanel({
           query={originQuery}
           onQueryChange={(next) => {
             setOriginQuery(next);
-            if (!next.trim()) setOrigin(null);
+            setOrigin(null);
           }}
           onSelectEndpoint={handleSelectOrigin}
           onClearEndpoint={() => {
@@ -653,7 +682,7 @@ export function RouteFinderPanel({
           query={destQuery}
           onQueryChange={(next) => {
             setDestQuery(next);
-            if (!next.trim()) setDestination(null);
+            setDestination(null);
           }}
           onSelectEndpoint={handleSelectDestination}
           onClearEndpoint={() => {
@@ -779,8 +808,8 @@ export function RouteFinderPanel({
         </div>
       </div>
 
-      {selectedCandidateId && !isPlanning && onStartNavigation && (
-        <button type="button" onClick={() => onStartNavigation(sortedCandidates.find(c => c.id === selectedCandidateId))}
+      {selectedCandidateId && sortedCandidates.some(c => c.id === selectedCandidateId) && !isPlanning && onStartNavigation && (
+        <button type="button" onClick={() => onStartNavigation(sortedCandidates.find(c => c.id === selectedCandidateId), fareChoice?.toLowerCase())}
           className="w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white py-2.5 px-3 text-sm font-bold cursor-pointer">
           선택한 경로 안내 시작
         </button>
@@ -1031,7 +1060,7 @@ export function RouteFinderPanel({
                   )}
 
                 </button>
-                {onStartNavigation && <button type="button" onClick={() => onStartNavigation(candidate)}
+                {onStartNavigation && <button type="button" onClick={() => onStartNavigation(candidate, fareChoice?.toLowerCase())}
                   className="mt-1.5 w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 py-2.5 text-sm font-bold text-white">
                   안내 시작
                 </button>}

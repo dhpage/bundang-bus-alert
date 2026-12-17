@@ -92,7 +92,8 @@ export function mergeConfirmations(ledger, events) {
     const old = rows.get(event.id);
     if (!old) {
       rows.set(event.id, {
-        ...event, source: 'auto', routeType: busFareType(event), rider: ledger.rider,
+        ...event, source: 'auto', routeType: busFareType(event),
+        rider: Object.hasOwn(RIDERS, event.rider) ? event.rider : ledger.rider,
         routeNo: String(event.routeNo || ''), amount: null,
       });
     } else if (old.source === 'auto' && ((event.alightedAt && !old.alightedAt) ||

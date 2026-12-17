@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { estimateLedgerDistance, loadLedgerRoadDistance } from '../src/engine/ledgerDistance.js';
 import { emptyLedger, mergeConfirmations, previewRideFare, priceRides, saveRide, updateLedger } from '../src/engine/fareLedger.js';
 
-const board = { id: '206990001', name: '테스트 출발', lat: 37.36, lng: 127.12, direction: '다음 정류장 방면' };
+const board = { id: '206990001', name: '테스트 출발', lat: 37.36, lng: 127.12, direction: '다음 정류장 방향' };
 const alight = { id: '206990002', lat: 37.45, lng: 127.12 };
 const station = ({ id, lat, lng }, stationSeq) => ({ stationId: id, stationSeq, position: { lat, lng } });
 const stops = [station(board, 2), station(alight, 4), station({ id: '206990003', lat: 37.45, lng: 127.16 }, 3)];
 const coordinates = [[127.12, 37.35], [127.12, 37.36], [127.16, 37.36],
   [127.16, 37.45], [127.12, 37.45], [127.12, 37.46]];
-const route = { routeId: '999000749', routeName: '749' };
+const route = { routeId: '204000018', routeName: '749' };
 const api = {
-  searchRoutes: async () => ({ routes: [{ routeId: '999000748', routeName: '749A' }, route] }),
+  searchRoutes: async () => ({ routes: [{ routeId: '204000083', routeName: '749A' }, route] }),
   loadOverview: async id => {
     assert.equal(id, route.routeId);
     return { route, stations: stops };

@@ -1,4 +1,6 @@
-import { getRouteTypeMeta, isValidLngLat } from './mapStyles.js';
+import { addMapMarker } from './mapMarker.js';
+import { isAirportStation } from '../../services/transitPolicy.js';
+import { getRouteTypeMeta, isValidLngLat, mapPointName } from './mapStyles.js';
 
 export const ROUTE_OVERLAY_SOURCE_ID = 'bundang-route-plan-source';
 export const ROUTE_OVERLAY_BUS_CASING_LAYER_ID = 'bundang-route-plan-bus-casing';
@@ -67,7 +69,7 @@ function normalizeCoordinateList(coords) {
 }
 
 function getPointDisplayName(point, fallback = '지점') {
-  const raw = String(point?.stationName ?? point?.name ?? '').trim();
+  const raw = mapPointName(point?.stationName ?? point?.name);
   return raw || fallback;
 }
 
@@ -462,7 +464,7 @@ export function extractRoutePlanStops(routePlan) {
     });
   }
 
-  return combined;
+  return combined.filter(stop => !isAirportStation(stop));
 }
 
 /**
@@ -584,8 +586,6 @@ export function createRouteOverlayMarkerDom(stop, options = {}) {
   rootEl.setAttribute('data-route-stop-key', stop.key);
   rootEl.setAttribute('aria-label', stop.label);
   rootEl.setAttribute('role', 'img');
-  rootEl.title = stop.label;
-  rootEl.style.position = 'relative';
   rootEl.style.width = `${pinSize}px`;
   rootEl.style.height = `${pinSize}px`;
   rootEl.style.display = 'flex';
@@ -865,12 +865,7 @@ export function syncRouteOverlayMarkers(
 
   for (const stop of stops) {
     const element = createRouteOverlayMarkerDom(stop, options);
-    const marker = new maplibregl.Marker({
-      element,
-      anchor: 'center',
-    })
-      .setLngLat(stop.coord)
-      .addTo(map);
+    const marker = addMapMarker(map, maplibregl, element, stop.coord);
     nextMarkers.push(marker);
   }
 

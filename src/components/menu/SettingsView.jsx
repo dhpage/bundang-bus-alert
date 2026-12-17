@@ -90,14 +90,14 @@ export function SettingsView({ mode = 'system', theme = null, onModeChange, mobi
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto p-3 sm:p-6 pb-20 md:pb-8 space-y-5">
+    <div className="w-full mx-auto p-3 sm:p-6 pb-20 md:pb-8 space-y-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">설정</h2>
           <p className="text-xs text-slate-500 mt-0.5">화면 테마와 이용 환경을 맞춤 설정하세요.</p>
         </div>
         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-          v4.10 Beta
+          v5.0
         </span>
       </div>
 
@@ -169,9 +169,8 @@ export function SettingsView({ mode = 'system', theme = null, onModeChange, mobi
         <div className="mt-3 space-y-4">
           <label className="flex items-start justify-between gap-4 rounded-xl border border-slate-200 p-3"><span><strong className="text-sm">버스 탑승 감지 및 속도계 팝업</strong><span className="block text-xs text-slate-500 mt-1">위치와 이동 패턴으로 탑승 후보를 안내합니다.</span></span><input type="checkbox" aria-label="버스 탑승 감지 및 속도계 팝업" checked={mobility?.enabled ?? true} onChange={e => mobility?.setEnabled(e.target.checked)} className="mt-1 accent-emerald-600" /></label>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-2"><p className="font-bold">환경 및 권한 확인</p><p>{mobility?.native ? '안드로이드 네이티브 앱' : '웹 PWA'} · 위치: {permissionLabel(mobility?.permissions?.location)} · 알림: {permissionLabel(mobility?.permissions?.notifications)}</p><button type="button" onClick={() => mobility?.askPermissions()} className="rounded-lg border border-emerald-400 bg-white px-3 py-2 font-bold text-emerald-800">위치·알림 권한 확인 및 요청</button>{mobility?.error && <p role="status">{mobility.error}</p>}</div>
-          <label className="flex items-start justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><span><strong className="text-sm">교통카드 소리 감지 (실험실 베타)</strong><span className="block text-xs text-slate-600 mt-1">동의하면 마이크로 높은 삑 소리를 감지합니다. 주변 소음으로 잘못 감지될 수 있고 배터리가 더 소모됩니다. 화면을 숨기거나 끄면 마이크가 즉시 중지됩니다.</span></span><input type="checkbox" aria-label="교통카드 소리 감지 (실험실 베타)" checked={mobility?.audioEnabled ?? false} onChange={e => mobility?.setAudio(e.target.checked)} className="mt-1 accent-amber-600" /></label>
+          <label className="flex items-start justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><span><strong className="text-sm">교통카드 소리 감지 (실험실)</strong><span className="block text-xs text-slate-600 mt-1">동의하면 마이크로 높은 삑 소리를 감지합니다. 주변 소음으로 잘못 감지될 수 있고 배터리가 더 소모됩니다. 화면을 숨기거나 끄면 마이크가 즉시 중지됩니다.</span></span><input type="checkbox" aria-label="교통카드 소리 감지 (실험실)" checked={mobility?.audioEnabled ?? false} onChange={e => mobility?.setAudio(e.target.checked)} className="mt-1 accent-amber-600" /></label>
           {mobility?.audioError && <p role="alert" className="text-xs text-rose-700">{mobility.audioError}</p>}
-          <div className="rounded-xl border border-slate-200 p-3 space-y-2"><p className="text-sm font-bold">주행 시뮬레이션 테스트 (개발·검증용)</p><p className="text-xs text-slate-500">실제 탑승 기록을 저장하지 않습니다.</p><div className="flex flex-wrap gap-2">{[['overlap','겹치는 60·241번'],['transfer','환승'],['deviation','경로 이탈']].map(([kind,label]) => <button key={kind} type="button" onClick={() => mobility?.simulate(kind)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold">{label}</button>)}<button type="button" onClick={() => mobility?.exitSimulation()} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold">시뮬레이션 종료</button></div></div>
         </div>
       </SettingsSection>
     </div>

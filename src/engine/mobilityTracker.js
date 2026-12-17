@@ -116,7 +116,7 @@ export function updateMobility(state, sample, rawRoutes = [], plan = null) {
   const position = {
     ...p,
     speedKmh,
-    heading: Number.isFinite(Number(sample.heading)) ? Number(sample.heading) : null,
+    heading: Number.isFinite(sample.heading) && sample.heading >= 0 && sample.heading < 360 ? sample.heading : null,
     accuracy: Number(sample.accuracy) || null,
     timestamp,
     activity: String(sample.activity || '').toUpperCase(),

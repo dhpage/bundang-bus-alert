@@ -66,6 +66,14 @@ async function mockRealtime(page) {
 
 async function login(page, account, tab, signup = false) {
   await page.goto('/');
+  if (signup && account === accounts[0]) {
+    const search = field(page, '버스 노선 또는 정류장 검색');
+    await search.fill('8');
+    await search.press('Enter');
+    const results = field(page, '노선 및 정류장 검색 결과');
+    await results.getByRole('button').filter({ hasText: /8.*도촌동9단지/ }).first().click();
+    await page.locator('#station-arrival-heading').waitFor({ state: 'visible' });
+  }
   await tab(page, '커뮤니티');
   if (signup) {
     await button(page, '회원가입').click();
@@ -197,6 +205,25 @@ export async function checkChat410({ createPage, visible, hidden, tab, fits }) {
   await refreshed;
   await visible(logText(b, first));
 
+  for (const kind of ['버스 노선', '정류장']) {
+    await button(a, '버스·정류장 카드 공유').click();
+    const chooser = a.getByRole('dialog', { name: '암호화 카드 공유' });
+    const choice = chooser.getByRole('button').filter({ hasText: kind });
+    const name = await choice.locator('b').innerText();
+    const pending = a.waitForResponse(chatResponse('send'));
+    await choice.click();
+    const response = await pending;
+    const request = response.request().postDataJSON();
+    assert.equal(response.status(), 200);
+    assert.deepEqual(Object.keys(request).sort(), ['action', 'ciphertext', 'iv', 'key_version', 'room_id']);
+    assert.doesNotMatch(JSON.stringify(request), /bundang\.transit|도촌동|야탑역|8번/);
+    realtimeB.changed('chat_messages', 'INSERT', (await response.json()).data);
+    for (const page of [a, b]) {
+      const card = page.getByRole('log').locator('p').filter({ hasText: kind });
+      await visible(card.getByText(name, { exact: true }));
+      assert.doesNotMatch(await card.innerText(), /bundang\.transit/);
+    }
+  }
   const fresh = await createPage();
   await noRealtime(fresh);
   await login(fresh, bob, tab);
@@ -277,7 +304,7 @@ export async function checkChat410({ createPage, visible, hidden, tab, fits }) {
         const rect = selector => root.querySelector(selector).getBoundingClientRect().toJSON();
         return {
           list: rect('aside'), pane: rect('.chat-conversation'), head: rect('header'),
-          log: rect('.chat-stream'), input: rect('.chat-compose input'), send: rect('.chat-compose button'),
+          log: rect('.chat-stream'), input: rect('.chat-compose input'), send: rect('.chat-compose button.primary'),
         };
       });
       const { list, pane, head, log, input, send: submit } = bounds;

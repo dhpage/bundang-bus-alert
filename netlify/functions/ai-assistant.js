@@ -1,3 +1,4 @@
+import { AIRPORT_NOTICE, isAirportQuery } from '../../src/services/transitPolicy.js';
 import { withCors } from './_lib/cors.js';
 import { parseRouteDeparture } from '../../src/engine/routeTime.js';
 import {
@@ -129,6 +130,11 @@ async function executeAiAssistantCore(event, deps = {}) {
     );
   }
 
+  if (isAirportQuery(query)) {
+    return jsonResponse(200, { ok: true, fetchedAt, data: {
+      mode: 'LOCAL_SMART', answerKo: AIRPORT_NOTICE, actions: [], suggestedPrompts: [],
+    } });
+  }
   const context = body?.context && typeof body.context === 'object' ? body.context : {};
   const nowMs = deps.now == null ? Date.now() : new Date(deps.now).getTime();
   const intent = parseAssistantRouteIntent(query, context, nowMs);

@@ -1,3 +1,5 @@
+import { RESTRICTED_NOTICE, transitRestriction } from '../../src/services/transitPolicy.js';
+import { knownBlockedRoute } from './_lib/seongnamCarriers.js';
 import { withCors } from './_lib/cors.js';
 import { errorEnvelope, fetchGbisOperation, jsonResponse, okEnvelope } from './_lib/gbisClient.js';
 import { openRouteShapeStore } from './_lib/routeShapeStore.js';
@@ -52,6 +54,9 @@ export function createRouteShapeLookup() {
   let quotaPausedUntil = 0;
 
   return async (routeId, event, deps) => {
+    // Geometry only: veto airport / other-region IDs with zero GBIS calls. Routes reach the map only
+    // after search / arrival lists applied the strict Seongnam-carrier rule.
+    if (knownBlockedRoute(routeId) || transitRestriction(event?.queryStringParameters)) return fallback(routeId);
     const now = deps.now ?? Date.now;
     const warm = shapes.get(routeId);
     if (warm?.expiresAt > now()) {
@@ -121,6 +126,11 @@ async function executeCore(event, deps = {}) {
   if (!/^\d{1,20}$/.test(routeId)) {
     return jsonResponse(400, errorEnvelope('INVALID_PARAMETER', '올바른 노선 ID가 필요합니다.', false));
   }
+  const restriction = transitRestriction(event.queryStringParameters || {});
+  if (restriction || knownBlockedRoute(routeId)) {
+    return jsonResponse(403, errorEnvelope('TRANSIT_RESTRICTED', restriction || RESTRICTED_NOTICE, false));
+  }
+
   const data = await (deps.lookup ?? lookup)(routeId, event, deps);
   return jsonResponse(200, okEnvelope(data));
 }

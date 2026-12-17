@@ -1,3 +1,5 @@
+import { isAirportStation, isBlockedRoute, isSupportedRoute } from '../../../src/services/transitPolicy.js';
+import { supportedRoutes } from '../../../src/services/transitCatalog.js';
 import { getPublicRouteBundle } from './gbisPublic.js';
 import { estimateTimetableDispatch } from '../../../src/engine/timetable.js';
 import {
@@ -63,7 +65,7 @@ const YATAP3_DOWNBOUND_ID = '206000373';
 const YATAP3_OPPOSITE_ID = '206000072';
 const YATAP3_UPBOUND_PATTERN = /(야탑역|종합버스터미널|성남시청|모란|대원빌라|영남아파트|상행)/i;
 const YATAP3_DOWNBOUND_PATTERN = /(테크노파크|아파트\s*동|하행)/i;
-const YATAP3_DEFAULT_DIRECTION = '테크노파크·아파트동 방면';
+const YATAP3_DEFAULT_DIRECTION = '테크노파크·아파트동 방향';
 
 export function isNonStopStationName(name) {
   return NON_STOP_STATION_PATTERN.test(cleanStr(name));
@@ -89,8 +91,8 @@ export function formatNonStopExceptionName(name) {
 }
 
 /**
- * Identifies the exempted downbound `(미정차)` stop at `야탑3 치안센터` (테크노파크·아파트동 방면/쪽)
- * while excluding its opposite-side upbound counterpart (야탑역·터미널·성남시청·모란 방면).
+ * Identifies the exempted downbound `(미정차)` stop at `야탑3 치안센터` (테크노파크·아파트동 방향/쪽)
+ * while excluding its opposite-side upbound counterpart (야탑역·터미널·성남시청·모란 방향).
  */
 export function isYatap3DownboundNonStopException(stationOrItem, context = {}) {
   if (!stationOrItem) return false;
@@ -123,7 +125,7 @@ export function isYatap3DownboundNonStopException(stationOrItem, context = {}) {
 
 /**
  * Returns true when a station is a virtual/non-stop stop that must be filtered out.
- * Exempts only the downbound `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방면) stop.
+ * Exempts only the downbound `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방향) stop.
  */
 export function shouldExcludeNonStopStation(stationOrItem, context = {}) {
   if (!stationOrItem) return false;
@@ -383,6 +385,7 @@ export function normalizeRouteSearchList(rawItems, keyword = '') {
   const kw = cleanStr(keyword).toLowerCase();
 
   const mapped = rawItems
+    .filter(item => !isBlockedRoute(item))
     .map((item) => {
       const routeName = cleanStr(item.routeName);
       const { routeType, routeTypeLabel } = mapRouteType(
@@ -397,6 +400,8 @@ export function normalizeRouteSearchList(rawItems, keyword = '') {
         routeTypeLabel,
         routeTypeCd: cleanStr(item.routeTypeCd),
         regionName: cleanStr(item.regionName),
+        companyName: cleanStr(item.companyName || item.companyNm || supportedRoutes.get(cleanStr(item.routeId))?.companyName),
+        licenseRegionName: cleanStr(item.licenseRegionName || item.licenseRegion || item.licenseCity || item.licenseAuthority || item.adminName),
         districtCd: cleanStr(item.districtCd),
         startStationName: cleanStr(item.startStationName || item.stStaNm),
         endStationName: cleanStr(item.endStationName || item.edStaNm) || sanitizeDirectionText(item.routeDestName),
@@ -557,6 +562,7 @@ export function normalizeRouteInfo(rawInfo, fallbackRouteId = '') {
     routeType,
     routeTypeLabel,
     regionName: cleanStr(rawInfo.regionName),
+    licenseRegionName: cleanStr(rawInfo.licenseRegionName || rawInfo.licenseRegion || rawInfo.licenseCity || rawInfo.licenseAuthority || rawInfo.adminName),
     startStationId: cleanStr(rawInfo.startStationId),
     startStationName: cleanStr(rawInfo.startStationName || rawInfo.startStationNm),
     endStationId: cleanStr(rawInfo.endStationId),
@@ -583,6 +589,7 @@ export function normalizeRouteInfo(rawInfo, fallbackRouteId = '') {
  */
 export function normalizeRouteStations(rawStations, routeInfo = null, rawInfo = null) {
   const rows = [...rawStations]
+    .filter(s => !isAirportStation(s))
     .map((item, idx) => {
       const lat = toFiniteCoord(item.y);
       const lng = toFiniteCoord(item.x);
@@ -788,20 +795,24 @@ export function normalizeRoutePolyline(rawLineItems = [], stations = []) {
 const pendingRouteBundles = new Map();
 registerCacheClearHook(() => pendingRouteBundles.clear());
 
-export async function getRouteMetadataBundle(routeId, deps = {}) {
+export async function getRouteMetadataBundle(routeId, deps = {}, candidate = null) {
   const cleanId = cleanStr(routeId);
-  if (!cleanId) return null;
+  if (!cleanId || isBlockedRoute({ routeId: cleanId, route: candidate })) return null;
   const cached = getCachedRouteMeta(cleanId);
-  if (cached) return cached;
+  if (cached) return isBlockedRoute(cached) ? null : cached;
+  // Airport / other-region routes are rejected above before any GBIS call. Uncatalogued IDs are
+  // fetched once so the carrier in GBIS routeInfo decides; list eligibility stays strict in
+  // seongnamCarriers.evaluateSeongnamRouteEligibility (allowed only for Seongnam carriers).
+  if (candidate && isBlockedRoute(candidate)) return null;
   if (pendingRouteBundles.has(cleanId)) return pendingRouteBundles.get(cleanId);
-  const pending = fetchRouteMetadataBundle(cleanId, deps).finally(() => {
+  const pending = fetchRouteMetadataBundle(cleanId, deps, candidate).finally(() => {
     if (pendingRouteBundles.get(cleanId) === pending) pendingRouteBundles.delete(cleanId);
   });
   pendingRouteBundles.set(cleanId, pending);
   return pending;
 }
 
-async function fetchRouteMetadataBundle(routeId, deps = {}) {
+async function fetchRouteMetadataBundle(routeId, deps = {}, candidate) {
   const cleanId = cleanStr(routeId);
   if (!cleanId) return null;
 
@@ -837,6 +848,7 @@ async function fetchRouteMetadataBundle(routeId, deps = {}) {
   let rawStations = stationsResult.status === 'fulfilled' ? stationsResult.value.items.filter(matching) : [];
   let infoFailed = infoResult.status === 'rejected';
   let stationsFailed = stationsResult.status === 'rejected';
+  if (isBlockedRoute(rawInfo)) return null;
   const primaryInfo = normalizeRouteInfo(rawInfo, cleanId);
   const hasTimes = Boolean(
     primaryInfo && (
@@ -855,6 +867,7 @@ async function fetchRouteMetadataBundle(routeId, deps = {}) {
       ]);
       const publicInfoItems = toArray(publicResult?.rawInfo).filter(matching);
       const publicInfo = publicInfoItems.find((item) => cleanStr(item.routeId) === cleanId) || publicInfoItems[0];
+      if (isBlockedRoute(publicInfo)) return null;
       if (publicInfo) {
         const usedPublicForInfo = infoFailed || !hasTimes;
         const preservedRaw = Object.fromEntries(
@@ -878,6 +891,12 @@ async function fetchRouteMetadataBundle(routeId, deps = {}) {
     finally { clearTimeout(timer); }
   }
   const routeInfo = normalizeRouteInfo(rawInfo, cleanId);
+  if (routeInfo) {
+    const source = [candidate, candidate?.viaItem, candidate?.arrivalItem].find(r => r?.companyName || r?.companyNm);
+    routeInfo.companyName ||= cleanStr(source?.companyName || source?.companyNm || supportedRoutes.get(cleanId)?.companyName);
+    routeInfo.licenseRegionName ||= cleanStr(candidate?.licenseRegionName);
+    if (isBlockedRoute(routeInfo)) return null;
+  }
   const allStations = normalizeRouteStations(rawStations, routeInfo, rawInfo);
   const visibleStations = allStations.filter((s) => !shouldExcludeNonStopStation(s));
   const { last: lastStationSeq } = getStationSequenceBounds(allStations);
@@ -958,13 +977,14 @@ export function computeStationBearing(stations = [], matchedIndex = -1, basePos 
 /**
  * Normalizes getBusStationAroundListv2 / getBusStationListv2 items into station DTOs,
  * filtering out (미정차), 미정차, and (경유) virtual stops except the exempted downbound
- * `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방면) stop.
+ * `야탑3 치안센터 (미정차)` (테크노파크·아파트동 방향) stop.
  */
 export function normalizeStationList(rawStations = []) {
   const seen = new Set();
   const result = [];
 
   for (const item of rawStations) {
+    if (isAirportStation(item)) continue;
     const stationId = cleanStr(item.stationId);
     const rawStationName = cleanStr(item.stationName ?? item.stationNm);
     if (!stationId || seen.has(stationId)) continue;
@@ -1002,7 +1022,7 @@ export function normalizeStationList(rawStations = []) {
       mobileNo: cleanStr(item.mobileNo),
       regionName: cleanStr(item.regionName),
       position: { lat, lng },
-      directionText: rawDirectionText,
+      directionText: directionLabel,
       nextStationName,
       directionLabel: isException ? YATAP3_DEFAULT_DIRECTION : directionLabel,
     };
@@ -1031,7 +1051,9 @@ export function normalizeBusLocations(
   const stationsById = routeBundle?.stationsById ?? new Map();
   const updatedAt = parseGbisTimestampToKstIso(queryTime, fetchedAt);
 
-  return rawLocations.map((item, idx) => {
+  if (isBlockedRoute({ routeId, routeInfo })) return [];
+  return rawLocations.filter(item => !isBlockedRoute(item) && !isAirportStation(item) &&
+    (!cleanStr(item.routeId) || cleanStr(item.routeId) === cleanStr(routeId))).map((item, idx) => {
     const resolvedRouteId = cleanStr(item.routeId) || cleanStr(routeId);
     const vehicleNo = cleanStr(item.plateNo);
     const currentStationSeq = toOptionalInt(item.stationSeq);
@@ -1297,6 +1319,7 @@ export function normalizeArrivals(
       routeBundlesById?.get(resolvedRouteId) ||
       getCachedRouteMeta(resolvedRouteId);
 
+    if (isAirportStation(item) || isAirportStation(viaItem) || isBlockedRoute({ ...entry, routeInfo: routeMeta?.routeInfo })) return null;
     const allStations = routeMeta?.stations ?? [];
     const staOrder = resolveArrivalStaOrder(
       item, viaItem, routeMeta, resolvedStationId, stationSeqHint
@@ -1342,7 +1365,7 @@ export function normalizeArrivals(
     const directionText =
       formatDirectionText(item.routeDestName) ||
       formatDirectionText(viaItem?.routeDestName) ||
-      sanitizeDirectionText(matchedStationFromRoute?.directionText) ||
+      formatDirectionLabel(matchedStationFromRoute?.directionText) ||
       formatDirectionText(routeMeta?.routeInfo?.endStationName) ||
       '';
 
@@ -1549,7 +1572,9 @@ export function normalizeArrivals(
       fetchedAt,
     };
 
-    const companyName = cleanStr(routeInfo?.companyName);
+    if (isAirportStation(normalized) || isBlockedRoute(normalized)) return null;
+    const companyName = cleanStr(routeInfo?.companyName || viaItem?.companyName || item?.companyName || supportedRoutes.get(resolvedRouteId)?.companyName);
+    if (routeInfo?.licenseRegionName) normalized.licenseRegionName = routeInfo.licenseRegionName;
     if (companyName) {
       normalized.companyName = companyName;
     }

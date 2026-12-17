@@ -1,3 +1,4 @@
+import { isAirportStation, isAirportQuery, isSupportedRoute, isBlockedRoute } from '../../../src/services/transitPolicy.js';
 import {
   DEFAULT_CACHE_TTL_MS,
   GbisError,
@@ -73,7 +74,7 @@ function tripRouteServiceCircuitBreaker() {
 }
 
 function isValidCandidateStation(station) {
-  if (!station || !cleanStr(station.stationId)) return false;
+  if (!station || isAirportStation(station) || !cleanStr(station.stationId)) return false;
   if (shouldExcludeNonStopStation(station)) return false;
   if (!station.isNonStopException && isInvalidDirectionOrStopName(station.stationName)) return false;
   return Boolean(
@@ -92,10 +93,6 @@ function normalizeStationKey(name) {
     .replace(/[.\s·\-_/]/g, '');
 }
 
-function isAirportStationName(name) {
-  return /공항버스|공항리무진|\(\s*공항\s*\)/.test(cleanStr(name));
-}
-
 function isMajorHubStationName(name) {
   return /종합버스터미널|AK플라자|\(중\)|\(전면\)|남편|북편|동편|서편|입구/.test(cleanStr(name));
 }
@@ -105,7 +102,6 @@ function scoreKeywordStation(station, keyword) {
   const rawKw = cleanStr(keyword);
   const normName = normalizeStationKey(rawName);
   const normKw = normalizeStationKey(rawKw);
-  const airportPenalty = !rawKw.includes('공항') && isAirportStationName(rawName) ? 10 : 0;
 
   let baseScore = 4;
   if (rawName === rawKw) baseScore = 0;
@@ -113,7 +109,7 @@ function scoreKeywordStation(station, keyword) {
   else if (rawName.startsWith(rawKw) || (normName && normKw && normName.startsWith(normKw))) baseScore = 2;
   else if (rawName.includes(rawKw) || (normName && normKw && normName.includes(normKw))) baseScore = 3;
 
-  return baseScore + airportPenalty;
+  return baseScore;
 }
 
 function prioritizeSeongnamStations(stations = []) {
@@ -146,13 +142,14 @@ function allowOfficialFallback(deps, error) {
 
 async function fetchViaRoutesForStation(stationId, gbisDeps) {
   try {
-    return await lookupViaRoutes(stationId, gbisDeps);
+    const result = await lookupViaRoutes(stationId, gbisDeps);
+    return { ...result, items: result.items.filter(isSupportedRoute) };
   } catch (error) {
     if (!allowOfficialFallback(gbisDeps, error)) throw error;
     const result = await getPublicStationBundle(stationId, {
       fetchImpl: gbisDeps.publicFetchImpl, timeoutMs: ARRIVAL_TIMEOUT_MS,
     });
-    return { items: result.viaItems, publicArrivals: result.arrivalItems };
+    return { items: result.viaItems.filter(isSupportedRoute), publicArrivals: result.arrivalItems.filter(item => !isBlockedRoute(item)) };
   }
 }
 
@@ -246,12 +243,10 @@ export async function findNearbyStations(
     .map((st) => ({
       station: st,
       dist: Math.round(haversineDistanceMeters(anchor, st.position)),
-      airportPenalty: isAirportStationName(st.stationName) ? 1 : 0,
     }))
     .filter((entry) => entry.dist <= maxDistanceMeters)
     .sort(
       (a, b) =>
-        a.airportPenalty - b.airportPenalty ||
         a.dist - b.dist ||
         a.station.stationName.localeCompare(b.station.stationName, 'ko')
     );
@@ -268,7 +263,8 @@ export async function resolveStationCandidates(
   deps = {},
   { maxCandidates = MAX_ENDPOINT_CANDIDATES, maxDistanceMeters = NEARBY_RADIUS_METERS } = {}
 ) {
-  if (!endpointInput || typeof endpointInput !== 'object') {
+  if (!endpointInput || typeof endpointInput !== 'object' || isAirportStation(endpointInput) ||
+      isAirportQuery(endpointInput.stationName || endpointInput.name || endpointInput.query)) {
     return { exactStationId: false, inputName: '', anchorPos: null, candidates: [] };
   }
 
@@ -507,14 +503,10 @@ function selectTargetRouteIds(fromByRoute, toByRoute, maxBundles = MAX_ROUTE_BUN
       }
     }
 
-    const sample = fromList[0]?.item || toList[0]?.item || {};
-    const routeType = mapRouteType(sample.routeTypeCd, sample.routeTypeName, sample.routeName).routeType;
-    const isAirport = routeType === 'AIRPORT' ? 1 : 0;
-    directEntries.push({ routeId, orderTier, minSpan, isAirport });
+    directEntries.push({ routeId, orderTier, minSpan });
   }
 
   directEntries.sort((a, b) => {
-    if (a.isAirport !== b.isAirport) return a.isAirport - b.isAirport;
     if (a.orderTier !== b.orderTier) return a.orderTier - b.orderTier;
     if (a.minSpan !== b.minSpan) return a.minSpan - b.minSpan;
     return a.routeId.localeCompare(b.routeId);
@@ -541,9 +533,7 @@ function selectTargetRouteIds(fromByRoute, toByRoute, maxBundles = MAX_ROUTE_BUN
           ? 0
           : routeType === 'EXPRESS' || routeType === 'WIDE'
             ? 1
-            : routeType === 'AIRPORT'
-              ? 3
-              : 2;
+            : 2;
       list.push({ routeId, typeWeight, hits: items.length });
     }
     list.sort((a, b) => a.typeWeight - b.typeWeight || b.hits - a.hits || a.routeId.localeCompare(b.routeId));
@@ -823,7 +813,7 @@ function collectRouteArrivals(arrivalsByStop, stationId, response, nowMs) {
   if (!Number.isFinite(observedMs) || observedMs < nowMs - 60000 || observedMs > nowMs + 60000) return;
   for (const item of response.items || []) {
     const routeId = cleanStr(item?.routeId);
-    if (!routeId || item?.isLinkedArrival || ['STOP', 'WAIT'].includes(cleanStr(item.flag).toUpperCase())) continue;
+    if (!routeId || isBlockedRoute(item) || isAirportStation(item) || item?.isLinkedArrival || ['STOP', 'WAIT'].includes(cleanStr(item.flag).toUpperCase())) continue;
     const seq = toOptionalInt(item.staOrder) ?? '';
     const times = [1, 2].flatMap((suffix) => {
       const seconds = toOptionalInt(item[`predictTimeSec${suffix}`]);
@@ -861,6 +851,9 @@ export async function planMultiCandidateTransitRoutes({
     });
   }
 
+  if ([originInput, destInput].some(s => isAirportStation(s) || isAirportQuery(s?.stationName || s?.name || s?.query))) {
+    return { ok: false, failureCode: 'TRANSIT_RESTRICTED' };
+  }
   const gbisDeps = { ...deps, apiKey };
   const nowMs = deps.now == null ? Date.now() : new Date(deps.now).getTime();
   const useLive = departAt == null;
@@ -950,7 +943,8 @@ export async function planMultiCandidateTransitRoutes({
         const bundle = await getRouteMetadataBundle(routeId, {
           ...gbisDeps,
           timeoutMs: gbisDeps.timeoutMs ?? REQUEST_TIMEOUT_MS,
-        });
+        }, fromByRoute.get(routeId)?.[0]?.item || toByRoute.get(routeId)?.[0]?.item);
+        if (!bundle) { fromByRoute.delete(routeId); toByRoute.delete(routeId); }
         if (bundle) {
           bundles[index] = bundle;
         }
@@ -1021,21 +1015,17 @@ export async function planMultiCandidateTransitRoutes({
   extraRoutes.push(...viaSynthesized.extraRoutes);
   extraStations.push(...viaSynthesized.extraStations);
 
-  const allowAirportPriority =
-    originResolution.inputName.includes('공항') || destResolution.inputName.includes('공항');
 
   const graphOrigin = originResolution.exactStationId
     ? {
         stationId: originResolution.candidates[0].stationId,
         stationName: originResolution.inputName || originResolution.candidates[0].stationName,
         ...(originResolution.anchorPos ? { position: originResolution.anchorPos } : {}),
-        ...(allowAirportPriority ? { allowAirportPriority: true } : {}),
       }
     : {
         stationName: originResolution.inputName,
         ...(originResolution.anchorPos ? { position: originResolution.anchorPos } : {}),
         candidateStations: originResolution.candidates,
-        ...(allowAirportPriority ? { allowAirportPriority: true } : {}),
       };
 
   const graphDest = destResolution.exactStationId
@@ -1043,13 +1033,11 @@ export async function planMultiCandidateTransitRoutes({
         stationId: destResolution.candidates[0].stationId,
         stationName: destResolution.inputName || destResolution.candidates[0].stationName,
         ...(destResolution.anchorPos ? { position: destResolution.anchorPos } : {}),
-        ...(allowAirportPriority ? { allowAirportPriority: true } : {}),
       }
     : {
         stationName: destResolution.inputName,
         ...(destResolution.anchorPos ? { position: destResolution.anchorPos } : {}),
         candidateStations: destResolution.candidates,
-        ...(allowAirportPriority ? { allowAirportPriority: true } : {}),
       };
 
   const graphOptions = {
@@ -1169,6 +1157,9 @@ export async function findFastestArrivals(
   }
 
   const gbisDeps = { ...deps, apiKey };
+  if (isAirportQuery(stationQuery) || isAirportStation(context?.selectedStation)) {
+    return { ok: false, failureCode: 'TRANSIT_RESTRICTED', arrivals: [] };
+  }
   let targetStations = [];
   let basisLabelKo = null;
 
@@ -1292,6 +1283,7 @@ export async function findFastestArrivals(
 
         const routeId = cleanStr(item.routeId);
         const viaMeta = viaMap.get(routeId) || {};
+        if (!isSupportedRoute({ routeId, viaItem: viaMeta, arrivalItem: item }) || isAirportStation(item)) continue;
         const routeName = cleanStr(item.routeName || item.routeNm || viaMeta.routeName || viaMeta.routeNm);
         const { routeType } = mapRouteType(
           item.routeTypeCd ?? viaMeta.routeTypeCd,
@@ -1300,7 +1292,7 @@ export async function findFastestArrivals(
         );
         const remainSeatsRaw = toOptionalInt(item.remainSeatCnt1);
         const remainSeats =
-          ['WIDE', 'EXPRESS', 'AIRPORT'].includes(routeType) && remainSeatsRaw !== null && remainSeatsRaw >= 0
+          ['WIDE', 'EXPRESS'].includes(routeType) && remainSeatsRaw !== null && remainSeatsRaw >= 0
             ? remainSeatsRaw
             : null;
 

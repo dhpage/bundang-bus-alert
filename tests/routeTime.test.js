@@ -214,11 +214,11 @@ test('공공데이터 한도 소진 시 GBIS 공식 경유 순번과 시간표�
       if (cmd === 'searchBusStationJson') {
         const stop = stops.find(s => s.stationId === body.get('stationId'));
         return Response.json({ success: true, result: { busStationInfo: [{
-          routeId, routeName: '703', staOrder: stop.staOrder, routeTypeCd: '13', regionName: '성남',
+          routeId, routeName: '703', staOrder: stop.staOrder, routeTypeCd: '13', regionName: '성남', companyName: '성남시내버스',
         }] } });
       }
       if (cmd === 'searchRouteJson') return Response.json({ success: true, result: {
-        gg: { routeTypeCd: '13', route: { ...daily, routeId, routeNm: '703', region: '성남' }, up: { list: stops } },
+        gg: { routeTypeCd: '13', route: { ...daily, routeId, routeNm: '703', region: '성남', companyName: '성남시내버스' }, up: { list: stops } },
       } });
       throw Error('unexpected request');
     },

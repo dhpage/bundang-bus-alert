@@ -16,6 +16,7 @@ const kilometers = meters => (meters / 1000).toFixed(1);
 
 function distanceLabel(meters, source) {
   const value = `${kilometers(meters)}km`;
+  if (source === 'gps') return 'GPS 기준 약 ' + value;
   if (source === 'road') return `도로 기준 약 ${value}`;
   if (source === 'estimated') return `추정 약 ${value}`;
   return value;
@@ -187,13 +188,15 @@ export function TransitLedgerPanel() {
   }
 
   return (
-    <div data-ledger="" className="mx-auto w-full max-w-3xl space-y-4 pb-16 text-[var(--text-primary)]">
+    <div data-ledger="" className="w-full min-w-0 space-y-4 pb-16 text-[var(--text-primary)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-xl font-black"><Wallet size={22} /> 교통 가계부</h2>
         {!draft && <button className={primary} onClick={() => setDraft({
           timestamp: archive ? Date.parse(month + '-01T09:00:00+09:00') : Date.now(), routeNo: '', rider: ledger.rider, routeType: 'REGULAR',
         })}><Plus size={16} />기록 추가</button>}
       </div>
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(18rem,1fr)_minmax(0,2fr)] xl:gap-6">
+      <div className="min-w-0 space-y-4 lg:sticky lg:top-5">
       <div className="grid grid-cols-2 gap-3">
         <label className="min-w-0 text-sm">조회 월<select aria-label="조회 월" className={control} value={month}
           onChange={e => setArchive(e.target.value === today ? null : e.target.value)}>
@@ -208,6 +211,12 @@ export function TransitLedgerPanel() {
           <span>탑승 {totals.count}회</span><span>환승 절약 추정액 <b data-ledger-saving="">{money(totals.saving)}</b></span>
         </div>
       </section>
+      <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+        이 기기에만 저장합니다. 기본 요금 유형은 새 기록부터 적용됩니다. 성남 교통카드 기준으로 시내버스는 거리비례로 추정하며 거리 미입력 시 기본 구간으로 봅니다.
+        환승은 하차 후 30분 이내(21시~다음 날 7시는 60분)에 적용합니다. 하차 시각이 없으면 승차 시각을 사용합니다. 조조 할인 등 실제 결제액과 다르면 수정해 주세요.
+      </p>
+      </div>
+      <div className="min-w-0 space-y-4">
       {error && <p role="alert" className="text-sm font-bold">{error}</p>}
       {draft && <RideForm ledger={ledger} ride={draft} onCancel={() => setDraft(null)} onSave={save} />}
       {!totals.count && <p className={box + ' text-center text-sm'}>이 달의 탑승 기록이 없습니다. 탑승을 확정하거나 직접 추가해 보세요.</p>}
@@ -217,7 +226,7 @@ export function TransitLedgerPanel() {
           {rows.map(row => (
             <article data-ledger-row="" key={row.id} className="space-y-2 border-t border-[var(--border-color)] py-3 last:pb-0">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <strong>{kstTime(row.timestamp).slice(11)} · {row.routeNo || '노선 미확인'} {row.isTransfer && (row.transfer ? '환승' : '환승 미적용')}{row.navigationDemo && ' · 모의 주행'}</strong>
+                <strong>{kstTime(row.timestamp).slice(11)} · {row.routeNo || '노선 미확인'} {row.isTransfer && (row.transfer ? '환승' : '환승 미적용')}</strong>
                 <b>{money(row.amount)}</b>
               </div>
               <p className="text-sm">{row.boardStop || '승차지 미입력'} → {row.alightStop || '하차지 미입력'}</p>
@@ -233,10 +242,8 @@ export function TransitLedgerPanel() {
           ))}
         </section>
       ))}
-      <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-        이 기기에만 저장합니다. 기본 요금 유형은 새 기록부터 적용됩니다. 성남 교통카드 기준으로 시내버스는 거리비례로 추정하며 거리 미입력 시 기본 구간으로 봅니다.
-        환승은 하차 후 30분 이내(21시~다음 날 7시는 60분)에 적용합니다. 하차 시각이 없으면 승차 시각을 사용합니다. 조조 할인 등 실제 결제액과 다르면 수정해 주세요.
-      </p>
+      </div>
+      </div>
     </div>
   );
 }

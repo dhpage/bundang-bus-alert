@@ -1,7 +1,7 @@
 {
   "name": "bundang-bus-notifier",
   "private": true,
-  "version": "4.10.0-beta.1",
+  "version": "5.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -14,7 +14,8 @@
     "test:e2e": "node --test tests/browser.e2e.js",
     "build:capacitor": "vite build --mode capacitor",
     "cap:sync": "npm run build:capacitor && cap sync android",
-    "cap:open:android": "cap open android"
+    "cap:open:android": "cap open android",
+    "android:release": "vite build --mode capacitor && cap sync android && cd android && gradlew.bat -PbundangSignedRelease :app:assembleRelease :app:bundleRelease"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

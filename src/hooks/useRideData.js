@@ -35,7 +35,7 @@ export function useRideData({ plan, route, stations, polyline, nearbyStations, o
   }, [nearbyRoutes, plan, route, stations, polyline]);
 
   const session = useMobilitySession({ routes, plan, arrivals, onReroute, navigation });
-  const live = session.enabled && !session.simulation && !navigation?.paused;
+  const live = session.enabled && session.permissions.location === 'granted' && !navigation?.paused;
   const position = live ? (navigation || session.map).position : null;
   const routeId = navigation ? navigation.routeId : live ? session.selectedRouteId : null;
   const target = navigation ? navigation.targetStop : live ? session.map.targetStop : null;

@@ -1,4 +1,6 @@
-import { isValidLngLat } from './mapStyles.js';
+import { addMapMarker } from './mapMarker.js';
+import { isAirportStation } from '../../services/transitPolicy.js';
+import { isValidLngLat, mapPointName } from './mapStyles.js';
 import { buildRoutePlanGeoJson } from './routeOverlay.js';
 
 export const MOBILITY_SOURCE_ID = 'bundang-mobility-deviation';
@@ -92,14 +94,14 @@ function makeTargetElement() {
 
 export function syncMobilityMarkers(map, maplibregl, mobility, markers = {}) {
   const position = mobility?.tracking ? mobilityCoordinate(mobility.position) : null;
-  const target = mobility?.tracking ? mobilityCoordinate(mobility.targetStop) : null;
+  const target = mobility?.tracking && !isAirportStation(mobility.targetStop) ? mobilityCoordinate(mobility.targetStop) : null;
   const sync = (key, coord, createElement) => {
     if (!coord) {
       markers[key]?.remove();
       delete markers[key];
       return null;
     }
-    if (!markers[key]) markers[key] = new maplibregl.Marker({ element: createElement(), anchor: 'center' }).setLngLat(coord).addTo(map);
+    if (!markers[key]) markers[key] = addMapMarker(map, maplibregl, createElement(), coord);
     else markers[key].setLngLat(coord);
     return markers[key].getElement();
   };
@@ -119,7 +121,7 @@ export function syncMobilityMarkers(map, maplibregl, mobility, markers = {}) {
   }
   const targetEl = sync('target', target, makeTargetElement);
   if (targetEl) {
-    const name = String(mobility.targetStop.name || '하차 정류장');
+    const name = mapPointName(mobility.targetStop.name) || '하차 정류장';
     targetEl.querySelector('.bundang-mobility-target-label').textContent = name;
     targetEl.setAttribute('aria-label', `목표 정류장 ${name}`);
     targetEl.setAttribute('role', 'img');

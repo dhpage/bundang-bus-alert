@@ -71,7 +71,8 @@ test('다른 정류장의 순번이 누락돼도 일치하는 실시간 도착�
   const routeId = 'partial-route';
   const stationId = 'mid';
   const responses = {
-    getBusRouteInfoItemv2: { busRouteInfoItem: { routeId, routeName: '380' } },
+    // v5.0: uncatalogued IDs are served only when GBIS names a Seongnam carrier.
+    getBusRouteInfoItemv2: { busRouteInfoItem: { routeId, routeName: '380', companyName: '성남시내버스' } },
     getBusRouteStationListv2: { busRouteStationList: [
       { stationId: 'start', stationSeq: 1 },
       { stationId, stationSeq: 2 },

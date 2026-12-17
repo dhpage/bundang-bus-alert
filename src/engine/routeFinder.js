@@ -1,3 +1,4 @@
+import { isAirportStation, isBlockedRoute } from '../services/transitPolicy.js';
 /**
  * Pure Bundang/Seongnam transit route-finding & sorting engine (Browser & Node.js compatible).
  * Supports DIRECT (0-transfer) and 1-TRANSFER routes with walking access/egress & transfer walk.
@@ -58,7 +59,7 @@ function haversineMeters(a, b) {
 }
 
 function isNonStopForRouting(station) {
-  if (!station || typeof station !== 'object') return true;
+  if (!station || isAirportStation(station) || typeof station !== 'object') return true;
   if (String(station.stationId || '') === YATAP3_NONSTOP_ID) return true;
   if (station.isNonStop === true && !station.isNonStopException) return true;
   const name = String(station.stationName || '').trim();
@@ -66,7 +67,7 @@ function isNonStopForRouting(station) {
 }
 
 function normalizeEndpoint(endpoint, stationById) {
-  if (!endpoint || typeof endpoint !== 'object') return null;
+  if (!endpoint || isAirportStation(endpoint) || typeof endpoint !== 'object') return null;
   const stationId = endpoint.stationId != null ? String(endpoint.stationId).trim() : '';
   const catalogMatch = stationId ? stationById.get(stationId) : null;
   const position = normalizePosition(endpoint) || normalizePosition(catalogMatch);
@@ -98,7 +99,7 @@ function normalizeRoutesCatalog(routesCatalog) {
 
   const normalized = [];
   for (const entry of rawList) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry || isBlockedRoute(entry) || typeof entry !== 'object') continue;
     const routeMeta = entry.route && typeof entry.route === 'object' ? entry.route : entry;
     const routeId = routeMeta?.routeId != null ? String(routeMeta.routeId) : '';
     const routeName = routeMeta?.routeName != null ? String(routeMeta.routeName) : '';
@@ -250,7 +251,7 @@ function estimateSegmentRide({ route, stations, fromIdx, toIdx }) {
   const distanceMeters = Math.max(300, Math.round(roadMeters));
   const type = String(route?.routeType || 'REGULAR').toUpperCase();
   const speedKmh =
-    type === 'WIDE' || type === 'EXPRESS' || type === 'AIRPORT'
+    type === 'WIDE' || type === 'EXPRESS'
       ? 32
       : type === 'VILLAGE'
         ? 18

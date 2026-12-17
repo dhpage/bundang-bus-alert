@@ -45,7 +45,7 @@ test('이름에 표시가 없는 미정차도 검색·노선·도착 방면에�
   const [withoutRoute] = normalizeArrivals([{
     stationId: 'a', routeId: 'ring', nextStationNm: '야탑역',
   }], { stationId: 'a' });
-  assert.equal(withoutRoute.directionLabel, '야탑역 방면');
+  assert.equal(withoutRoute.directionLabel, '야탑역 방향');
 });
 
 test('시작 구간의 연속 미정차를 건너뛰고 첫 실제 방문만 시간표 시점으로 승격한다', () => {
@@ -58,7 +58,7 @@ test('시작 구간의 연속 미정차를 건너뛰고 첫 실제 방문만 시
   assert.equal(first.schedule.originStationName, '첫 정차장');
   assert.equal(first.status, 'WAITING_AT_GARAGE');
   assert.equal(first.nextStationName, '두 번째 정차장');
-  assert.equal(first.directionLabel, '두 번째 정차장 방면');
+  assert.equal(first.directionLabel, '두 번째 정차장 방향');
   assert.equal(arrivalAt(stations, 'b', 5).isOrigin, false);
   const last = arrivalAt(stations, 'a', 6);
   assert.notEqual(getArrivalWatchKey(first), getArrivalWatchKey(last));
@@ -89,7 +89,7 @@ test('최근 검색 재선택은 정류장 방면과 자연어로 찾은 노선�
   assert.equal(route.stationId, 'a');
   assert.equal(Number(route.staOrder), 6);
   assert.equal(station.nextStationName, '이매역');
-  assert.equal(station.directionLabel, '서현역 방면');
+  assert.equal(station.directionLabel, '서현역 방향');
 });
 
 test('야탑3 하행은 표시만 유지하고 불명확한 순번이나 전체 미정차에는 시점을 만들지 않는다', () => {
@@ -209,7 +209,7 @@ test('실측 위치는 ID 또는 유일한 명칭이 일치하고 40m 이내일 
 test('차고지대기(미정차)·배차대기·가상정류소(경유) 등 비정상 방면은 검색·도착·지도 라벨에서 제외한다', () => {
   assert.equal(
     representativeDirectionLabel(['차고지대기(미정차)', '배차대기(미정차)', '가상정류소(경유)', '야탑역', '서현역']),
-    '서현역 방면'
+    '서현역 방향'
   );
   assert.equal(representativeDirectionLabel(['차고지대기(미정차)', '운행대기']), '');
 
@@ -250,5 +250,5 @@ test('차고지대기(미정차)·배차대기·가상정류소(경유) 등 비�
     { stationId: 'a', routeBundle: { stations: routeStations } }
   );
   assert.equal(garagedArrival.nextStationName, '두 번째 정차장');
-  assert.equal(garagedArrival.directionLabel, '두 번째 정차장 방면');
+  assert.equal(garagedArrival.directionLabel, '두 번째 정차장 방향');
 });

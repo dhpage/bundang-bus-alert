@@ -177,17 +177,19 @@ create policy route_shapes_read on public.gbis_route_shapes for select to anon, 
 -- Seed existing nonempty boards once. Later administrator deletions must survive re-runs.
 alter table public.notice_boards add column if not exists seeded_release text;
 update public.notice_boards set
-  notices = case when jsonb_array_length(notices) > 0 and not notices @> '[{"id":"release-v4.10"}]'::jsonb
+  notices = case when jsonb_array_length(notices) > 0 and not notices @> '[{"id":"release-v5.0"}]'::jsonb
     then jsonb_build_array(jsonb_build_object(
-      'id', 'release-v4.10', 'tag', 'v4.10 Beta', 'pinned', true,
-      'title', 'Wave 4-B 종단간 암호화 비밀 채팅 오픈',
-      'content', $notice$커뮤니티에서 1:1·단체 비밀 채팅을 시작하세요. 종단간 암호화(E2EE)로 대화를 보호해 관리자도 원문을 볼 수 없습니다.
-새 기기에서 복구 PIN을 입력하면 이전 대화를 열 수 있습니다. PIN을 잊으면 운영팀도 복구할 수 없으니 안전하게 보관하세요.
-방장은 부방장을 임명하고 방장 권한을 넘길 수 있습니다. 부방장은 일반 멤버를 관리할 수 있습니다. 멤버가 강퇴되거나 나가면 남은 참여자에게만 새 암호화 키가 자동으로 발급됩니다.$notice$
+      'id', 'release-v5.0', 'tag', 'v5.0', 'pinned', true,
+      'title', '🎉 분당 버스 알리미 v5.0 정식 출시 및 갤럭시 스토어·마이크로소프트 스토어 출시 준비 안내',
+      'content', $notice$여러분과 함께한 시험 운영을 마치고 정식 버전을 출시합니다. 태블릿에서는 넓어진 지도 옆에서 도착 정보와 경로를 확인할 수 있습니다.
+성남시 운수사와 성남시 인가 노선에 집중합니다. 다른 지역까지 이어지는 구간도 안내하며, 공항버스 안내는 종료합니다.
+이동에 맞춰 안내 단계가 바뀌고, 직접 넘길 때도 현재 위치를 확인합니다. 중간에 안내를 끝내면 지금까지 탄 버스만 가계부에 저장할 수 있습니다.
+저장한 등하교·출퇴근 경로에서 바로 안내를 시작하세요. 하차 1~2정거장 전 알림과 비밀 채팅의 암호화된 버스·정류장 카드 공유도 추가했습니다.
+갤럭시 스토어와 마이크로소프트 스토어 출시를 준비하고 있습니다. 등록이 완료되면 설치 방법을 안내하겠습니다.$notice$
     )) || notices else notices end,
-  seeded_release = '4.10', revision = gen_random_uuid()
-where id = 'main' and seeded_release is null;
-alter table public.notice_boards alter column seeded_release set default '4.10';
+  seeded_release = '5.0', revision = gen_random_uuid()
+where id = 'main' and (seeded_release is null or seeded_release in ('4.9','4.10'));
+alter table public.notice_boards alter column seeded_release set default '5.0';
 
 -- Encrypted user chat. The API performs mutations through one transaction per request.
 create table if not exists public.chat_rooms (
